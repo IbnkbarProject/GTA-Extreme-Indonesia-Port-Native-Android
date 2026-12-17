@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="port/android/app/src/main/res/drawable-nodpi/hero_gtaind.jpg" width="860" alt="GTA Extreme Indonesia Native Android Launcher">
+  <img src="docs/images/launcher-main.jpg" width="860" alt="GTA Extreme Indonesia Native Android Launcher">
 </p>
 
 > **No game files included.** This repository contains only the open-source engine port, Android launcher, and mod runtimes. You must provide your own legal copy of *Grand Theft Auto: San Andreas* PC v1.0 US / *GTA Extreme Indonesia v7.1* data files.

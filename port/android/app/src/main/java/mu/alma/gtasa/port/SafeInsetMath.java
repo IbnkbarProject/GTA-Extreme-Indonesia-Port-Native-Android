@@ -108,8 +108,74 @@ final class SafeInsetMath {
         return v < 0 ? 0 : Math.min(v, most);
     }
 
-    /** "L/R/T/B" for the log. */
+    /** "L/R/T/B" for the log; "-" for a source Android does not have. */
     static String describe(int[] px) {
+        if (px == null || px.length < 4)
+            return "-";
         return px[LEFT] + "/" + px[RIGHT] + "/" + px[TOP] + "/" + px[BOTTOM];
+    }
+
+    // ---- v1.0.2 (v49): the system bars, and the whole path in one place ------------------------------------------
+
+    /**
+     * The system bars that cover the window now, in window pixels. Android 11+ (api30): the visible
+     * WindowInsets.getInsets(Type.systemBars()), which are 0 while immersive mode really hides the bars and, e.g.,
+     * right 58 when a ROM (TECNO HiOS) or the player keeps the navigation bar on screen; the launcher's Fullscreen
+     * does not matter there. Before 11: the legacy getSystemWindowInset*() only when Fullscreen is off (with the
+     * immersive flags they report bars that are hidden). null when nothing is known.
+     */
+    static int[] visibleBars(boolean api30, int[] visible30, boolean fullscreen, int[] legacy) {
+        if (api30)
+            return visible30;
+        return fullscreen ? null : legacy;
+    }
+
+    /**
+     * Every source together, in the game's surface: the cutout's three (window insets, ignoring visibility, the
+     * display's own, display already mapped into the window by inView) and the visible system bars, the largest per
+     * side, moved into the surface (sx, sy, sw x sh) inside the w x h window. A bar or notch the surface does not
+     * reach (a ROM that shrank or moved the surface off it) leaves no inset.
+     */
+    static int[] surfacePx(int[] dispatched, int[] ignoring, int[] display, int[] bars, int w, int h, int sx, int sy,
+                           int sw, int sh) {
+        return forSurface(max(dispatched, ignoring, display, bars), w, h, sx, sy, sw, sh);
+    }
+
+    /**
+     * True when next lowers a side applied has (0.045 -> 0 while a dialog or the bars come and go), in the same
+     * rotation: such a value is read again a moment later before it replaces a valid inset. Raises, a first value
+     * and a new rotation apply at once.
+     */
+    static boolean lowersSameRotation(float[] applied, float[] next, int appliedRotation, int rotation) {
+        if (applied == null || next == null || appliedRotation != rotation)
+            return false;
+        for (int i = 0; i < 4 && i < applied.length && i < next.length; i++)
+            if (next[i] < applied[i])
+                return true;
+        return false;
+    }
+
+    /**
+     * The one-line diagnostic port.log gets when it changes: every Android source as it was, so a ROM's own
+     * behaviour shows in the log exactly.
+     */
+    static String diagnostic(int sw, int sh, int sx, int sy, int ww, int wh, int wx, int wy, int rw, int rh,
+                             int rotation, int[] cut, int[] ignCut, int[] sysVis, int[] navIgn, int[] disp,
+                             int[] px, float[] fractions, boolean fullscreen) {
+        StringBuilder out = new StringBuilder("[gtaind] insets: surface ");
+        out.append(sw).append('x').append(sh).append(" (at ").append(sx).append(',').append(sy).append("), window ")
+                .append(ww).append('x').append(wh).append(" (at ").append(wx).append(',').append(wy).append("), real ")
+                .append(rw).append('x').append(rh).append(", rot ").append(rotation)
+                .append(", cut ").append(describe(cut))
+                .append(", ignCut ").append(describe(ignCut))
+                .append(", sysVis ").append(describe(sysVis))
+                .append(", navIgn ").append(describe(navIgn))
+                .append(", disp ").append(describe(disp))
+                .append(" -> px ").append(describe(px));
+        if (fractions != null && fractions.length >= 4)
+            out.append(String.format(java.util.Locale.US, " (left %.4f right %.4f top %.4f bottom %.4f)",
+                    fractions[LEFT], fractions[RIGHT], fractions[TOP], fractions[BOTTOM]));
+        out.append(fullscreen ? ", fullscreen" : ", bars shown (Fullscreen off)");
+        return out.toString();
     }
 }

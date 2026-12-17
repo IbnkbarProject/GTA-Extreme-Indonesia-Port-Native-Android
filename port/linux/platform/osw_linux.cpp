@@ -14,6 +14,7 @@
 #include "cleo_audio.h"
 #include "coop.h"
 #include "limits.h"
+#include "mem_policy.h"
 #include "menu_touch.h"
 #include "modloader.h"
 #include "mpack_port.h"
@@ -317,7 +318,8 @@ static void WaitForFrameLimit()
     int32 limit = GetFrameLimit();
 
     if ((limit == 0 || limit > RsGlobal.maxFPS) &&
-        (CReplay::Mode == REPLAY_MODE_PLAYBACK || AudioEngine.IsBeatInfoPresent()))
+        (CReplay::Mode == REPLAY_MODE_PLAYBACK ||
+         (gGameState == GS_PLAYING_GAME && AudioEngine.IsBeatInfoPresent())))
         limit = RsGlobal.maxFPS;
     if (limit <= 0) {
         next = 0;
@@ -2490,26 +2492,74 @@ static int ResidentMb()
     return (int)((unsigned long long)pages * sysconf(_SC_PAGESIZE) >> 20);
 }
 
+// v1.0.2 (v49): /proc/meminfo's MemTotal and MemAvailable in MB (-1 each when it cannot be read)
+static void ReadMemInfo(long *totalMb, long *availMb)
+{
+    *totalMb = *availMb = -1;
+    char text[2048];
+    FILE *f = (fopen)("/proc/meminfo", "rb");
+    if (!f) return;
+    size_t n = fread(text, 1, sizeof(text) - 1, f);
+    ::fclose(f);
+    text[n] = 0;
+    *totalMb = PortMemInfoField(text, "MemTotal:");
+    *availMb = PortMemInfoField(text, "MemAvailable:");
+}
+
+extern "C" unsigned int PortRenderQueueShrink(void);
 int PortCleoThreadCount();
 static void MemoryTick()
 {
-    static unsigned long long next;
+    static unsigned long long next, nextWatch;
+    static PortMemWatch watch;
+    static bool watchReady;
     unsigned long long now = PortNanoseconds();
     if (!next) next = now + 120000000000ULL;
     unsigned flags = __atomic_exchange_n(&trimFlags, 0, __ATOMIC_RELAXED);
+    // v1.0.2 (v49): Android 14 sends a foreground app no TRIM_MEMORY_RUNNING_LOW / CRITICAL, and lmkd killed the game
+    // on Android Go without a word: every 2 s the game reads MemAvailable itself (mem_policy.h)
+    if (!watchReady) {
+        PortMemWatchInit(watch);
+        watchReady = true;
+    }
+    if (now >= nextWatch) {
+        nextWatch = now + 2000000000ULL;
+        long totalMb, availMb;
+        ReadMemInfo(&totalMb, &availMb);
+        bool lowRam = PortLimitsLowRamDevice() != 0;
+        int pressure = PortMemPressureFor(availMb, totalMb > 0 ? (unsigned)totalMb : 0u, lowRam);
+        int act = PortMemWatchStep(watch, pressure, (unsigned)(now / 1000000ULL));
+        if (act != PORT_MEM_NONE) {
+            flags |= 1u << act;
+            fprintf(stderr, "[mem] watch: MemAvailable %ld of %ld MB (%s under %u MB%s): trim level=%d\n", availMb,
+                    totalMb, act == PORT_MEM_CRITICAL ? "critical" : "low",
+                    act == PORT_MEM_CRITICAL ? PortMemCriticalMb((unsigned)totalMb, lowRam)
+                                             : PortMemLowMb((unsigned)totalMb, lowRam),
+                    lowRam ? ", Android Go" : "", act);
+        }
+    }
     if (flags) {
         int level = flags & (1u << 15) ? 15 : flags & (1u << 10) ? 10 : flags & (1u << 20) ? 20 : 5;
         int before = CStreaming::PortMemoryUsed();
+        unsigned capBefore = CStreaming::ms_memoryAvailable;
         CStreaming::RemoveAllUnusedModels();
+        unsigned shrunk = 0;
         if (level == 10 || level == 15) {
-            int target = CStreaming::ms_memoryAvailable / 4 * 3;
+            // v1.0.2 (v49): the target from what is in use, not from the cap: at 180 of 320 MB the old target (240 MB)
+            // evicted nothing (port_tecno_kl4_v48_latest_10.log's "trim level=20: streaming 39 -> 39 MB")
+            int target = (int)PortMemTrimTarget(level, (unsigned)CStreaming::PortMemoryUsed(), capBefore);
             CStreaming::DeleteRwObjectsBehindCamera(target);
             CStreaming::RemoveUnusedTxds(target);
+            if (level == 15)
+                PortLimitsLowerStreamingMemory(PortMemCapAfter(level, capBefore));
+            shrunk = PortRenderQueueShrink();
         }
         int reaped = PortCleoAudioReapEnded(true);
         PortCleoPathCacheInvalidate();
-        fprintf(stderr, "[mem] trim level=%d: streaming %u -> %u MB, cleo-audio reaped %d, rss %d MB\n",
-                level, before >> 20, CStreaming::PortMemoryUsed() >> 20, reaped, ResidentMb());
+        fprintf(stderr, "[mem] trim level=%d: streaming %u -> %u MB (cap %u -> %u MB), render queue -%u MB, cleo-audio "
+                "reaped %d, rss %d MB\n",
+                level, before >> 20, CStreaming::PortMemoryUsed() >> 20, capBefore >> 20,
+                CStreaming::ms_memoryAvailable >> 20, shrunk >> 20, reaped, ResidentMb());
     }
     if (now < next) return;
     next = now + 120000000000ULL;
@@ -3013,10 +3063,13 @@ int main(int argc, char **argv)
                     if (PortIsDyomTyping())
                         now |= 16384;
                 }
-                // v1.0.1: a rhythm or button minigame (play_policy.h): the overlay's PS controller set, the D-pad
-                // on the left, the diamond on the right and the bottom middle clear for LD_BEAT's ring and arrows
-                if (PortPsMinigameActive(gGameState == GS_PLAYING_GAME, FrontEndMenuManager.m_field5c != 0,
-                                         PortCutsceneShown(), CMenuSystem::NumMenusInUse(),
+                // v1.0.1/v1.0.2: a rhythm or button minigame (play_policy.h): the overlay's PS controller set, the D-pad
+                // on the left, the diamond on the right and the bottom middle clear for LD_BEAT's ring and arrows.
+                // Guard AudioEngine.IsBeatInfoPresent() behind GS_PLAYING_GAME so state 0 (before AudioEngine init)
+                // never touches uninitialized AETrackLoader tables.
+                bool playingPs = gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c;
+                if (playingPs &&
+                    PortPsMinigameActive(true, false, PortCutsceneShown(), CMenuSystem::NumMenusInUse(),
                                          AudioEngine.IsBeatInfoPresent(), CTheScripts::bMiniGameInProgress != 0,
                                          CTheScripts::bMiniGameInProgress != 0 && PortButtonMinigameRunning()))
                     now |= PORT_STATE_PS_MINIGAME;

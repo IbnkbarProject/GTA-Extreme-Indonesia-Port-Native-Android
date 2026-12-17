@@ -768,6 +768,15 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                 }
                 break;
             case COMMAND_CHANGE_WINDOW_STYLE:
+                // GTA IND v1.0.2 (v49): on Android 11+ the activity applies the style through WindowInsetsController
+                // (applySystemUiStyle, GameActivity's honours the launcher's Fullscreen). The deprecated
+                // setSystemUiVisibility + FLAG_FULLSCREEN below overrode GameActivity's insets controller as SDL made
+                // its window, and TECNO HiOS (Android 14 Go) then kept a solid black 58 px navigation bar over the
+                // right of the game (tecno_kl4_v48_hud_cutoff.png). The old path stays for Android 10 and older
+                if (context instanceof SDLActivity && (msg.obj instanceof Integer)
+                        && ((SDLActivity) context).applySystemUiStyle((Integer) msg.obj != 0)) {
+                    break;
+                }
                 if (Build.VERSION.SDK_INT >= 19 /* Android 4.4 (KITKAT) */) {
                     if (context instanceof Activity) {
                         Window window = ((Activity) context).getWindow();
@@ -1617,9 +1626,41 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         dialog.show();
     }
 
+    /**
+     * GTA IND v1.0.2 (v49): SDL's window style (fullscreen or not) on Android 11+ through WindowInsetsController only,
+     * never the deprecated setSystemUiVisibility or FLAG_FULLSCREEN, which fight the controller on some ROMs (HiOS).
+     * Returns false below Android 11, where SDL's own path runs. GameActivity overrides it to keep the launcher's
+     * Fullscreen switch, transparent bars and the cutout mode.
+     */
+    protected boolean applySystemUiStyle(boolean fullscreen) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+            return false;
+        Window window = getWindow();
+        if (window == null)
+            return false;
+        android.view.WindowInsetsController insets = window.getDecorView().getWindowInsetsController();
+        window.setDecorFitsSystemWindows(!fullscreen);
+        if (insets != null) {
+            if (fullscreen) {
+                insets.hide(android.view.WindowInsets.Type.systemBars());
+                insets.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            } else {
+                insets.show(android.view.WindowInsets.Type.systemBars());
+            }
+        }
+        mFullscreenModeActive = fullscreen;
+        return true;
+    }
+
     private final Runnable rehideSystemUi = new Runnable() {
         @Override
         public void run() {
+            // GTA IND v1.0.2 (v49): Android 11+ hides the bars again through the controller (applySystemUiStyle)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (SDLActivity.mFullscreenModeActive)
+                    applySystemUiStyle(true);
+                return;
+            }
             if (Build.VERSION.SDK_INT >= 19 /* Android 4.4 (KITKAT) */) {
                 int flags = View.SYSTEM_UI_FLAG_FULLSCREEN |
                         View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |

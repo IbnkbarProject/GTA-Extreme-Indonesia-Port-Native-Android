@@ -153,6 +153,13 @@ RwTexture *GetFirstTexture(RwTexDictionary *pTxd)
 {
     RwTexture *pTexture = NULL;
 
+#if defined(PLATFORM_LINUX)
+    // v1.0.2 (v49): every caller's guard in one place (Radar.cpp, HandObject.cpp, Vehicle.cpp test none): a txd that
+    // failed to stream has no dictionary, and RwTexDictionaryForAllTextures(NULL) was SIGSEGV fault 0x10
+    // (port_tecno_kl4_v48_latest_10.log S10). No dictionary: no first texture
+    if (pTxd == NULL)
+        return NULL;
+#endif
     RwTexDictionaryForAllTextures(pTxd, GetFirstTextureCallback, &pTexture);
     return pTexture;
 }

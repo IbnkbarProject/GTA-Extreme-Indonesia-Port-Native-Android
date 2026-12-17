@@ -154,6 +154,9 @@ struct RenderQueue
     }
     // flushes, then replaces the queue's memory with a block that takes `size` bytes
     void Grow(unsigned int size);
+    // v1.0.2 (v49): flushes, then puts a grown queue back to its first size (memory pressure, between frames): the
+    // bytes given back, 0 when it was not grown or a command is half queued
+    unsigned int Shrink();
     bool HasFree(unsigned int size) { return mainPointer + size + RQ_ALIGN_MASK <= queueEnd; }
     static void Initialize();
     static void Kill();

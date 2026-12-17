@@ -205,11 +205,19 @@ tTrackHeader *CAETrackLoader::ReadTrackHeader(unsigned int TrackID)
 {
     char *fileName;
 
+#if defined(PLATFORM_LINUX)
+    if (!m_pTrackLookupTable || !m_pStreamPackTable || TrackID >= m_numTracks)
+        return NULL;
+
+    if (m_pTrackLookupTable[TrackID].PackFile >= m_numPacks)
+        return NULL;
+#else
     if (TrackID > m_numTracks)
         return NULL;
 
     if (m_pTrackLookupTable[TrackID].PackFile > m_numPacks)
         return NULL;
+#endif
 
     int size;
 

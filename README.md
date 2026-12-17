@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v1.0.1-F3D27A?style=flat"></a>
+  <a href="https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v1.0.2-F3D27A?style=flat"></a>
   <a href="https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases"><img alt="Android 7.0+" src="https://img.shields.io/badge/Android-7.0%2B_(API_24)-3DDC84?logo=android&logoColor=white"></a>
   <a href="https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases"><img alt="ABI" src="https://img.shields.io/badge/ABI-arm64--v8a_%7C_armeabi--v7a-0A66C2"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-blue.svg"></a>
@@ -52,7 +52,7 @@
 
 ## Installation
 
-1. Download **`gtaind-v1.0.1-release.apk`** from [Releases](https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases/latest) and install it on Android 7.0+ (32-bit or 64-bit ARM).
+1. Download **`gtaind-v1.0.2-release.apk`** from [Releases](https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases/latest) and install it on Android 7.0+ (32-bit or 64-bit ARM).
 2. Grant storage permission when prompted by the launcher.
 3. Extract your PC GTA Extreme Indonesia v7.1 (or clean PC GTA SA v1.0 US) data into:
    ```text

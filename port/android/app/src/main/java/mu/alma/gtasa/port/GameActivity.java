@@ -83,6 +83,26 @@ public class GameActivity extends SDLActivity {
     private android.hardware.display.DisplayManager.DisplayListener displayListener;
     private int lastRotation = -1;
     private String lastInsetLog;
+    // v1.0.2 (v49): the rotation the applied insets were read in, a lowered value waiting for its re-read (a transient
+    // 0 must not replace a valid inset), and the one-line diagnostic for port.log (sent only when it changed)
+    private int appliedInsetRotation = -2;
+    private boolean insetDropPending;
+    private final SafeInsetSender.Lines insetDiag = new SafeInsetSender.Lines();
+    private final SafeInsetSender.Lines.Sink portLogSink = new SafeInsetSender.Lines.Sink() {
+        @Override
+        public boolean log(String line) {
+            return nativeLogLine(line);
+        }
+    };
+    private final Runnable insetDropRecheck = new Runnable() {
+        @Override
+        public void run() {
+            insetDropPending = false;
+            android.view.View decor = getWindow().getDecorView();
+            if (decor.getWidth() > 0 && decor.getHeight() > 0)
+                updateSafeInsets(decor, decor.getRootWindowInsets(), true);
+        }
+    };
 
     /** Phase 7E: the launcher's HUD Android (the game's radar top left), which the controls and the badge make room for. */
     private boolean hudAndroid() {
@@ -115,6 +135,8 @@ public class GameActivity extends SDLActivity {
         public void run() {
             if (controls != null)
                 controls.setMissionPack(nativeMissionPackId());
+            // v1.0.2 (v49): an inset diagnostic read before port.log was open goes in now
+            insetDiag.flush(portLogSink);
             packHandler.postDelayed(this, 1500);
         }
     };
@@ -521,6 +543,11 @@ public class GameActivity extends SDLActivity {
             settingsDialog = null;
             suppressBack();
             packHandler.postDelayed(() -> nativeCoopTyping(false), TYPING_RELEASE_MS);
+            // v1.0.2 (v49): the dialog's window may have brought the bars back: edge to edge again (when Fullscreen
+            // is on) and the insets read again; a lower value is re-read before it replaces the valid one
+            applyEdgeToEdge();
+            if (displayListener != null)
+                refreshSafeInsets("settings closed");
         });
     }
 
@@ -598,8 +625,20 @@ public class GameActivity extends SDLActivity {
     void applyFullscreen(boolean on) {
         if (on) {
             applyEdgeToEdge();
-            return;
+        } else {
+            showSystemBars();
         }
+        // v1.0.2 (v49): the surface and the bars change: the insets are read again once the layout settles
+        if (displayListener != null) {
+            refreshSafeInsets(on ? "fullscreen on" : "fullscreen off");
+            insetHandler.removeCallbacks(insetRecheck);
+            insetHandler.postDelayed(insetRecheck, 300);
+        }
+    }
+
+    /** v1.0.0: Fullscreen off: the system bars and the cutout's bar back. v1.0.2: Android 11+ through the controller. */
+    @SuppressWarnings("deprecation")
+    private void showSystemBars() {
         android.view.Window window = getWindow();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams attributes = window.getAttributes();
@@ -611,8 +650,30 @@ public class GameActivity extends SDLActivity {
             android.view.WindowInsetsController insets = window.getDecorView().getWindowInsetsController();
             if (insets != null)
                 insets.show(android.view.WindowInsets.Type.systemBars());
+        } else {
+            window.getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         }
-        window.getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+
+    /**
+     * v1.0.2 (v49): SDL's window style (SDLActivity's COMMAND_CHANGE_WINDOW_STYLE and its re-hide) on Android 11+: the
+     * launcher's Fullscreen decides, through applyEdgeToEdge or showSystemBars, so SDL's deprecated flags no longer
+     * undo the insets controller. Android 10 and older keep SDL's own path.
+     */
+    @Override
+    protected boolean applySystemUiStyle(boolean fullscreen) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+            return false;
+        boolean launcherFullscreen = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE)
+                .getBoolean(LauncherSettings.KEY_FULLSCREEN, true);
+        mFullscreenModeActive = fullscreen && launcherFullscreen;
+        if (launcherFullscreen)
+            applyEdgeToEdge();
+        else
+            showSystemBars();
+        if (displayListener != null)
+            insetHandler.post(() -> refreshSafeInsets("window style"));
+        return true;
     }
 
     /** v1.0.0: PENGATURAN MOD's restart (0x8003's path): the launcher starts the game again once this one ends. */
@@ -663,6 +724,7 @@ public class GameActivity extends SDLActivity {
                     int rotation = display.getRotation();
                     if (rotation == lastRotation) {
                         safeInsets.retry(nativeInsets);
+                        insetDiag.flush(portLogSink);
                         return;
                     }
                     Log.i(TAG, "display rotation " + lastRotation + " -> " + rotation);
@@ -685,6 +747,11 @@ public class GameActivity extends SDLActivity {
         updateSafeInsets(decor, decor.getRootWindowInsets());
         if (!safeInsets.nativeSent())
             Log.w(TAG, "safe insets (" + why + "): the game library has not taken them yet");
+        insetDiag.flush(portLogSink);
+    }
+
+    private void updateSafeInsets(android.view.View view, android.view.WindowInsets insets) {
+        updateSafeInsets(view, insets, false);
     }
 
     /**
@@ -692,13 +759,20 @@ public class GameActivity extends SDLActivity {
      * the display's own cutout with its bounding rects (10+), each in the rotation the display has now; then moved
      * into the game's surface (a side an OEM's black bar keeps the surface from reaching has none left) as fractions
      * of it. The overlay is given a changed value; native is sent whatever it lacks (SafeInsetSender).
+     * v1.0.2 (v49): also the system bars visible now (11+: getInsets(systemBars()), 0 while immersive hides them; a
+     * ROM that keeps the navigation bar on screen, TECNO HiOS's 58 px on the right, now moves the HUD clear of it;
+     * before 11 the legacy system window insets when Fullscreen is off). A lower value in the same rotation is read
+     * again 300 ms later before it replaces a valid one (confirmed). Every source goes to port.log in one line when
+     * it changes (SafeInsetMath.diagnostic).
      */
     @SuppressWarnings("deprecation")
-    private void updateSafeInsets(android.view.View view, android.view.WindowInsets insets) {
+    private void updateSafeInsets(android.view.View view, android.view.WindowInsets insets, boolean confirmed) {
         int w = view.getWidth(), h = view.getHeight();
         if (w <= 0 || h <= 0)
             return;
-        int[] dispatched = null, ignoring = null, display = null;
+        boolean fullscreen = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE)
+                .getBoolean(LauncherSettings.KEY_FULLSCREEN, true);
+        int[] dispatched = null, ignoring = null, display = null, bars30 = null, legacyBars = null, navIgnoring = null;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && insets != null) {
             android.view.DisplayCutout cutout = insets.getDisplayCutout();
             if (cutout != null)
@@ -709,16 +783,46 @@ public class GameActivity extends SDLActivity {
             android.graphics.Insets cut =
                     insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.displayCutout());
             ignoring = new int[]{cut.left, cut.right, cut.top, cut.bottom};
+            android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars());
+            bars30 = new int[]{bars.left, bars.right, bars.top, bars.bottom};
+            android.graphics.Insets nav =
+                    insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars());
+            navIgnoring = new int[]{nav.left, nav.right, nav.top, nav.bottom};
+        } else if (insets != null) {
+            legacyBars = new int[]{insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetRight(),
+                    insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetBottom()};
         }
+        int[] visibleBars = SafeInsetMath.visibleBars(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R, bars30,
+                fullscreen, legacyBars);
         int[] at = new int[2];
         view.getLocationOnScreen(at);
         android.view.Display shown = view.getDisplay();
         int rotation = shown != null ? shown.getRotation() : -1;
+        // the physical display and the window on it (11+: WindowMetrics, which also sees a window a ROM shrank or
+        // moved; before: the real size and the view's place)
+        int realW = 0, realH = 0, winX = at[0], winY = at[1], winW = w, winH = h;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowManager wm = getWindowManager();
+            if (wm != null) {
+                android.graphics.Rect current = wm.getCurrentWindowMetrics().getBounds();
+                android.graphics.Rect maximum = wm.getMaximumWindowMetrics().getBounds();
+                winX = current.left;
+                winY = current.top;
+                winW = current.width();
+                winH = current.height();
+                realW = maximum.width();
+                realH = maximum.height();
+            }
+        }
+        if (realW <= 0 && shown != null) {
+            android.graphics.Point real = new android.graphics.Point();
+            shown.getRealSize(real);
+            realW = real.x;
+            realH = real.y;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && shown != null) {
             android.view.DisplayCutout cutout = shown.getCutout();
-            if (cutout != null) {
-                android.graphics.Point real = new android.graphics.Point();
-                shown.getRealSize(real);
+            if (cutout != null && realW > 0 && realH > 0) {
                 java.util.List<android.graphics.Rect> bounds = cutout.getBoundingRects();
                 int[][] rects = new int[bounds.size()][];
                 for (int i = 0; i < rects.length; i++) {
@@ -727,12 +831,11 @@ public class GameActivity extends SDLActivity {
                 }
                 int[] safe = {cutout.getSafeInsetLeft(), cutout.getSafeInsetRight(), cutout.getSafeInsetTop(),
                         cutout.getSafeInsetBottom()};
-                display = SafeInsetMath.inView(SafeInsetMath.max(safe, SafeInsetMath.fromRects(rects, real.x, real.y)),
-                        real.x, real.y, at[0], at[1], w, h);
+                display = SafeInsetMath.inView(SafeInsetMath.max(safe, SafeInsetMath.fromRects(rects, realW, realH)),
+                        realW, realH, at[0], at[1], w, h);
             }
         }
-        int[] inView = SafeInsetMath.max(dispatched, ignoring, display);
-        // the game's surface inside the window (the whole of it, unless an OEM bar shrank it)
+        // the game's surface inside the window (the whole of it, unless an OEM bar shrank or moved it)
         int sx = 0, sy = 0, sw = w, sh = h;
         if (mSurface != null && mSurface.getWidth() > 0 && mSurface.getHeight() > 0) {
             int[] s = new int[2];
@@ -742,16 +845,31 @@ public class GameActivity extends SDLActivity {
             sw = mSurface.getWidth();
             sh = mSurface.getHeight();
         }
-        int[] px = SafeInsetMath.forSurface(inView, w, h, sx, sy, sw, sh);
+        int[] px = SafeInsetMath.surfacePx(dispatched, ignoring, display, visibleBars, w, h, sx, sy, sw, sh);
         float[] next = SafeInsetMath.fractions(px, sw, sh);
-        boolean changed = safeInsets.update(next, nativeInsets);
         if (lastRotation < 0)
             lastRotation = rotation;
+        insetDiag.offer(SafeInsetMath.diagnostic(sw, sh, sx, sy, winW, winH, winX, winY, realW, realH, rotation,
+                dispatched, ignoring, visibleBars, navIgnoring, display, px, next, fullscreen), portLogSink);
+        boolean lowers = safeInsets.anyApplied()
+                && SafeInsetMath.lowersSameRotation(safeInsets.applied(), next, appliedInsetRotation, rotation);
+        if (lowers && !confirmed) {
+            // a lower value in the same rotation (a dialog, the bars coming and going): read again before it counts
+            if (!insetDropPending) {
+                insetDropPending = true;
+                insetHandler.postDelayed(insetDropRecheck, 300);
+            }
+            return;
+        }
+        insetHandler.removeCallbacks(insetDropRecheck);
+        insetDropPending = false;
+        boolean changed = safeInsets.update(next, nativeInsets);
+        appliedInsetRotation = rotation;
         String line = "safe insets " + SafeInsetMath.describe(px) + " px on the " + sw + "x" + sh + " surface (window "
                 + w + "x" + h + ", rotation " + rotation + "; cutout insets "
-                + (dispatched != null ? SafeInsetMath.describe(dispatched) : "none") + ", ignoring visibility "
-                + (ignoring != null ? SafeInsetMath.describe(ignoring) : "n/a") + ", display "
-                + (display != null ? SafeInsetMath.describe(display) : "none") + ")"
+                + SafeInsetMath.describe(dispatched) + ", ignoring visibility "
+                + SafeInsetMath.describe(ignoring) + ", bars " + SafeInsetMath.describe(visibleBars) + ", display "
+                + SafeInsetMath.describe(display) + ")"
                 + (safeInsets.nativeSent() ? "" : ", not yet in the game");
         if (changed || !line.equals(lastInsetLog)) {
             Log.i(TAG, line);
@@ -1143,6 +1261,9 @@ public class GameActivity extends SDLActivity {
     // v1.0.0 (main.c): the cutout's safe insets, LAYAR LEBAR live, Auto Aim, the Madara jump (salto.cs)
     private static native void nativeSetSafeInsets(float left, float right, float top, float bottom);
 
+    /** v1.0.2 (v49): a line straight into port.log; false while port.log is not open yet (the caller sends it again). */
+    private static native boolean nativeLogLine(String line);
+
     static native void nativeSetWidescreen(boolean on);
 
     static native void nativeSetAutoAim(boolean on);
@@ -1199,6 +1320,7 @@ public class GameActivity extends SDLActivity {
      * cutout's side included (Android 9+: SHORT_EDGES, the notch side in landscape; 11+: ALWAYS), with the system bars
      * hidden and shown only for a swipe. 7F set this in the launcher only, so the game kept a black bar over the notch.
      */
+    @SuppressWarnings("deprecation")
     private void applyEdgeToEdge() {
         boolean fullscreen = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE)
                 .getBoolean(LauncherSettings.KEY_FULLSCREEN, true);
@@ -1215,8 +1337,21 @@ public class GameActivity extends SDLActivity {
                 window.setAttributes(attributes);
             }
         }
+        // v1.0.2 (v49): transparent bars with no contrast scrim, so a bar Android or HiOS shows for a moment (a swipe)
+        // is never painted as a solid black band over the side of the game
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.setNavigationBarContrastEnforced(false);
+            window.setStatusBarContrastEnforced(false);
+        }
         android.view.View decor = window.getDecorView();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // v1.0.2 (v49): Android 11+ through WindowInsetsController only. The deprecated setSystemUiVisibility
+            // flags (here and SDL's FLAG_FULLSCREEN) fought the controller on TECNO HiOS (Android 14 Go), which then
+            // kept a solid 58 px navigation bar over the right of the HUD (tecno_kl4_v48_hud_cutoff.png)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN
+                    | WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
             window.setDecorFitsSystemWindows(false);
             android.view.WindowInsetsController insets = decor.getWindowInsetsController();
             if (insets != null) {
@@ -1227,13 +1362,14 @@ public class GameActivity extends SDLActivity {
                 insets.setSystemBarsBehavior(
                         android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             }
+        } else {
+            decor.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         }
-        decor.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
-                | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
 
     /**

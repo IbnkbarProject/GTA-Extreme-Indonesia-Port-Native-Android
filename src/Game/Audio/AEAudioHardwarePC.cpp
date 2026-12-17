@@ -598,7 +598,19 @@ void CAEAudioHardware::GetBeatInfo(tBeatInfo *pComplexBeatInfo)
         return;
     }
 
+#if defined(PLATFORM_LINUX)
+    tTrackHeader *header = m_pTrackLoader ? m_pTrackLoader->ReadTrackHeader(GetActiveTrackID()) : NULL;
+    if (!header)
+    {
+        gBeatInfo.bBeatInfoPresent = false;
+        memset(gBeatInfo.BeatWindow, 0, sizeof(gBeatInfo.BeatWindow));
+        if (pComplexBeatInfo)
+            *pComplexBeatInfo = gBeatInfo;
+        return;
+    }
+#else
     tTrackHeader *header = m_pTrackLoader->ReadTrackHeader(GetActiveTrackID());
+#endif
 
     tBeatInfoBeat *pTrackBeatInfo = header->BeatInfoList;
 

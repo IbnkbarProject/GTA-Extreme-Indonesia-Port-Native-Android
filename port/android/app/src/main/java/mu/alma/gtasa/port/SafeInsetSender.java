@@ -53,4 +53,59 @@ final class SafeInsetSender {
     float[] applied() {
         return applied.clone();
     }
+
+    /** v1.0.2 (v49): whether any value has been applied yet (the first one always is, lower or not). */
+    boolean anyApplied() {
+        return anyApplied;
+    }
+
+    /**
+     * v1.0.2 (v49): a diagnostic line for port.log, sent only when it changed, at most MAX a session. While the game
+     * library is not loaded or port.log not open yet (the sink throws UnsatisfiedLinkError or returns false) the line
+     * waits and flush() sends it later. Plain Java, tested on the host.
+     */
+    static final class Lines {
+        interface Sink {
+            /** True when the line is in port.log. May throw UnsatisfiedLinkError. */
+            boolean log(String line);
+        }
+
+        static final int MAX = 64;
+        private String last, pending;
+        int sent;
+
+        /** A line as it is now: true when it was sent now. The same line as the last one sent is not sent again. */
+        boolean offer(String line, Sink sink) {
+            if (line == null)
+                return false;
+            if (line.equals(last)) {
+                pending = null;
+                return false;
+            }
+            pending = line;
+            return flush(sink);
+        }
+
+        /** Sends the waiting line, if any: true when it was sent now. */
+        boolean flush(Sink sink) {
+            if (pending == null || sink == null || sent >= MAX)
+                return false;
+            boolean ok;
+            try {
+                ok = sink.log(pending);
+            } catch (UnsatisfiedLinkError e) {
+                ok = false;
+            }
+            if (!ok)
+                return false;
+            last = pending;
+            pending = null;
+            sent++;
+            return true;
+        }
+
+        String pending() {
+            return pending;
+        }
+    }
 }

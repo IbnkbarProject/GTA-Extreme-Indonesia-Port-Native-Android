@@ -56,8 +56,27 @@ final class GameFolder {
      * drop and reload walls' textures in sight. Unknown (0) counts as the middle phone.
      */
     static int defaultStreamingMemory(long totalMemBytes) {
-        if (totalMemBytes > 0 && totalMemBytes < 4096L * 1024 * 1024)
-            return 320;
+        return defaultStreamingMemory(totalMemBytes, false);
+    }
+
+    /** v1.0.2 (v49): Android Go's budget (ActivityManager.isLowRamDevice()), and a 4 GB phone's that is not Go. */
+    static final int STREAMING_GO = 192, STREAMING_4GB = 256;
+    /** v1.0.2 (v49): at or under this a tier is a low-RAM one, which PLAY may lower a launcher's budget to. */
+    static final int STREAMING_LOW_TIER_MAX = STREAMING_4GB;
+
+    /**
+     * v1.0.2 (v49): the tiers with Android Go. The four v1.0.2 (48) sessions on a TECNO KL4 (Android 14 Go, MemTotal
+     * 3794 MB) at 320 MB ended with no crash line at RSS 931 MB, lmkd's kill (port_tecno_kl4_v48_latest_10.log):
+     * - Android Go (lowRamDevice): 192 MB, whatever the RAM;
+     * - up to 4 GiB (MemTotal at or under 4096 MB, every phone sold as 4 GB): 256 MB;
+     * - up to 5 GiB: 384 MB; from 5 GiB (every phone sold as 6 GB or 8 GB): 512 MB.
+     * Unknown memory (0) that is not Go counts as the middle phone.
+     */
+    static int defaultStreamingMemory(long totalMemBytes, boolean lowRamDevice) {
+        if (lowRamDevice)
+            return STREAMING_GO;
+        if (totalMemBytes > 0 && totalMemBytes <= 4096L * 1024 * 1024)
+            return STREAMING_4GB;
         if (totalMemBytes >= 5120L * 1024 * 1024)
             return 512;
         return 384;
@@ -165,12 +184,41 @@ final class GameFolder {
         return false;
     }
 
-    /** Raises a budget that followsDevice to deviceMb, as upgradeStreamingMemory(root, deviceMb, userChoseMb). */
+    /**
+     * v1.0.2 (v49): true when PLAY should lower current to a low-RAM tier's deviceMb (STREAMING_LOW_TIER_MAX or less:
+     * Android Go or a 4 GB phone): it is larger, the player did not pick it (userChoseMb), and the launcher wrote it
+     * (launcherWroteMb, or with no record one of LAUNCHER_TIERS). A value the player picked or typed stays, and no
+     * phone with more memory is ever lowered.
+     */
+    static boolean lowersToDevice(int current, int deviceMb, int userChoseMb, int launcherWroteMb) {
+        if (current <= 0 || deviceMb <= 0 || deviceMb > STREAMING_LOW_TIER_MAX || current <= deviceMb
+                || current == userChoseMb)
+            return false;
+        if (current == launcherWroteMb)
+            return true;
+        if (launcherWroteMb > 0)
+            return false;
+        for (int tier : LAUNCHER_TIERS)
+            if (current == tier)
+                return true;
+        return false;
+    }
+
+    /** v1.0.2 (v49): the launcher's budget follows this phone's tier, up (followsDevice) or down (lowersToDevice). */
+    static boolean launcherBudgetMoves(int current, int deviceMb, int userChoseMb, int launcherWroteMb) {
+        return followsDevice(current, deviceMb, userChoseMb, launcherWroteMb)
+                || lowersToDevice(current, deviceMb, userChoseMb, launcherWroteMb);
+    }
+
+    /**
+     * Raises a budget that followsDevice to deviceMb, as upgradeStreamingMemory(root, deviceMb, userChoseMb).
+     * v1.0.2 (v49): or lowers one that lowersToDevice (Android Go, 4 GB).
+     */
     static int upgradeStreamingMemory(File root, int deviceMb, int userChoseMb, int launcherWroteMb)
             throws IOException {
         File file = effectiveLimitsFile(root);
         int current = readStreamingIn(file);
-        if (!followsDevice(current, deviceMb, userChoseMb, launcherWroteMb))
+        if (!launcherBudgetMoves(current, deviceMb, userChoseMb, launcherWroteMb))
             return -1;
         writeStreamingIn(file, deviceMb);
         return current;

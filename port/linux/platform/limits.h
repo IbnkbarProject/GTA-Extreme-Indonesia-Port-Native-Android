@@ -28,6 +28,13 @@ extern "C" void PortLimitsApplyStreamingMemory(void);
 // writes to the PC address of the streaming memory stay at or under it.
 extern "C" unsigned int PortLimitStreamingMemory(void);
 
+// v1.0.2 (v49): lowers the session's streaming budget (the game's cap and the
+// ceiling above) under memory pressure; never raises it.
+extern "C" void PortLimitsLowerStreamingMemory(unsigned int bytes);
+
+// v1.0.2 (v49): 1 on Android Go (the launcher's low_ram), else 0.
+extern "C" int PortLimitsLowRamDevice(void);
+
 // The pool sizes CPools::Initialise uses. They return the game's own defaults
 // until PortLimitsInitialise reads a config.
 extern "C" int PortLimitPedPool(void);

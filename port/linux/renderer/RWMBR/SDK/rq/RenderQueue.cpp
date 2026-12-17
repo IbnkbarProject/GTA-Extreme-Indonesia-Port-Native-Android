@@ -161,6 +161,38 @@ void RenderQueue::Grow(unsigned int size)
     PortLogf("[rq] ", "grew render queue to %u bytes", (unsigned)capacity);
 }
 
+// v1.0.2 (v49): one heavy frame grew the queue to 16 MB on a 3.7 GB Android Go phone (port_tecno_kl4_v48_latest_10.log)
+// and it stayed so for the session. Under memory pressure (osw_linux.cpp's MemoryTick, on the main thread between
+// frames) it goes back to its first size; the next heavy command grows it again. Same hand-over as Grow
+unsigned int RenderQueue::Shrink()
+{
+    size_t capacity = (size_t)(queueEnd - queueStart);
+    if (capacity <= RQ_QUEUE_INITIAL_SIZE || mainWorkPointer != mainPointer)
+        return 0;
+    Flush();
+    char *smaller = (char *)malloc(RQ_QUEUE_INITIAL_SIZE);
+    if (!smaller)
+        return 0;
+    if (useMutex)
+        OS_MutexObtain(commandMutex);
+    free(queueStart);
+    queueStart = smaller;
+    queueEnd = smaller + RQ_QUEUE_INITIAL_SIZE;
+    __atomic_store_n(&renderPointer, smaller, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&mainPointer, smaller, __ATOMIC_SEQ_CST);
+    mainWorkPointer = smaller;
+    if (useMutex)
+        OS_MutexRelease(commandMutex);
+    PortLogf("[rq] ", "shrank render queue from %u to %u bytes (memory pressure)", (unsigned)capacity,
+             (unsigned)RQ_QUEUE_INITIAL_SIZE);
+    return (unsigned int)(capacity - RQ_QUEUE_INITIAL_SIZE);
+}
+
+extern "C" unsigned int PortRenderQueueShrink(void)
+{
+    return renderQueue ? renderQueue->Shrink() : 0u;
+}
+
 char *RenderQueue::ProcessCommand(char *curPointer)
 {
     unsigned int command = *(unsigned int *)curPointer;

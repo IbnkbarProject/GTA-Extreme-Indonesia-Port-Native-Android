@@ -38,6 +38,9 @@ inline void UpdateClumpDNColours(RpClump *pClump, RwBool bForce)
 #include "../Control/script.h"
 #include "../Effects/fx.h"
 #include "../ModelInfo/ClumpModelInfo.h"
+#if defined(PLATFORM_LINUX)
+#include <stdio.h>  // v1.0.2 (v49): GetBoundRect's log
+#endif
 #include "../Pipes/CustomBuildingRenderer.h"
 #include "../Renderer/Coronas.h"
 #include "../Renderer/CustomRoadsignMgr.h"
@@ -515,6 +518,31 @@ void CEntity::DeleteRwObject()
 
 CRect CEntity::GetBoundRect() const
 {
+#if defined(PLATFORM_LINUX)
+    // v1.0.2 (v49): an IPL entry whose model has no collision (a mod's .ide model whose .col never loaded, or an index
+    // with no model info) made GetBoundingBox read through a NULL m_pColModel: SIGSEGV fault 0x0 in GetBoundRect via
+    // CIplStore::LoadIplBoundingBox (port_oppo_cph2477_v46.log). Such an entity gets a 2 x 2 m rect at its position
+    {
+        CBaseModelInfo *pModelInfo = m_nModelIndex >= 0 && m_nModelIndex < NUM_MODEL_INFOS
+                                         ? CModelInfo::GetModelInfo(m_nModelIndex)
+                                         : NULL;
+        if (pModelInfo == NULL || !pModelInfo->HasColModel())
+        {
+            static int said;
+            if (said < 8)
+            {
+                said++;
+                fprintf(stderr, "[entity] model %d has %s: a 2 m square bound rect at (%.0f, %.0f)%s\n",
+                        (int)m_nModelIndex, pModelInfo ? "no collision model" : "no model info", GetPosition().x,
+                        GetPosition().y, said == 8 ? "; no more are logged" : "");
+            }
+            CRect safeRect;
+            safeRect.Add(GetPosition().x - 1.0f, GetPosition().y - 1.0f);
+            safeRect.Add(GetPosition().x + 1.0f, GetPosition().y + 1.0f);
+            return safeRect;
+        }
+    }
+#endif
     CRect rect;
     CVector boundBoxMin = CModelInfo::GetBoundingBox(m_nModelIndex).GetBoundBoxMin();
     CVector boundBoxMax = CModelInfo::GetBoundingBox(m_nModelIndex).GetBoundBoxMax();

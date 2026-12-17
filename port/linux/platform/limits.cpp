@@ -196,6 +196,25 @@ extern "C" int PortLimitObjectPool(void)
     return gObjectPool;
 }
 
+// v1.0.2 (v49): the memory watch (osw_linux.cpp's MemoryTick) lowers the session's streaming budget under critical
+// pressure: the game's cap now, and the ceiling a CLEO script's write (pc_compat_game.cpp's StreamingWrite) is held to.
+// Never raises it
+extern "C" void PortLimitsLowerStreamingMemory(unsigned int bytes)
+{
+    if (!bytes || bytes >= CStreaming::ms_memoryAvailable)
+        return;
+    CStreaming::ms_memoryAvailable = bytes;
+    if (!gStreamingMemory || bytes < gStreamingMemory)
+        gStreamingMemory = bytes;
+}
+
+// v1.0.2 (v49): Android Go (the launcher's low_ram, ActivityManager.isLowRamDevice())
+extern "C" int PortLimitsLowRamDevice(void)
+{
+    const char *lowRam = getenv("GTASA_PORT_LOW_RAM");
+    return lowRam && strcmp(lowRam, "1") == 0;
+}
+
 extern "C" unsigned int PortLimitStreamingMemory(void)
 {
     return gStreamingMemory;
@@ -210,7 +229,8 @@ extern "C" void PortLimitsApplyStreamingMemory(void)
 }
 
 // The device's RAM as the kernel counts it (MemTotal), in MB; 0 when /proc/meminfo cannot be read. The launcher's
-// tiers (GameFolder.defaultStreamingMemory) use the same figure: 320 MB under 4 GiB, 384 to 5 GiB, 512 from 5 GiB
+// tiers (GameFolder.defaultStreamingMemory) use the same figure: v1.0.2 (v49) 192 MB on Android Go, 256 MB up to 4 GiB,
+// 384 to 5 GiB, 512 from 5 GiB
 unsigned int DeviceRamMb()
 {
     FILE *file = fopen("/proc/meminfo", "r");
@@ -247,8 +267,8 @@ void PortLimitsInitialise()
 {
     unsigned int ram = DeviceRamMb();
     const char *tier = getenv("GTASA_PORT_DEVICE_TIER_MB");
-    Log("device RAM %u MB (%.1f GiB, /proc/meminfo MemTotal); the launcher's tier for it: %s MB", ram,
-        ram / 1024.0, tier && *tier ? tier : "unknown");
+    Log("device RAM %u MB (%.1f GiB, /proc/meminfo MemTotal)%s; the launcher's tier for it: %s MB", ram,
+        ram / 1024.0, PortLimitsLowRamDevice() ? ", Android Go (low-RAM device)" : "", tier && *tier ? tier : "unknown");
     ReadFile("limit_adjuster.ini");
     ReadFile("modloader/limit_adjuster.ini");
 

@@ -451,6 +451,33 @@ void PortLogLine(const char *text, int length)
     }
 }
 
+/* v1.0.2 (v49): GameActivity's one-line inset diagnostic (SafeInsetMath.diagnostic), sent only when it changed:
+ * straight into port.log, one line (line ends become spaces, at most 511 bytes). JNI_FALSE while port.log is not open
+ * yet: the activity keeps the line and sends it again (SafeInsetSender.Lines). */
+JNIEXPORT jboolean JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeLogLine(JNIEnv *env, jclass clazz, jstring text)
+{
+    char line[512];
+    const char *chars;
+    size_t n, i;
+
+    (void)clazz;
+    if (!text || !port_log)
+        return JNI_FALSE;
+    chars = (*env)->GetStringUTFChars(env, text, NULL);
+    if (!chars)
+        return JNI_FALSE;
+    n = strlen(chars);
+    if (n > sizeof(line) - 2)
+        n = sizeof(line) - 2;
+    for (i = 0; i < n; i++)
+        line[i] = chars[i] == '\n' || chars[i] == '\r' ? ' ' : chars[i];
+    (*env)->ReleaseStringUTFChars(env, text, chars);
+    line[n++] = '\n';
+    line[n] = 0;
+    PortLogLine(line, (int)n);
+    return JNI_TRUE;
+}
+
 static void *logcat_reader(void *arg)
 {
     int fd = (int)(intptr_t)arg;
@@ -632,6 +659,7 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
     unsetenv("GTASA_PORT_WIDESCREEN");
     unsetenv("GTASA_PORT_MISSION_RETRY");
     unsetenv("GTASA_PORT_DEVICE_TIER_MB");
+    unsetenv("GTASA_PORT_LOW_RAM");  /* v1.0.2 (v49): Android Go, from the launcher */
     /* Phase 7D: the GRAPHICS performance knobs (port/linux/platform/perf_tuning.cpp) */
     unsetenv("GTASA_PORT_GFX_PRESET");
     unsetenv("GTASA_PORT_POSTFX");
@@ -713,6 +741,8 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
             setenv("GTASA_PORT_MISSION_RETRY", value, 1);
         else if (!strcmp(key, "device_tier"))
             setenv("GTASA_PORT_DEVICE_TIER_MB", value, 1);
+        else if (!strcmp(key, "low_ram") && *value)
+            setenv("GTASA_PORT_LOW_RAM", value, 1);
         else if (!strcmp(key, "gfx_preset") && *value)
             setenv("GTASA_PORT_GFX_PRESET", value, 1);
         else if (!strcmp(key, "postfx") && *value)

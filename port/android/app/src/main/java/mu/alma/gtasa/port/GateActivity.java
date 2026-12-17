@@ -1721,15 +1721,23 @@ public class GateActivity extends Activity {
         return String.format(Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0));
     }
 
-    private String memoryLine() {
-        long ram = deviceRamBytes();
-        return "Detected RAM " + (ram > 0 ? gigabytes(ram) : "unknown") + "  →  recommended "
-                + deviceStreamingMemory() + " MB (320 under 4 GB, 384 to 5 GB, 512 from 5 GB).";
+    /** v1.0.2 (v49): Android Go (ActivityManager.isLowRamDevice()), which gets the smallest budget. */
+    private boolean lowRamDevice() {
+        android.app.ActivityManager manager =
+                (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        return manager != null && manager.isLowRamDevice();
     }
 
-    /** This phone's default StreamingMemory (GameFolder.defaultStreamingMemory). */
+    private String memoryLine() {
+        long ram = deviceRamBytes();
+        return "Detected RAM " + (ram > 0 ? gigabytes(ram) : "unknown") + (lowRamDevice() ? " (Android Go)" : "")
+                + "  →  recommended " + deviceStreamingMemory()
+                + " MB (192 on Android Go, 256 up to 4 GB, 384 to 5 GB, 512 from 5 GB).";
+    }
+
+    /** This phone's default StreamingMemory (GameFolder.defaultStreamingMemory, v1.0.2: with Android Go). */
     private int deviceStreamingMemory() {
-        return GameFolder.defaultStreamingMemory(deviceRamBytes());
+        return GameFolder.defaultStreamingMemory(deviceRamBytes(), lowRamDevice());
     }
 
     /** The player's own pick, or -1 if they never changed it. */
@@ -1747,7 +1755,8 @@ public class GateActivity extends Activity {
      * written on less memory): PLAY raises it (GameFolder.followsDevice).
      */
     private boolean oldStreamingBudget(int mb) {
-        return GameFolder.followsDevice(mb, deviceStreamingMemory(), userStreaming(), launcherStreaming());
+        // v1.0.2 (v49): up or down: Android Go and 4 GB phones lower a budget the launcher chose (320 MB)
+        return GameFolder.launcherBudgetMoves(mb, deviceStreamingMemory(), userStreaming(), launcherStreaming());
     }
 
     /**
@@ -1794,16 +1803,20 @@ public class GateActivity extends Activity {
         streamingMeter.set(chosen / (float) GameFolder.STREAMING_MAX, device / (float) GameFolder.STREAMING_MAX);
         boolean oldSeed = oldStreamingBudget(streamingFile);
         String text = "How much of the HD models and textures stay loaded (limit_adjuster.ini). Under 320 MB walls "
-                + "lose their textures for a moment; 512 MB only with 6 GB of RAM or more.";
+                + "lose their textures for a moment; 512 MB only with 6 GB of RAM or more. Android Go and 4 GB "
+                + "phones get less (192 / 256 MB): more is killed by Android without a crash log.";
         if (streamingFile < 0)
             text += " The folder has no value yet: " + chosen + " MB is written on APPLY or PLAY.";
         else if (oldSeed)
             text += " The folder has " + streamingFile + " MB, which the launcher chose (not you): it becomes "
                     + device + " MB. Pick a value to keep your own.";
+        else if (chosen > device && device <= GameFolder.STREAMING_LOW_TIER_MAX)
+            text += " " + chosen + " MB is over this phone's " + device + " MB: Android may close the game.";
         else if (chosen != streamingFile)
             text += " The folder has " + streamingFile + " MB; " + chosen + " MB is written on APPLY.";
         streamingNote.setText(text);
-        streamingNote.setTextColor(oldSeed || (chosen > 384 && device < 512) ? LauncherUi.AMBER
+        streamingNote.setTextColor(oldSeed || (chosen > 384 && device < 512)
+                || (chosen > device && device <= GameFolder.STREAMING_LOW_TIER_MAX) ? LauncherUi.AMBER
                 : LauncherUi.TEXT_FAINT);
     }
 
@@ -2176,6 +2189,8 @@ public class GateActivity extends Activity {
         out.append("mission_retry=").append(missionRetrySwitch.isChecked() ? "on" : "off").append('\n');
         // the RAM tier the launcher used, for the game's [limits] line beside the RAM it reads itself
         out.append("device_tier=").append(deviceStreamingMemory()).append('\n');
+        // v1.0.2 (v49): Android Go, for the game's memory watch (limits.cpp, osw_linux.cpp)
+        out.append("low_ram=").append(lowRamDevice() ? 1 : 0).append('\n');
         // Phase 7E: the streaming budget for the game itself (limits.cpp), as GTASA_PORT_STREAMING_MB
         out.append("streaming_mb=").append(streamingForGame > 0 ? streamingForGame : deviceStreamingMemory())
                 .append('\n');

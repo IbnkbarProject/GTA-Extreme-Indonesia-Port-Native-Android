@@ -178,6 +178,7 @@ set(RENDER_SOURCE ${PORT_LINUX}/stubs/render_null.cpp
 set(PLATFORM_GAME_SOURCES
     ${PORT_LINUX}/platform/osw_linux.cpp
     ${PORT_LINUX}/platform/imfx_port.cpp
+    ${PORT_LINUX}/platform/effect_loader.cpp
     ${PORT_LINUX}/platform/cdstream_linux.cpp
     ${PORT_LINUX}/platform/aliases.cpp
     ${WINDOW_SOURCE}
@@ -202,6 +203,7 @@ set(PLATFORM_SOURCES
     ${PORT_LINUX}/platform/pc_compat_game.cpp
     ${PORT_LINUX}/platform/limits.cpp
     ${PORT_LINUX}/platform/gtaind_mods.cpp
+    ${PORT_LINUX}/platform/effect_loader_check.cpp
     ${PORT_LINUX}/platform/mission_tools.cpp
     ${PORT_LINUX}/platform/port_mods_menu.cpp
     ${PORT_LINUX}/platform/coop.cpp

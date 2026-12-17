@@ -1,5 +1,6 @@
 // See cleo_input.h.
 #include "cleo_input.h"
+#include "cheat_char.h"
 
 #include <pthread.h>
 #include <string.h>
@@ -281,4 +282,15 @@ extern "C" void PortCleoInputRelease()
     gQueue.clear();
     gTypedFrames = 0;
     gGapFrames = 0;
+}
+
+// v1.0.1: cleo_input.h
+extern "C" void PortCheatRequest(const char *code);  // src/Game/Control/cheat.cpp (GTA_PORT)
+extern "C" int PortIsDyomTyping(void);              // cleo.cpp
+
+extern "C" void PortCleoQueueCheatChar(int c)
+{
+    char code[2] = {PortCheatCharFor(c, PortIsDyomTyping()), 0};
+    if (code[0])
+        PortCheatRequest(code);
 }

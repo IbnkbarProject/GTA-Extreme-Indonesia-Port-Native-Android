@@ -155,6 +155,10 @@ const float BIKE_RIDING_SKILL_LIMIT = 1000.0f;
 
 #include "../Core/Main.h"
 
+#if defined(PLATFORM_LINUX)
+bool PortPlayerZSpeedCapRemoved();  // v1.0.1: port/linux/platform/pc_compat_game.cpp
+
+#endif
 static CColPoint aTempPedColPts[MAX_COLLISION_POINTS];
 
 // The float literals left bare in this file are tuning (forces, speeds, distances, times, scales) and arithmetic, most
@@ -1838,7 +1842,15 @@ void CPed::ProcessControl()
     if (!GetIsStanding() && m_vecMoveSpeed.z > 0.25)
     {
         if (GetPlayerData())
+#if defined(PLATFORM_LINUX)
+        {
+            // v1.0.1: the PC's 0x5E91CE, which a CLEO flying mod NOPs (DBALL Z's GOKU_FLY): pc_compat_game.cpp
+            if (!PortPlayerZSpeedCapRemoved())
+                m_vecMoveSpeed.z = 0.25f;
+        }
+#else
             m_vecMoveSpeed.z = 0.25f;
+#endif
         else
             m_vecMoveSpeed = m_vecMoveSpeed * CMaths::Pow(0.95f, CTimer::GetTimeStep());
     }

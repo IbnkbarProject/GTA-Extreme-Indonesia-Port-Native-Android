@@ -94,6 +94,8 @@ struct PcbGlobal
 // A verified PC function. args are in C order (CLEO lists them in push order,
 // the last C argument first; PcBridgeCall gets them already reversed).
 typedef bool (*PcbNative)(uint32_t thisAddress, const uint32_t *args, int count, uint32_t *result);
+// v1.0.1: a method's thisAddress when any object may be this (a CPed's GetBonePosition): the function checks it
+#define PCB_ANY_THIS 0xFFFFFFFFu
 
 // ---- set-up ----------------------------------------------------------------
 
@@ -132,6 +134,8 @@ uint32_t PcBridgeProxy(int kind, void *host, const void *owner);
 void *PcBridgeProxyObject(uint32_t address, int kind, const void **owner = NULL);
 // a pool slot's address, 0 if the object is not in that pool
 uint32_t PcBridgePoolAddress(int pool, const void *host);
+// v1.0.1: the object at a slot's address (its offset 0), NULL for a free slot or any other address
+void *PcBridgePoolObject(uint32_t address, int pool);
 uint32_t PcBridgePoolBase(int pool);
 
 // ---- what the commands use -------------------------------------------------

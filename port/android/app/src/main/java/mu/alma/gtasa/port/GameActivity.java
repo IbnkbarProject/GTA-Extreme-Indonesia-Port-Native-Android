@@ -64,7 +64,25 @@ public class GameActivity extends SDLActivity {
     static final long TYPING_RELEASE_MS = 250;
     static final String TAG = "GtaIndPort";
     // v1.0.0: the display cutout's safe insets last sent (fractions: left, right, top, bottom)
-    private final float[] safeInsets = new float[4];
+    // v1.0.1: the overlay's safe insets and native's apart (SafeInsetSender), and what the display's turns re-check
+    private final SafeInsetSender safeInsets = new SafeInsetSender();
+    private final SafeInsetSender.Native nativeInsets = new SafeInsetSender.Native() {
+        @Override
+        public void send(float left, float right, float top, float bottom) {
+            nativeSetSafeInsets(left, right, top, bottom);
+        }
+    };
+    private final Handler insetHandler = new Handler(Looper.getMainLooper());
+    private final Runnable insetRecheck = new Runnable() {
+        @Override
+        public void run() {
+            refreshSafeInsets("re-check after a turn");
+        }
+    };
+    private android.hardware.display.DisplayManager displayManager;
+    private android.hardware.display.DisplayManager.DisplayListener displayListener;
+    private int lastRotation = -1;
+    private String lastInsetLog;
 
     /** Phase 7E: the launcher's HUD Android (the game's radar top left), which the controls and the badge make room for. */
     private boolean hudAndroid() {
@@ -220,6 +238,16 @@ public class GameActivity extends SDLActivity {
             @Override
             public void cheat(String word) {
                 controls.cheat(word);
+            }
+
+            @Override
+            public void cheatChar(char c) {
+                // v1.0.1: the game thread types it into PC's cheat string (cleo_input.cpp)
+                try {
+                    nativeQueueCheatChar(c);
+                } catch (UnsatisfiedLinkError e) {
+                    Log.w(TAG, "cheat char: the game library is not loaded");
+                }
             }
 
             @Override
@@ -612,34 +640,125 @@ public class GameActivity extends SDLActivity {
                 v.requestApplyInsets();
         });
         decor.requestApplyInsets();
+        // v1.0.1: a 180-degree turn (landscape <-> reverse landscape) keeps the size, so neither the layout listener
+        // nor a configuration change sees it, and some ROMs dispatch no new insets for it: the notch moved sides
+        // and the HUD's right column stayed under it. The display's rotation is watched instead, and the insets
+        // are read again then and once more 150 ms later (ROMs that update WindowInsets late)
+        displayManager = (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
+        if (displayManager != null) {
+            displayListener = new android.hardware.display.DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayAdded(int displayId) {
+                }
+
+                @Override
+                public void onDisplayRemoved(int displayId) {
+                }
+
+                @Override
+                public void onDisplayChanged(int displayId) {
+                    android.view.Display display = getWindow().getDecorView().getDisplay();
+                    if (display == null || display.getDisplayId() != displayId)
+                        return;
+                    int rotation = display.getRotation();
+                    if (rotation == lastRotation) {
+                        safeInsets.retry(nativeInsets);
+                        return;
+                    }
+                    Log.i(TAG, "display rotation " + lastRotation + " -> " + rotation);
+                    lastRotation = rotation;
+                    getWindow().getDecorView().requestApplyInsets();
+                    refreshSafeInsets("rotation " + rotation);
+                    insetHandler.removeCallbacks(insetRecheck);
+                    insetHandler.postDelayed(insetRecheck, 150);
+                }
+            };
+            displayManager.registerDisplayListener(displayListener, insetHandler);
+        }
     }
 
+    /** v1.0.1: the insets read again from the window as it is now (a rotation, focus, resume). */
+    private void refreshSafeInsets(String why) {
+        android.view.View decor = getWindow().getDecorView();
+        if (decor.getWidth() <= 0 || decor.getHeight() <= 0)
+            return;
+        updateSafeInsets(decor, decor.getRootWindowInsets());
+        if (!safeInsets.nativeSent())
+            Log.w(TAG, "safe insets (" + why + "): the game library has not taken them yet");
+    }
+
+    /**
+     * v1.0.1: the largest inset per side of the window's cutout insets, the same ignoring their visibility (11+) and
+     * the display's own cutout with its bounding rects (10+), each in the rotation the display has now; then moved
+     * into the game's surface (a side an OEM's black bar keeps the surface from reaching has none left) as fractions
+     * of it. The overlay is given a changed value; native is sent whatever it lacks (SafeInsetSender).
+     */
+    @SuppressWarnings("deprecation")
     private void updateSafeInsets(android.view.View view, android.view.WindowInsets insets) {
         int w = view.getWidth(), h = view.getHeight();
         if (w <= 0 || h <= 0)
             return;
-        int left = 0, right = 0, top = 0, bottom = 0;
+        int[] dispatched = null, ignoring = null, display = null;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && insets != null) {
             android.view.DisplayCutout cutout = insets.getDisplayCutout();
+            if (cutout != null)
+                dispatched = new int[]{cutout.getSafeInsetLeft(), cutout.getSafeInsetRight(),
+                        cutout.getSafeInsetTop(), cutout.getSafeInsetBottom()};
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && insets != null) {
+            android.graphics.Insets cut =
+                    insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.displayCutout());
+            ignoring = new int[]{cut.left, cut.right, cut.top, cut.bottom};
+        }
+        int[] at = new int[2];
+        view.getLocationOnScreen(at);
+        android.view.Display shown = view.getDisplay();
+        int rotation = shown != null ? shown.getRotation() : -1;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && shown != null) {
+            android.view.DisplayCutout cutout = shown.getCutout();
             if (cutout != null) {
-                left = cutout.getSafeInsetLeft();
-                right = cutout.getSafeInsetRight();
-                top = cutout.getSafeInsetTop();
-                bottom = cutout.getSafeInsetBottom();
+                android.graphics.Point real = new android.graphics.Point();
+                shown.getRealSize(real);
+                java.util.List<android.graphics.Rect> bounds = cutout.getBoundingRects();
+                int[][] rects = new int[bounds.size()][];
+                for (int i = 0; i < rects.length; i++) {
+                    android.graphics.Rect r = bounds.get(i);
+                    rects[i] = new int[]{r.left, r.top, r.right, r.bottom};
+                }
+                int[] safe = {cutout.getSafeInsetLeft(), cutout.getSafeInsetRight(), cutout.getSafeInsetTop(),
+                        cutout.getSafeInsetBottom()};
+                display = SafeInsetMath.inView(SafeInsetMath.max(safe, SafeInsetMath.fromRects(rects, real.x, real.y)),
+                        real.x, real.y, at[0], at[1], w, h);
             }
         }
-        float[] next = {left / (float) w, right / (float) w, top / (float) h, bottom / (float) h};
-        if (java.util.Arrays.equals(next, safeInsets))
-            return;
-        System.arraycopy(next, 0, safeInsets, 0, 4);
-        Log.i(TAG, "safe insets " + left + "/" + right + "/" + top + "/" + bottom + " px on " + w + "x" + h);
-        if (controls != null)
-            controls.setSafeInsets(next);
-        try {
-            nativeSetSafeInsets(next[0], next[1], next[2], next[3]);
-        } catch (UnsatisfiedLinkError e) {
-            Log.w(TAG, "safe insets: the game library is not loaded");
+        int[] inView = SafeInsetMath.max(dispatched, ignoring, display);
+        // the game's surface inside the window (the whole of it, unless an OEM bar shrank it)
+        int sx = 0, sy = 0, sw = w, sh = h;
+        if (mSurface != null && mSurface.getWidth() > 0 && mSurface.getHeight() > 0) {
+            int[] s = new int[2];
+            mSurface.getLocationOnScreen(s);
+            sx = s[0] - at[0];
+            sy = s[1] - at[1];
+            sw = mSurface.getWidth();
+            sh = mSurface.getHeight();
         }
+        int[] px = SafeInsetMath.forSurface(inView, w, h, sx, sy, sw, sh);
+        float[] next = SafeInsetMath.fractions(px, sw, sh);
+        boolean changed = safeInsets.update(next, nativeInsets);
+        if (lastRotation < 0)
+            lastRotation = rotation;
+        String line = "safe insets " + SafeInsetMath.describe(px) + " px on the " + sw + "x" + sh + " surface (window "
+                + w + "x" + h + ", rotation " + rotation + "; cutout insets "
+                + (dispatched != null ? SafeInsetMath.describe(dispatched) : "none") + ", ignoring visibility "
+                + (ignoring != null ? SafeInsetMath.describe(ignoring) : "n/a") + ", display "
+                + (display != null ? SafeInsetMath.describe(display) : "none") + ")"
+                + (safeInsets.nativeSent() ? "" : ", not yet in the game");
+        if (changed || !line.equals(lastInsetLog)) {
+            Log.i(TAG, line);
+            lastInsetLog = line;
+        }
+        if (changed && controls != null)
+            controls.setSafeInsets(next);
     }
 
     private void showCoopChat() {
@@ -680,6 +799,7 @@ public class GameActivity extends SDLActivity {
         // the GL context here, and takes the new surface back in onResume. A context
         // still bound to the destroyed surface is what made the game come back black.
         nativeSetPaused(true);
+        insetHandler.removeCallbacks(insetRecheck);
         fpsHandler.removeCallbacks(fpsTick);
         coopHandler.removeCallbacks(coopPoll);
         packHandler.removeCallbacks(packPoll);
@@ -705,6 +825,9 @@ public class GameActivity extends SDLActivity {
         super.onResume();
         applyEdgeToEdge();
         nativeSetPaused(false);
+        // v1.0.1: the display may have turned while paused; native gets what it lacks
+        if (displayListener != null)
+            refreshSafeInsets("resume");
         if (gamepads != null)
             gamepads.start();
         if (controls != null) {
@@ -731,6 +854,11 @@ public class GameActivity extends SDLActivity {
         fpsHandler.removeCallbacks(fpsTick);
         coopHandler.removeCallbacks(coopPoll);
         packHandler.removeCallbacks(packPoll);
+        // v1.0.1: the display listener goes before SDL's onDestroy (a turn now would find no window)
+        insetHandler.removeCallbacks(insetRecheck);
+        if (displayManager != null && displayListener != null)
+            displayManager.unregisterDisplayListener(displayListener);
+        displayListener = null;
         boolean ending = isFinishing();
         packHandler.removeCallbacksAndMessages(null);
         if (ending && relaunchRequested)
@@ -1042,6 +1170,9 @@ public class GameActivity extends SDLActivity {
     /** Several keys down together for some game frames. */
     static native void nativePulseKeyCombo(int[] vks, int frames);
 
+    /** v1.0.1: a letter or digit of the QWERTY panel into PC's cheat string (main.c, platform/cleo_input.cpp). */
+    static native void nativeQueueCheatChar(int c);
+
     /** The mission pack that runs (CGame::bMissionPackGame), 0 for the game itself. */
     static native int nativeMissionPackId();
 
@@ -1055,6 +1186,9 @@ public class GameActivity extends SDLActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) applyEdgeToEdge();
+        // v1.0.1: the insets again with the focus (the library is loaded by then): native gets what it lacks
+        if (hasFocus && displayListener != null)
+            refreshSafeInsets("focus");
         if (!hasFocus) releaseMouse();
         if (!hasFocus && controls != null)
             controls.releaseAll();
@@ -1086,8 +1220,10 @@ public class GameActivity extends SDLActivity {
             window.setDecorFitsSystemWindows(false);
             android.view.WindowInsetsController insets = decor.getWindowInsetsController();
             if (insets != null) {
-                insets.hide(android.view.WindowInsets.Type.systemBars()
-                        | android.view.WindowInsets.Type.displayCutout());
+                // v1.0.1: the system bars only. Hiding displayCutout() too made some ROMs dispatch no cutout (null
+                // or zero) to the window, so the HUD never moved clear of the notch; the cutout mode above still
+                // lays the surface out under it
+                insets.hide(android.view.WindowInsets.Type.systemBars());
                 insets.setSystemBarsBehavior(
                         android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             }

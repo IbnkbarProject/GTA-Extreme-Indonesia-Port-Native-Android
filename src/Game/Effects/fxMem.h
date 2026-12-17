@@ -22,4 +22,8 @@ public:
     uint8 *GetMem(s_native numBytes, int32 alignment);
     void Optimise();
     void Reset();
+#if defined(PLATFORM_LINUX)
+    // v1.0.1: what is left of the pool (port/linux/platform/effect_loader.cpp)
+    uint32 PortFreeBytes() const { return m_currByte < m_size ? m_size - m_currByte : 0; }
+#endif
 };

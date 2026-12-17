@@ -32,8 +32,11 @@ android {
         targetSdk 34
         // v1.0.0 final: versionCode 46 (DYOM mission cutscenes now show CUTSCENE SKIP instead of DYOM_CAM; DYOM editor
         // camera placement CUTHLP keeps DYOM_CAM; v45 removed CLEO menu Tombol keypad tab)
-        versionCode 46
-        versionName '1.0.0'
+        // v1.0.1: versionCode 47 (PC mod compatibility: self-decrypting CLEO scripts, the superhero mods' PC calls,
+        // EffectLoader .fxs/.png, nested ModLoader packs, the DXT1A skin fix, QWERTY cheats + TAB/TAHAN latch, the
+        // GitHub update check, the HUD's safe insets after a 180-degree turn)
+        versionCode 47
+        versionName '1.0.1'
 
         ndk {
             // Phase 7E: one universal APK, 64-bit and 32-bit ARM ("Aplikasi tidak kompatibel" on 32-bit phones)

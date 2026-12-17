@@ -28,6 +28,11 @@ class FxManager_c
     friend class FxEmitter_c;
     // the wind's direction and strength are the manager's
     friend class FxInfoWind_c;
+#if defined(PLATFORM_LINUX)
+    // v1.0.1: PC EffectLoader's .png/.fxs files, loaded into the fx dictionary and the blueprint list
+    // (port/linux/platform/effect_loader.cpp)
+    friend void PortEffectLoaderLoad(FxManager_c *manager);
+#endif
 
     List_c m_fxSystemBPList;
     List_c m_fxSystemList;

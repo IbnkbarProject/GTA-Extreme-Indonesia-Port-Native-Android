@@ -34,6 +34,14 @@ final class ModToolbar {
 
         void cheat(String word);
 
+        /**
+         * v1.0.1: a letter or digit typed on the panel, for PC's cheat string, as a PC keyboard fills it: a script's
+         * test_cheat ("DBALL") reads it (GameActivity: nativeQueueCheatChar). Not while DYOM takes a text, nor with
+         * SHIFT, CTRL or ALT down.
+         */
+        default void cheatChar(char c) {
+        }
+
         void showKeyboard();
 
         /** controls_cleo.ini as it is now; the packs of its groups that are off go in offPacks. */
@@ -62,7 +70,7 @@ final class ModToolbar {
     /** A SHIFT, CTRL or CAPS press shorter than this latches; a longer one is a hold. */
     static final long LATCH_TAP_MS = 400;
     private static final int KEYS = 0, PADS = 1, MODE = 3, LATCH = 4, KEYBOARD = 5,
-            FILTERS = 6, NUMBERS = 7, KB_MODE = 8, RESET = 9, CLOSE = 10, FKEYS = 11;
+            FILTERS = 6, NUMBERS = 7, KB_MODE = 8, RESET = 9, CLOSE = 10, FKEYS = 11, HOLD = 12;
 
     // v1.0.0: QWERTY's look: a light dark glass panel, semi-transparent keys with a thin bright rim, white text
     static final int QWERTY_PANEL = 0x7A0B0F14, QWERTY_KEY = 0x8C18202A, QWERTY_KEY_ON = 0xB0466030,
@@ -78,6 +86,8 @@ final class ModToolbar {
         int pointerId = -1;
         boolean padsSent;    // v1.0.0 (v41): the press sent its pads (not while DYOM took a text)
         boolean wasLatched;
+        // v1.0.1: TAHAN: this press holds its keys when it lifts (holdLatch) / let go of keys TAHAN held (holdUnlatch)
+        boolean holdLatch, holdUnlatch;
         long downTime;
         float weight = 1f;   // its share of a row
 
@@ -104,6 +114,9 @@ final class ModToolbar {
     private int mode = PAD;
     private String kbMode = KB_COMPACT;
     private boolean filtersOpen, numbersOpen, fkeysOpen;
+    // v1.0.1: TAHAN (QWERTY's bottom row): while on, a tapped key stays down until it's tapped again or TAHAN goes off
+    // (DBALL Z's "hold TAB, then press 1" with one finger, or two keys held for a third)
+    private boolean holdMode;
     // v1.0.0 (v41): DYOM takes a text (the game's state bit 16384): Y and N type only, the CLEO scripts are held
     private boolean dyomTyping;
     private int missionPack;
@@ -306,8 +319,11 @@ final class ModToolbar {
                 letters("ZXCVBNM", 1.2f), w(1.2f, keys("\u2191", ModControls.VK_UP)),
                 w(1.5f, new Button("KB", KEYBOARD)));
         row(left, right, top + rowH * rows++, rowH, w(1.4f, latch("CTRL", ModControls.VK_CONTROL)),
-                w(1.3f, latch("ALT", VK_ALT)), w(1.3f, keys("TAB", ModControls.VK_TAB)),
-                w(4.1f, keys("SPACE", ModControls.VK_SPACE)), w(1.2f, keys("\u2190", ModControls.VK_LEFT)),
+                // v1.0.1: TAB latches as SHIFT does (DBALL Z's transformations are "hold TAB, then 1 to 6"); TAHAN
+                // holds any key
+                w(1.3f, latch("ALT", VK_ALT)), w(1.3f, latch("TAB", ModControls.VK_TAB)),
+                w(2.9f, keys("SPACE", ModControls.VK_SPACE)), w(1.2f, new Button("TAHAN", HOLD)),
+                w(1.2f, keys("\u2190", ModControls.VK_LEFT)),
                 w(1.2f, keys("\u2193", ModControls.VK_DOWN)), w(1.2f, keys("\u2192", ModControls.VK_RIGHT)),
                 w(1.0f, new Button("F1-12", FKEYS)));
         panel.set(left - unit * 0.01f, top - unit * 0.008f, right + unit * 0.01f,
@@ -482,11 +498,25 @@ final class ModToolbar {
         switch (button.type) {
             case KEYS:
             case PADS:
+                // v1.0.1: TAHAN on: a second tap on keys it holds lets them go
+                button.holdUnlatch = holdMode && allLatched(button.keys);
+                if (button.holdUnlatch) {
+                    for (int key : button.keys) {
+                        latched.remove(key);
+                        host.key(key, false);
+                    }
+                    button.padsSent = false;
+                    break;
+                }
+                button.holdLatch = holdMode && button.keys.length > 0;
                 if (button.keys.length > 0) {
                     host.pulse(button.keys, PULSE_FRAMES);
                     for (int key : button.keys)
                         host.key(key, true);
                 }
+                // v1.0.1: a letter or digit into PC's cheat string too
+                if (!dyomTyping && button.keys.length == 1 && cheatKey(button.keys[0]) && !modifierDown())
+                    host.cheatChar((char) button.keys[0]);
                 // v1.0.0 (v41): not while DYOM takes a text: Y / N would answer its menu, not type
                 button.padsSent = !dyomTyping;
                 if (button.padsSent) {
@@ -512,11 +542,20 @@ final class ModToolbar {
         switch (button.type) {
             case KEYS:
             case PADS:
+                if (button.holdUnlatch) {
+                    // the press let TAHAN's keys go already
+                    button.holdUnlatch = false;
+                    break;
+                }
                 for (int key : button.keys) {
+                    // v1.0.1: TAHAN's tap keeps the keys down
+                    if (button.holdLatch && lifted)
+                        latched.add(key);
                     // a latched SHIFT or CTRL stays down
-                    if (!latched.contains(key))
+                    else if (!latched.contains(key))
                         host.key(key, false);
                 }
+                button.holdLatch = false;
                 // what the press sent, even if DYOM's typing changed since
                 if (button.padsSent) {
                     for (int pad : button.pads)
@@ -556,6 +595,10 @@ final class ModToolbar {
                     fkeysOpen = !fkeysOpen;
                     rebuild();
                 }
+                break;
+            case HOLD:
+                if (lifted)
+                    setHoldMode(!holdMode);
                 break;
             case KB_MODE:
                 if (lifted) {
@@ -602,6 +645,47 @@ final class ModToolbar {
         return latched.contains(key);
     }
 
+    /** v1.0.1: TAHAN on or off; off lets go of every key it, or a latch, holds. */
+    void setHoldMode(boolean on) {
+        holdMode = on;
+        if (!on) {
+            for (int key : latched)
+                host.key(key, false);
+            latched.clear();
+        }
+    }
+
+    boolean holdMode() {
+        return holdMode;
+    }
+
+    private boolean allLatched(int[] keys) {
+        if (keys.length == 0)
+            return false;
+        for (int key : keys)
+            if (!latched.contains(key))
+                return false;
+        return true;
+    }
+
+    /** v1.0.1: what PC's cheat string takes from a key: A to Z and 0 to 9 (the virtual keys are their ASCII). */
+    static boolean cheatKey(int vk) {
+        return (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9');
+    }
+
+    /** v1.0.1: SHIFT, CTRL or ALT down (latched or under a finger): a shortcut, not a letter of a cheat. */
+    private boolean modifierDown() {
+        if (latched.contains(ModControls.VK_SHIFT) || latched.contains(ModControls.VK_CONTROL)
+                || latched.contains(VK_ALT))
+            return true;
+        for (Button b : buttons) {
+            if (b.type == LATCH && b.pointerId != -1 && (b.keys[0] == ModControls.VK_SHIFT
+                    || b.keys[0] == ModControls.VK_CONTROL || b.keys[0] == VK_ALT))
+                return true;
+        }
+        return false;
+    }
+
     private void setMode(int next) {
         if (next == CLEO) {
             // the CLEO menu takes the screen; the toolbar keeps its mode under it
@@ -625,6 +709,8 @@ final class ModToolbar {
                 || (button.type == FILTERS && filtersOpen)
                 || (button.type == NUMBERS && numbersOpen)
                 || (button.type == FKEYS && fkeysOpen)
+                || (button.type == HOLD && holdMode)
+                || ((button.type == KEYS || button.type == PADS) && allLatched(button.keys))
                 || (button.type == KB_MODE && (button.value == 1) == KB_QWERTY.equals(kbMode));
     }
 

@@ -1,5 +1,5 @@
 // Matched shapes worth knowing: the Or/AssignBlockToPixels templates index the colour table mask-then-shift
-// (`(b & 0x0C) >> 2`); the u16 decoder tests `!doColorCompare || colorTable[0] >= colorTable[1]` in that order.
+// (`(b & 0x0C) >> 2`); v1.0.1: both colour decoders pick the 3-colour mode from the endpoints, `doColorCompare && c0 <= c1`.
 // From16To32's green is three terms, `(src & 0x0700) >> 3 | (src & 0x00E0) >> 3 | (src & 0x0700) >> 9` (the columns
 // 19, 35, 58, 64 and 100 of line 259 fit it exactly): a mask per byte lets the 16-bit colour be split into its bytes,
 // so it is never materialised and the compare recomputes it. DecodeDXTColorBlock8888's colorTable[3] puts the doubled
@@ -187,7 +187,12 @@ inline void dxtSwizzler_DecodeDXTColorBlock(const u1 *dxtBlock, u2 *pixels, u4 p
     colorTable[0] = dxtBlock[0] | (dxtBlock[1] << 8);
     colorTable[1] = dxtBlock[2] | (dxtBlock[3] << 8);
 
-    if (!doColorCompare || colorTable[0] >= colorTable[1])
+    // v1.0.1: S3TC's rule: color0 > color1 is the 4-colour opaque block, color0 <= color1 the 3-colour block whose
+    // index 3 is transparent (DXT1 with alpha). It is decided here, from the endpoints, not from what index 3 decoded to
+    // (a 4-colour block's index 3 can be 0, pure black, and was taken for transparent)
+    const bool threeColor = doColorCompare && colorTable[0] <= colorTable[1];
+
+    if (!threeColor)
     {
         colorTable[2] = (((2 * (colorTable[0] >> 11) + (colorTable[1] >> 11)) / 3) << 11) |
                         (((2 * ((colorTable[0] >> 5) & 0x3F) + ((colorTable[1] >> 5) & 0x3F)) / 3) << 5) |
@@ -217,13 +222,15 @@ inline void dxtSwizzler_DecodeDXTColorBlock(const u1 *dxtBlock, u2 *pixels, u4 p
         return;
 
     case GL_UNSIGNED_SHORT_5_5_5_1:
-        if (colorTable[3] == 0)
-        {
-            colorTable[0] = (colorTable[0] & 0xFFC0) | ((colorTable[0] << 1) & 0x3E) | 1;
-            colorTable[1] = (colorTable[1] & 0xFFC0) | ((colorTable[1] << 1) & 0x3E) | 1;
-            colorTable[2] = (colorTable[2] & 0xFFC0) | ((colorTable[2] << 1) & 0x3E) | 1;
-            colorTable[3] = colorTable[2] & ~1;
-        }
+        // v1.0.1: every block goes from RGB565 to RGBA5551 (the 4-colour ones were uploaded as raw 565 before: blue's
+        // low bit read as the alpha, green's low bit as blue's top: the speckled see-through skins, connor.txd)
+        colorTable[0] = (colorTable[0] & 0xFFC0) | ((colorTable[0] << 1) & 0x3E) | 1;
+        colorTable[1] = (colorTable[1] & 0xFFC0) | ((colorTable[1] << 1) & 0x3E) | 1;
+        colorTable[2] = (colorTable[2] & 0xFFC0) | ((colorTable[2] << 1) & 0x3E) | 1;
+        if (threeColor)
+            colorTable[3] = colorTable[2] & ~1;  // transparent, with colour 2's RGB (no dark fringe when filtered)
+        else
+            colorTable[3] = (colorTable[3] & 0xFFC0) | ((colorTable[3] << 1) & 0x3E) | 1;
         break;
     }
 
@@ -242,10 +249,15 @@ inline void dxtSwizzler_DecodeDXTColorBlock8888(const u1 *dxtBlock, u4 *pixels, 
 {
     u4 colorTable[4];
 
-    colorTable[0] = From16To32(dxtBlock[1] * 256 + dxtBlock[0]);
-    colorTable[1] = From16To32(dxtBlock[3] * 256 + dxtBlock[2]);
+    const u2 c0 = (u2)(dxtBlock[0] | (dxtBlock[1] << 8));
+    const u2 c1 = (u2)(dxtBlock[2] | (dxtBlock[3] << 8));
+    // v1.0.1: as dxtSwizzler_DecodeDXTColorBlock, from the endpoints (c0 <= c1: the 3-colour block)
+    const bool threeColor = doColorCompare && c0 <= c1;
 
-    if (!doColorCompare || (dxtBlock[1] * 256 + dxtBlock[0]) >= (dxtBlock[3] * 256 + dxtBlock[2]))
+    colorTable[0] = From16To32(c0);
+    colorTable[1] = From16To32(c1);
+
+    if (!threeColor)
     {
         colorTable[2] = (((2 * (colorTable[0] & 0xFF) + (colorTable[1] & 0xFF)) / 3) << 0) |
                         (((2 * ((colorTable[0] >> 8) & 0xFF) + ((colorTable[1] >> 8) & 0xFF)) / 3) << 8) |
@@ -271,15 +283,12 @@ inline void dxtSwizzler_DecodeDXTColorBlock8888(const u1 *dxtBlock, u4 *pixels, 
     {
         const u4 alphaConst = 0xFF000000;
 
-        if (colorTable[3] == 0)
-        {
-            if (!hasAlpha)
-                colorTable[3] = colorTable[2] | alphaConst;
-            else
-                colorTable[3] = colorTable[2];
-        }
+        // v1.0.1: index 3 of a 3-colour block is transparent (colour 2's RGB, no dark fringe) with alpha, opaque black
+        // without; of a 4-colour block always opaque (pure black 0x000000 was taken for transparent)
+        if (threeColor)
+            colorTable[3] = hasAlpha ? (colorTable[2] & 0x00FFFFFF) : alphaConst;
         else
-            colorTable[3] = colorTable[3] | alphaConst;
+            colorTable[3] |= alphaConst;
 
         colorTable[0] |= 0xFF000000;
         colorTable[1] |= 0xFF000000;

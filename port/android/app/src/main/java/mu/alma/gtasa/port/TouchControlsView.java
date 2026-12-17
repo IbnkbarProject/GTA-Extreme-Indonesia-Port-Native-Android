@@ -264,6 +264,7 @@ public class TouchControlsView extends View implements Runnable {
     private boolean phoneActive;   // 4096: Phase 7G, the phone rings or a call is on (GTA Mobile's phone)
     private boolean dyomCam;       // 8192: v1.0.0 (v41), DYOM's camera / placing screen (GTA Mobile's DYOM_CAM)
     private boolean dyomTyping;    // 16384: v1.0.0 (v41), DYOM takes a text (the keyboard's Y / N only type)
+    private boolean psMinigame;    // 32768: v1.0.1, a rhythm / button minigame (HudLayoutManager.PS_MINIGAME)
     // v1.0.0 (v41): DYOM_CAM's pad (DyomCamControls): whether the set is up, NAIK / TURUN held, the stick's own axes,
     // the drag's stick, and the Circle / Square it holds now
     private boolean dyomCamOn, dyomUp, dyomDown, dyomCircle, dyomSquare;
@@ -816,6 +817,9 @@ public class TouchControlsView extends View implements Runnable {
             return HudLayoutManager.CUTSCENE;
         // v1.0.0 (v41): DYOM's camera screen (its script holds the pad too: bit 16) has its own set
         if (mobile && dyomCam) return HudLayoutManager.DYOM_CAM;
+        // v1.0.1: the PS controller for the Lowrider / dance beat and the button minigames, in both styles (Classic PS
+        // Pad's L3 and R3 sit where LD_BEAT's ring is)
+        if (psMinigame) return HudLayoutManager.PS_MINIGAME;
         if (mobile && (scriptMenu || conversation)) return HudLayoutManager.DPAD;
         if (inAircraft)
             return HudLayoutManager.AIR;
@@ -1194,6 +1198,7 @@ public class TouchControlsView extends View implements Runnable {
     boolean stickShown() {
         return !frontend && !notInPlay && padEnabled && !gamepadHidden && !userHidden
                 && playContext() != HudLayoutManager.CUTSCENE
+                && playContext() != HudLayoutManager.PS_MINIGAME
                 && !HudLayoutManager.arrows(mobile, playContext(), steeringButtons);
     }
 
@@ -1203,6 +1208,7 @@ public class TouchControlsView extends View implements Runnable {
         long now = SystemClock.uptimeMillis();
         if (stickShown() || (fadingOut && !frontend && !notInPlay && !userHidden && padEnabled
                 && playContext() != HudLayoutManager.CUTSCENE
+                && playContext() != HudLayoutManager.PS_MINIGAME
                 && !HudLayoutManager.arrows(mobile, playContext(), steeringButtons)))
             drawStick(canvas);
         if (padEnabled && (!gamepadHidden || fadingOut) && (frontend ? inSettings : !notInPlay)) {
@@ -1258,7 +1264,8 @@ public class TouchControlsView extends View implements Runnable {
         boolean active = c.action == ACT_KEYBOARD && toolbar != null && toolbar.keyboardOpen();
         int ring = c.pressed ? 0xFFFFFFFF : active ? 0xFF7FD68C : 0;
         boolean spriteDrawn = false;
-        if (mobile && !frontend && playContext() != HudLayoutManager.DPAD) {
+        if (mobile && !frontend && playContext() != HudLayoutManager.DPAD
+                && playContext() != HudLayoutManager.PS_MINIGAME) {
             long now = SystemClock.uptimeMillis();
             float step = Math.max(1, Math.min(32, now - c.animationTime)) / 95f;
             c.animationTime = now;
@@ -1345,6 +1352,18 @@ public class TouchControlsView extends View implements Runnable {
                 (state & 1024) != 0);
         setContextBits((state & 2048) != 0, (state & 4096) != 0);
         setDyomBits((state & 8192) != 0, (state & 16384) != 0);
+        setPsMinigame((state & PS_MINIGAME_BIT) != 0);
+    }
+
+    /** v1.0.1: osw_linux.cpp's PORT_STATE_PS_MINIGAME. */
+    static final int PS_MINIGAME_BIT = 32768;
+
+    /** v1.0.1: bit 32768, a rhythm or button minigame: the PS controller set (PS_MINIGAME), no stick. */
+    public void setPsMinigame(boolean on) {
+        if (on == psMinigame)
+            return;
+        psMinigame = on;
+        rebuildControls();
     }
 
     /** v1.0.0 (v41): bits 8192 (DYOM's camera screen: DYOM_CAM) and 16384 (DYOM takes a text). */

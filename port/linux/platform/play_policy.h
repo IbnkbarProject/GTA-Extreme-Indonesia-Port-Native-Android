@@ -122,3 +122,78 @@ inline bool PortCutsceneActive(bool playing, bool frontendMenu, bool realCutscen
 {
     return playing && !frontendMenu && (realCutscene || wideScreen) && !dyomEditorActive;
 }
+
+// v1.0.1: the PS controller set for the rhythm and button minigames (the overlay's state bit 32768). Read from v7.1's
+// own scripts (data/script, read-only):
+// - main.scm's LOWGAME thread (0x19FEE, started by LOWR "Lowrider" and SWEET6 "Cesar Vialpando" with BDISPLY, the
+//   LD_BEAT display at 0x1CDEA) reads only the right stick (0494 at 0x1C934 into $76/$80, tested at 0x1C9E8 on), and
+//   BDISPLY draws its target ring at (265 + 53.6, 390) and the arrows from x 265 to 620 of 640 x 448: the bottom strip
+//   from the middle to the right edge. main.scm never uses 09BD; the beat track (IsBeatInfoPresent) is the signal.
+// - script.img's 09BD (SET_MINIGAME_IN_PROGRESS) scripts that are played with the D-pad and the face buttons, by
+//   their 03A4 names: dance.scm DANCE (left stick, 0494 at +0x4248), basketb.scm BBALL, blackj.scm BLACKJ,
+//   roulette.scm ROULETE, vidpok.scm VIDPOK, wheelo.scm WOF, slot_machine.scm BANDIT, gf_sex.scm GFSEX. The shops
+//   (AMUNAT, BARB, CARMOD, CLOTH, TATTO, WARROBE, JFUD: their own script menus) and the cranes (CRANE1-3: both sticks)
+//   set 09BD too and are left out. The gym scripts (GYMBENC, GYMBIKE, GYMDUMB, GYMTREA) never set 09BD and have no
+//   other sure sign, so they keep the usual set
+#define PORT_STATE_PS_MINIGAME 32768
+
+inline bool PortPsMinigameScriptName(const char *name)
+{
+    static const char *const names[] = {"dance", "bball", "blackj", "roulete", "vidpok", "wof", "bandit", "gfsex"};
+    if (!name)
+        return false;
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        const char *a = name;
+        const char *b = names[i];
+        unsigned n = 0;
+        // a script's name is 8 characters at most and not always terminated
+        while (n < 8 && *a && *b) {
+            char ca = *a;
+            if (ca >= 'A' && ca <= 'Z')
+                ca = (char)(ca - 'A' + 'a');
+            if (ca != *b)
+                break;
+            ++a;
+            ++b;
+            ++n;
+        }
+        if (!*b && (n == 8 || !*a))
+            return true;
+    }
+    return false;
+}
+
+inline bool PortPsMinigameActive(bool playing, bool frontendMenu, bool cutscene, int menusInUse, bool beatTrack,
+                                 bool miniGameFlag, bool buttonGameRunning)
+{
+    return playing && !frontendMenu && !cutscene && menusInUse == 0 &&
+           (beatTrack || (miniGameFlag && buttonGameRunning));
+}
+
+// v1.0.1: which stick the touch D-pad also pushes (window_sdl2.cpp): 2, the right stick, for a beat in a vehicle
+// (LOWGAME's hydraulics); 1, the left stick, for the minigame flag (as before) or a beat on foot (DANCE); 0 none
+#define PORT_DPAD_STICK_NONE 0
+#define PORT_DPAD_STICK_LEFT 1
+#define PORT_DPAD_STICK_RIGHT 2
+
+inline int PortDpadStickTargetFor(bool miniGameFlag, bool beatTrack, bool inVehicle)
+{
+    if (beatTrack && inVehicle)
+        return PORT_DPAD_STICK_RIGHT;
+    if (miniGameFlag || beatTrack)
+        return PORT_DPAD_STICK_LEFT;
+    return PORT_DPAD_STICK_NONE;
+}
+
+// the D-pad's arrows as a stick at full deflection, two at once for a diagonal; an axis with no arrow keeps its value
+inline void PortDpadToStick(bool up, bool down, bool left, bool right, int *x, int *y)
+{
+    if (right)
+        *x = 32767;
+    else if (left)
+        *x = -32767;
+    if (down)
+        *y = 32767;
+    else if (up)
+        *y = -32767;
+}

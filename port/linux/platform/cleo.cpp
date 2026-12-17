@@ -889,6 +889,18 @@ std::string FindScriptFile(const std::string &folder, const char *name)
     candidate = ResolvePath(name);
     if (access(candidate.c_str(), R_OK) == 0)
         return candidate;
+    // v1.0.1: 0A92/0A94's name as a file name (backslashes, any case): the game's folder, CLEO/, the starting script's
+    // folder and its modloader pack's cleo folder (DBALL Z's DBALLZ.cs starts "DBALL\GOKU\GOKU.GOKU", which sits in
+    // modloader/DBALL Z/Cleo/DBall/Goku/; AURA/GOKUAA_S.GOKU starts "DBALL\GOKU\SMOKE\GOKUA_S.GOKU" from there).
+    // Any extension: a PC pack's sub-scripts are .GOKU, .s, .txt as often as .cs
+    bool exists = false;
+    if (PortCleoResolvePathEx(std::string(), folder, name, false, candidate, &exists) && exists &&
+        access(candidate.c_str(), R_OK) == 0)
+    {
+        struct stat info;
+        if (stat(candidate.c_str(), &info) == 0 && S_ISREG(info.st_mode))
+            return candidate;
+    }
     return std::string();
 }
 

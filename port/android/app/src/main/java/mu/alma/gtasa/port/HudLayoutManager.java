@@ -26,7 +26,23 @@ final class HudLayoutManager {
      * TURUN (Square with the stick up / down: its height), PILIH (Cross) and BATAL (F, Triangle). Not in the HUD editor.
      */
     static final int DYOM_CAM = 7;
-    static final int[] ALL_CONTEXTS = {FOOT, VEHICLE, BIKE, AIR, CUTSCENE, DPAD, SETTINGS, DYOM_CAM};
+    /**
+     * v1.0.1: a rhythm or button minigame (the game's state bit 32768, osw_linux.cpp / play_policy.h): the Lowrider
+     * challenge and Cesar Vialpando (LOWGAME, the right stick), the dance floor and Life's a Beach (DANCE), the casino
+     * games, basketball. The PS controller in both styles: a big D-pad on the left, the diamond and R1 on the right, L1
+     * by the D-pad, the camera and pause at the top, and the bottom middle and right clear for LD_BEAT's ring and the
+     * arrows sliding to it (BEAT_ZONE). Not in the HUD editor.
+     */
+    static final int PS_MINIGAME = 8;
+    static final int[] ALL_CONTEXTS = {FOOT, VEHICLE, BIKE, AIR, CUTSCENE, DPAD, SETTINGS, DYOM_CAM, PS_MINIGAME};
+
+    /*
+     * v1.0.1: what main.scm's BDISPLY (0x1CDEA, read-only v7.1) draws on a 640 x 448 screen: the target ring (sprite
+     * 17, 64 x 64) at x 265 + 53.6 (G4152 + 800 / 5300 of G4160's 355), y 390 (G4156), and the 32 x 32 arrows from x 265
+     * to 620. With their halves and a margin: x 0.36 to the right edge, y 0.77 to the bottom. Nothing of PS_MINIGAME's
+     * may touch it.
+     */
+    static final Zone BEAT_ZONE = new Zone("LD_BEAT RING / ARROWS", 0.36f, 0.77f, 1f, 1f);
 
     // ---- the controls ---------------------------------------------------------------------------------------------
     // top centre
@@ -403,6 +419,50 @@ final class HudLayoutManager {
         return out;
     }
 
+    // v1.0.1: PS_MINIGAME's sizes and room, as fractions of the short side (the radius before the size setting)
+    static final float MINI_DPAD_R = 0.062f, MINI_FACE_R = 0.060f, MINI_SHOULDER_R = 0.045f, MINI_GAP = 0.025f;
+    /** The diamond's buttons sit this many radii from its centre (diagonal neighbours 2.47 radii apart). */
+    static final float MINI_FACE_OFFSET = 1.75f;
+
+    /**
+     * v1.0.1: PS_MINIGAME placed. The D-pad's centre is right of the dock column, at the height that keeps it clear of
+     * the radar (HUD Android's top left, PC's bottom left) and above BEAT_ZONE; the diamond's right edge a gap from the
+     * screen's, centred between the weapon / money band (y 0.30) and BEAT_ZONE; R1 up left of the diamond and L1 up
+     * right of the D-pad, so the shoulders touch neither.
+     */
+    private static List<Slot> psMinigame(float w, float h, float s, boolean android) {
+        float unit = Math.min(w, h);
+        List<Slot> out = new ArrayList<Slot>();
+        out.add(new Slot(CAMERA, w * .455f, h * .080f, unit * .034f * s));
+        out.add(new Slot(PAUSE, w * .545f, h * .080f, unit * .034f * s));
+        float[] dockY = android ? ANDROID_DOCK_Y : DOCK_Y;
+        for (int i = 0; i < DOCK.length; i++)
+            out.add(new Slot(DOCK[i], w * DOCK_X, h * dockY[i], unit * DOCK_R));
+        float dr = unit * MINI_DPAD_R * s, dOff = dr * 1.55f;
+        float dx = w * DOCK_X + unit * DOCK_R + unit * MINI_GAP + dOff + dr;
+        float dy = h * (android ? .555f : .480f);
+        out.add(new Slot(DPAD_UP, dx, dy - dOff, dr));
+        out.add(new Slot(DPAD_DOWN, dx, dy + dOff, dr));
+        out.add(new Slot(DPAD_LEFT, dx - dOff, dy, dr));
+        out.add(new Slot(DPAD_RIGHT, dx + dOff, dy, dr));
+        float sr = unit * MINI_SHOULDER_R * s;
+        out.add(new Slot(L1, dx + 2f * dOff, dy - dOff, sr));
+        float fr = unit * MINI_FACE_R * s, fOff = fr * MINI_FACE_OFFSET;
+        float fx = w - unit * MINI_GAP - fOff - fr;
+        float fy = h * (.30f + BEAT_ZONE.top) * .5f;
+        out.add(new Slot(TRIANGLE, fx, fy - fOff, fr));
+        out.add(new Slot(CIRCLE, fx + fOff, fy, fr));
+        out.add(new Slot(CROSS, fx, fy + fOff, fr));
+        out.add(new Slot(SQUARE, fx - fOff, fy, fr));
+        out.add(new Slot(R1, fx - 2f * fOff, fy - fOff, sr));
+        return out;
+    }
+
+    /** v1.0.1: whether a placed slot of PS_MINIGAME would cover BEAT_ZONE on a w x h screen. */
+    static boolean coversBeat(Slot slot, float w, float h) {
+        return BEAT_ZONE.touches(slot.x, slot.y, slot.r, w, h);
+    }
+
     // ---- placing ----------------------------------------------------------------------------------------------------
 
     /** The controls of one context, placed on a w x h screen; scale is the player's size setting (clamped). */
@@ -418,6 +478,8 @@ final class HudLayoutManager {
     static List<Slot> layout(int context, float w, float h, float scale, boolean android,
                              boolean mobile, boolean buttons, String csv) {
         float s = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
+        if (context == PS_MINIGAME)
+            return psMinigame(w, h, s, android);
         float unit = Math.min(w, h);
         List<Slot> out = new ArrayList<Slot>();
         for (Def def : defs(context, android, mobile, buttons)) {

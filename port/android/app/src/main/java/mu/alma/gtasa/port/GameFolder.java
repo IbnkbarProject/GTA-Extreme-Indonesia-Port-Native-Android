@@ -654,7 +654,8 @@ final class GameFolder {
 
     /**
      * Writes the CLEO drawer's shortcuts if the game folder has none. The player's file is kept, but for
-     * the default rows a newer launcher renamed (ModControls.RENAMED_ROWS), matched as whole lines.
+     * the default rows a newer launcher renamed (ModControls.RENAMED_ROWS), matched as whole lines, and (v1.0.1) the
+     * skin screen's row added once under the two skin rows (ModControls.withSkinSelector).
      */
     static void seedControls(File root) throws IOException {
         File file = child(root, ModControls.FILE);
@@ -671,7 +672,7 @@ final class GameFolder {
         }
     }
 
-    /** True when it rewrote the file. */
+    /** True when it rewrote the file: renamed default rows, or v1.0.1's skin screen row added. */
     static boolean renameControlRows(File file) throws IOException {
         InputStream in = new FileInputStream(file);
         String text;
@@ -689,6 +690,7 @@ final class GameFolder {
         for (String[] row : ModControls.RENAMED_ROWS)
             changed = changed.replaceAll("(?m)^" + Pattern.quote(row[0]) + "(?=\\r?$)",
                     Matcher.quoteReplacement(row[1]));
+        changed = ModControls.withSkinSelector(changed);
         if (changed.equals(text))
             return false;
         OutputStream out = new FileOutputStream(file);

@@ -89,6 +89,10 @@ public class GateActivity extends Activity {
 
     // the two screens
     private FrameLayout screens;
+    /** v1.0.1: the gold "Update vX.Y.Z tersedia" banner over the screens, while one is shown. */
+    private View updateBanner;
+    /** v1.0.1: the ABOUT tab's update line, its note says what the last check found. */
+    private TextView updateNote;
     private View homeView, settingsView;
     private boolean settingsShown;
 
@@ -177,6 +181,79 @@ public class GateActivity extends Activity {
         loadedSnapshot = snapshot();
         updateStatus();
         handleRelaunch(getIntent());
+        checkForUpdate(false);
+    }
+
+    // ---- v1.0.1: the update check -------------------------------------------
+
+    /**
+     * Asks GitHub for the latest release (UpdateChecker: at most once in 6 hours, unless manual). Nothing is shown
+     * for no newer release or any failure, except on a manual check, whose answer is the ABOUT tab's note.
+     */
+    private void checkForUpdate(final boolean manual) {
+        if (manual && updateNote != null)
+            updateNote.setText("Memeriksa\u2026");
+        UpdateChecker.check(prefs, versionName(), manual, new UpdateChecker.Listener() {
+            @Override
+            public void done(final UpdateChecker.Release release) {
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed())
+                            return;
+                        if (manual && updateNote != null)
+                            updateNote.setText(release != null ? "Versi baru: v" + release.version
+                                    : "Tidak ada update baru (atau sedang offline)");
+                        if (release != null)
+                            showUpdateBanner(release, manual);
+                    }
+                });
+            }
+        });
+    }
+
+    /** The gold banner: a tap opens the release page, the x hides it (and that release's banner from then on). */
+    private void showUpdateBanner(final UpdateChecker.Release release, boolean manual) {
+        final String tag = release.version.toString();
+        if (screens == null || (!manual && tag.equals(prefs.getString(UpdateChecker.KEY_DISMISSED, ""))))
+            return;
+        if (updateBanner != null)
+            screens.removeView(updateBanner);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(ui.sdp(14), ui.sdp(6), ui.sdp(6), ui.sdp(6));
+        bar.setBackground(LauncherUi.round(LauncherUi.AMBER, ui.sdp(18), 0x66FFE3A6, Math.max(1, ui.dp(1))));
+        bar.setElevation(ui.dp(6));
+        TextView text = ui.text(UpdateChecker.bannerText(release), 12.5f, LauncherUi.ON_AMBER, true);
+        bar.addView(text);
+        TextView close = ui.text("\u00D7", 18f, LauncherUi.ON_AMBER, true);
+        close.setPadding(ui.sdp(12), 0, ui.sdp(8), 0);
+        close.setContentDescription("Tutup");
+        bar.addView(close);
+        bar.setOnClickListener(v -> openUpdate(release.url));
+        close.setOnClickListener(v -> {
+            prefs.edit().putString(UpdateChecker.KEY_DISMISSED, tag).apply();
+            screens.removeView(bar);
+            if (updateBanner == bar)
+                updateBanner = null;
+        });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = ui.sdp(8);
+        screens.addView(bar, lp);
+        updateBanner = bar;
+    }
+
+    /** The release page in the system browser (checked against the port's releases once more). */
+    private void openUpdate(String url) {
+        if (!UpdateChecker.allowedUrl(url))
+            return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Tidak ada browser untuk membuka halaman update", Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override
@@ -1002,6 +1079,16 @@ public class GateActivity extends Activity {
         report.setOnClickListener(v -> sendLog());
         community.addView(aboutRow("Lapor Bug ke Developer", "Kirim 512 KB terakhir port.log + info perangkat",
                 report));
+        // v1.0.1: the update check by hand (the launcher checks by itself at most once in 6 hours)
+        community.addView(ui.divider());
+        TextView update = ui.button("CEK UPDATE", LauncherUi.BUTTON_SECONDARY);
+        update.setOnClickListener(v -> checkForUpdate(true));
+        LinearLayout updateRow = aboutRow("Cek Update", "Versi terpasang v" + versionName() + " \u2022 GitHub Releases",
+                update);
+        community.addView(updateRow);
+        updateNote = ui.text("", 11f, LauncherUi.TEXT_FAINT, false);
+        updateNote.setPadding(0, ui.sdp(2), 0, 0);
+        community.addView(updateNote);
         addCard(pane, community);
         return pane;
     }
@@ -1778,8 +1865,10 @@ public class GateActivity extends Activity {
     }
 
     private boolean gameFilesPresent(File dir) {
-        return new File(dir, "models/gta3.img").isFile()
-                && new File(dir, "data/gta.dat").isFile();
+        // v1.0.1: without case, as the game opens them (win32.cpp's ResolvePath): a stock PC or clean folder copied
+        // from Windows may have MODELS/GTA3.IMG and DATA/GTA.DAT
+        return GameFolder.resolve(dir, "models/gta3.img").isFile()
+                && GameFolder.resolve(dir, "data/gta.dat").isFile();
     }
 
     private boolean hasStorageAccess() {
@@ -2438,7 +2527,7 @@ public class GateActivity extends Activity {
                         + "then point the port at it. The default is:\n\n"
                         + dir.getAbsolutePath()
                         + "\n\nThe folder must contain models/, data/, audio/, anim/, text/ and movies/ "
-                        + "(at least models/gta3.img and data/gta.dat).\n\n"
+                        + "(at least models/gta3.img and data/gta.dat, in any letter case: MODELS/GTA3.IMG is fine).\n\n"
                         + "Use a USB cable from a PC or a file manager to copy them, then tap Recheck. "
                         + "If you already put them somewhere else, tap Choose folder.")
                 .setPositiveButton("Recheck", (d, w) -> {

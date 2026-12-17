@@ -200,6 +200,23 @@ bool ResolveUncached(const std::string &currentDir, const std::string &scriptFol
                 return true;
             }
         }
+        // v1.0.1: a name relative to the script's modloader pack's cleo folder (CLEO's own folder on PC, where
+        // modloader puts the pack's cleo/): a script in a subfolder of it names its siblings from the top, DBALL Z's
+        // cleo/DBall/Goku/AURA/GOKUAA_S.GOKU starting "DBALL\GOKU\SMOKE\GOKUA_S.GOKU"
+        if (!scriptFolder.empty())
+        {
+            std::string pack = PackCleoFolder(scriptFolder);
+            if (!pack.empty() && pack != scriptFolder)
+            {
+                candidate = ResolvePath(Join(pack, parts).c_str());
+                if (Exists(candidate))
+                {
+                    out = candidate;
+                    exists = true;
+                    return true;
+                }
+            }
+        }
         // Phase 7E: a pack's sound under another folder of its own cleo/ than the one its scripts name. Madara Uchia
         // Jutsu Pack's scripts load CLEO\IVKYO\COMIENZO.MP3 and CLEO\IVKYO\GOLPE4.MP3 while the pack ships them in
         // cleo/madara/ (and no IVKYO folder at all, on PC too)

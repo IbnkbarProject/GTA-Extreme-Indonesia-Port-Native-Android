@@ -2005,6 +2005,26 @@ extern "C" bool PortMiniGameInProgress(void)
     return CTheScripts::bMiniGameInProgress != 0;
 }
 
+// v1.0.1: one of the button minigames that set 09BD is running (play_policy.h's PortPsMinigameScriptName: not the
+// shops, whose own menus have the D-pad bar, nor the cranes, which need both sticks)
+static bool PortButtonMinigameRunning(void)
+{
+    for (CRunningScript *script = CTheScripts::pActiveScripts; script; script = script->pNext)
+        if (PortPsMinigameScriptName(script->ScriptName))
+            return true;
+    return false;
+}
+
+// v1.0.1: which stick the touch D-pad pushes too (window_sdl2.cpp's PortPadGetState, on the game's thread as the
+// pad is read): the right one for LOWGAME's beat in a vehicle (Lowrider, Cesar Vialpando), the left one for the
+// minigame flag (as before) or a beat on foot (DANCE)
+extern "C" int PortDpadStickTarget(void)
+{
+    bool playing = gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c;
+    bool beat = playing && AudioEngine.IsBeatInfoPresent();
+    return PortDpadStickTargetFor(CTheScripts::bMiniGameInProgress != 0, beat, playing && FindPlayerVehicle(0) != NULL);
+}
+
 // Whether the game is waiting for the player's yes/no answer to a conversation.
 // The PC pad answers it with D-pad right (yes) and left (no); the touch overlay
 // shows those two arrows as YES/NO while this is true.
@@ -2993,6 +3013,13 @@ int main(int argc, char **argv)
                     if (PortIsDyomTyping())
                         now |= 16384;
                 }
+                // v1.0.1: a rhythm or button minigame (play_policy.h): the overlay's PS controller set, the D-pad
+                // on the left, the diamond on the right and the bottom middle clear for LD_BEAT's ring and arrows
+                if (PortPsMinigameActive(gGameState == GS_PLAYING_GAME, FrontEndMenuManager.m_field5c != 0,
+                                         PortCutsceneShown(), CMenuSystem::NumMenusInUse(),
+                                         AudioEngine.IsBeatInfoPresent(), CTheScripts::bMiniGameInProgress != 0,
+                                         CTheScripts::bMiniGameInProgress != 0 && PortButtonMinigameRunning()))
+                    now |= PORT_STATE_PS_MINIGAME;
                 if (now != padState) {
                     padState = now;
                     SDL_AndroidSendMessage(0x8001, now);

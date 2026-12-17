@@ -16,6 +16,7 @@
 #include "platform.h"
 #include "cleo_input.h"
 #include "video_mode.h"
+#include "play_policy.h"
 extern "C" void PortMenuMouseMoved(void);  // osw_linux.cpp, Phase 7G: a real mouse drives the menus again
 
 #include <SDL.h>
@@ -1393,7 +1394,9 @@ static void NotePadStart(Pad &pad, const PortPadState &state)
 
 // The scripts' minigame flag (platform/osw_linux.cpp reads CTheScripts): the dance
 // challenge reads the left stick, and the D-pad stands in for it while it is set.
-extern "C" bool PortMiniGameInProgress(void);
+// v1.0.1: osw_linux.cpp's PortDpadStickTarget says which stick (play_policy.h's PORT_DPAD_STICK_): the right one for
+// the lowrider beat in a vehicle as well
+extern "C" int PortDpadStickTarget(void);
 
 static void ReadPadState(Pad &pad, PortPadState *state)
 {
@@ -1475,19 +1478,20 @@ bool PortPadGetState(int index, PortPadState *state)
     // too, as the PC's arrow keys do through GO_FORWARD/GO_BACK/GO_LEFT/GO_RIGHT.
     // D-pad buttons in PortPadState: 12 up, 13 right, 14 down, 15 left (ReadPadState's
     // controller table; PortVirtualPadButton gives SDL the overlay's D-pad by name).
-    if (index == 0 && PortMiniGameInProgress()) {
-        int x = state->axes[PORT_PAD_AXIS_X];
-        int y = state->axes[PORT_PAD_AXIS_Y];
-        if (state->buttons[13])
-            x = 32767;
-        else if (state->buttons[15])
-            x = -32767;
-        if (state->buttons[14])
-            y = 32767;
-        else if (state->buttons[12])
-            y = -32767;
-        state->axes[PORT_PAD_AXIS_X] = x;
-        state->axes[PORT_PAD_AXIS_Y] = y;
+    // v1.0.1: main.scm's LOWGAME (the Lowrider challenge and Cesar Vialpando, with the LD_BEAT display) reads only the
+    // right stick (0494 at 0x1C934 into $76 / $80), so with a beat in a vehicle the arrows push the right stick
+    // (PORT_PAD_AXIS_Z / RZ: osw.cpp's lZ / lRz, RightStickX / Y) and not the left one, which steers. Two arrows at
+    // once are a diagonal
+    int target = index == 0 ? PortDpadStickTarget() : PORT_DPAD_STICK_NONE;
+    if (target != PORT_DPAD_STICK_NONE) {
+        int xAxis = target == PORT_DPAD_STICK_RIGHT ? PORT_PAD_AXIS_Z : PORT_PAD_AXIS_X;
+        int yAxis = target == PORT_DPAD_STICK_RIGHT ? PORT_PAD_AXIS_RZ : PORT_PAD_AXIS_Y;
+        int x = state->axes[xAxis];
+        int y = state->axes[yAxis];
+        PortDpadToStick(state->buttons[12] != 0, state->buttons[14] != 0, state->buttons[15] != 0,
+                        state->buttons[13] != 0, &x, &y);
+        state->axes[xAxis] = x;
+        state->axes[yAxis] = y;
     }
     return true;
 }

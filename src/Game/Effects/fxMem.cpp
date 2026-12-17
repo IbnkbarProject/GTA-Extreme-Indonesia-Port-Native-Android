@@ -2,6 +2,10 @@
 #include "../RwStuff/MemoryMgr.h"
 
 #include <string.h>
+#if defined(PLATFORM_LINUX)
+#include <stdio.h>
+#include <stdlib.h>
+#endif
 
 FxMemoryPool_c::FxMemoryPool_c()
 {
@@ -15,7 +19,8 @@ bool8 FxMemoryPool_c::Init()
 {
     // This build's pool is 1 MB, where Android's is 512 KB.
 #if defined(PLATFORM_LINUX)
-    m_size = 4 * 1024 * 1024;
+    // v1.0.1: 16 MB, room for a mod's EffectLoader effects (DBALL Z's 140) after effects.fxp
+    m_size = 16 * 1024 * 1024;
 #else
     m_size = FX_MEM_POOL_SIZE;
 #endif
@@ -44,6 +49,30 @@ void FxMemoryPool_c::Reset()
 
 uint8 *FxMemoryPool_c::GetMem(s_native numBytes, int32 alignment)
 {
+#if defined(PLATFORM_LINUX)
+    // v1.0.1: the original hands out memory past the pool's end once it's full (an effects.fxp, or a mod's effects,
+    // bigger than it). Its callers write to what they get at once and never test it, so a full pool gives zeroed
+    // memory of its own (kept for the game's life, as the pool is) and says so, in place of a NULL they'd crash on
+    uint32 aligned = m_currByte;
+    if (alignment > 0 && aligned % (uint32)alignment)
+        aligned += (uint32)alignment - aligned % (uint32)alignment;
+    if (!m_pMem || numBytes < 0 || aligned > m_size || (uint32)numBytes > m_size - aligned)
+    {
+        static int said;
+        if (said < 4)
+        {
+            said++;
+            fprintf(stderr, "[fx] FxMemoryPool_c::GetMem: the %u-byte pool is full (%u used, %u more wanted)\n",
+                    (unsigned)m_size, (unsigned)m_currByte, (unsigned)numBytes);
+        }
+        return (uint8 *)calloc(1, numBytes > 0 ? (size_t)numBytes : 1);
+    }
+    m_currByte = aligned;
+    uint8 *pMem = &m_pMem[m_currByte];
+    m_currByte += (uint32)numBytes;
+
+    return pMem;
+#else
     int32 rem = m_currByte % alignment;
     if (rem > 0)
         m_currByte += alignment - rem;
@@ -52,6 +81,7 @@ uint8 *FxMemoryPool_c::GetMem(s_native numBytes, int32 alignment)
     m_currByte += (uint32)numBytes;
 
     return pMem;
+#endif
 }
 
 // Android's is empty. This build shrinks the pool to what's been used.

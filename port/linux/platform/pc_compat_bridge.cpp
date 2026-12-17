@@ -532,6 +532,23 @@ uint32_t PcBridgePoolAddress(int pool, const void *host)
     return PCB_POOL_BASE + (uint32_t)pool * PCB_POOL_WINDOW + (uint32_t)slot * gPools[pool]->pcStride;
 }
 
+// v1.0.1: the object at a pool slot's address (offset 0 of the slot only), NULL for a free slot or anything else
+void *PcBridgePoolObject(uint32_t address, int pool)
+{
+    if (pool < 0 || pool >= PCB_NUM_POOLS || !gPools[pool] || gPools[pool]->pcStride == 0)
+        return NULL;
+    uint32_t base = PCB_POOL_BASE + (uint32_t)pool * PCB_POOL_WINDOW;
+    if (address < base || address >= base + PCB_POOL_WINDOW)
+        return NULL;
+    uint32_t within = address - base;
+    if (within % gPools[pool]->pcStride != 0)
+        return NULL;
+    int slot = (int)(within / gPools[pool]->pcStride);
+    if (slot >= gPools[pool]->count())
+        return NULL;
+    return gPools[pool]->at(slot);
+}
+
 uint32_t PcBridgePoolBase(int pool)
 {
     if (pool < 0 || pool >= PCB_NUM_POOLS || !gPools[pool])
@@ -721,7 +738,7 @@ bool PcBridgeCall(uint32_t address, bool method, uint32_t thisAddress, const uin
     // the verified shape: cdecl pops its arguments, thiscall none
     int wantedPop = native.method ? 0 : native.count;
     if (native.method != method || native.count != count || pop != wantedPop ||
-        (native.method && native.thisAddress != thisAddress))
+        (native.method && native.thisAddress != PCB_ANY_THIS && native.thisAddress != thisAddress))
     {
         char what[96];
         snprintf(what, sizeof(what), "unverified CALL %s (this 0x%08X pop %d)", native.name, (unsigned)thisAddress,

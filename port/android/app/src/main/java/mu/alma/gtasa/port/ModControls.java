@@ -30,8 +30,16 @@ final class ModControls {
 
     // pad buttons, numbered as the scripts number them (00E1)
     /** skin_o.cs's two combos (its @2 -= 1 and += 1), as rows of the CLEO menu. */
-    static final String SKIN_PREVIOUS = "Skin Sebelumnya (L1+L2) = pad:L1+L2";
-    static final String SKIN_NEXT = "Skin Berikutnya (L1+R2) = pad:L1+R2";
+    static final String SKIN_PREVIOUS_LABEL = "Skin Sebelumnya (L1+L2)", SKIN_NEXT_LABEL = "Skin Berikutnya (L1+R2)";
+    static final String SKIN_PREVIOUS = SKIN_PREVIOUS_LABEL + " = pad:L1+L2";
+    static final String SKIN_NEXT = SKIN_NEXT_LABEL + " = pad:L1+R2";
+    /**
+     * v1.0.1: skin_o.cs's skin screen. Its 0x0FB2 test (L1 and L2) goes to 0x12D1: wait 0, then 0x12D8 tests L2 and R2
+     * and jumps to 0x1609, the full screen selector (its camera, then Cross, Circle, Square, Triangle, L3 and R3 from
+     * 0x16A5 on; it never tests L1, L2 or R2, so the three held a little longer do nothing there).
+     */
+    static final String SKIN_SELECTOR_LABEL = "Skin Selector Menu (L1+L2+R2)";
+    static final String SKIN_SELECTOR = SKIN_SELECTOR_LABEL + " = pad:L1+L2+R2";
     /** What fix 3 seeded for the same two rows, renamed in a seeded file (GameFolder.seedControls). */
     static final String[][] RENAMED_ROWS = {
             {"Skin menu L1+L2 = pad:L1+L2", SKIN_PREVIOUS},
@@ -263,6 +271,7 @@ final class ModControls {
             {"Teleport to marker", "teleport_to_marker.cs"},
             {"Skin Sebelumnya (L1+L2)", "skin_o.cs"},
             {"Skin Berikutnya (L1+R2)", "skin_o.cs"},
+            {SKIN_SELECTOR_LABEL, "skin_o.cs"},
             {"Laptop (holding the bat)", "laptop 1.cs,laptop 2.cs"},
             {"Tawuran", "tawuran.cs"},
             {"Tawuran select", "tawuran.cs"},
@@ -304,6 +313,67 @@ final class ModControls {
                 return true;
         }
         return false;
+    }
+
+    /**
+     * v1.0.1: the text with SKIN_SELECTOR added under the skin rows of a file an older launcher seeded, once: nothing
+     * when a row of that label, or any pad:L1+L2+R2 row in any order, is there already (commented out too), or when
+     * neither skin row of the [Menus] seed (by label) is (the player took them out). The new line goes right after the last of the two skin rows, with
+     * the file's own line ending; every other line stays as it is. Returns text itself when nothing is added.
+     */
+    static String withSkinSelector(String text) {
+        String[] lines = text.split("\n", -1);
+        int after = -1;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.startsWith("\uFEFF"))
+                line = line.substring(1).trim();
+            // a row the player commented out (; or #) counts as there: it stays off
+            boolean comment = line.startsWith(";") || line.startsWith("#");
+            if (comment)
+                line = line.substring(1).trim();
+            int equals = line.indexOf('=');
+            if (equals <= 0)
+                continue;
+            String label = line.substring(0, equals).trim();
+            String value = line.substring(equals + 1).trim();
+            if (label.equalsIgnoreCase(SKIN_SELECTOR_LABEL) || isSelectorCombo(value))
+                return text;
+            if (!comment && (label.equalsIgnoreCase(SKIN_PREVIOUS_LABEL) || label.equalsIgnoreCase(SKIN_NEXT_LABEL)))
+                after = i;
+        }
+        if (after < 0)
+            return text;
+        boolean last = after == lines.length - 1;
+        // the skin row's own ending; the file's when that row is the last line and has none
+        String ending = lines[after].endsWith("\r") || (last && text.contains("\r\n")) ? "\r\n" : "\n";
+        StringBuilder out = new StringBuilder(text.length() + SKIN_SELECTOR.length() + 2);
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0)
+                out.append('\n');
+            out.append(lines[i]);
+            if (i != after)
+                continue;
+            if (last)
+                out.append(ending).append(SKIN_SELECTOR);
+            else
+                out.append('\n').append(SKIN_SELECTOR).append(ending.length() == 2 ? "\r" : "");
+        }
+        return out.toString();
+    }
+
+    /** Whether a row's value is pad:L1+L2+R2, in any order and case. */
+    private static boolean isSelectorCombo(String value) {
+        Shortcut shortcut = shortcut("x", value);
+        if (shortcut == null || shortcut.type != PAD || shortcut.codes.length != 3)
+            return false;
+        boolean l1 = false, l2 = false, r2 = false;
+        for (int code : shortcut.codes) {
+            l1 |= code == L1;
+            l2 |= code == L2;
+            r2 |= code == R2;
+        }
+        return l1 && l2 && r2;
     }
 
     /** "CTRL" as "Ctrl", "c" as "C", pad names as they are (L1, R2, CROSS). */
@@ -358,6 +428,8 @@ final class ModControls {
                 // skin_o.cs: L1+L2 then L2 let go is the previous skin, L1+R2 then R2 the next
                 SKIN_PREVIOUS,
                 SKIN_NEXT,
+                // v1.0.1: L1+L2 with R2 as well, held over two frames, is its skin screen
+                SKIN_SELECTOR,
                 "",
                 "[Selfie]",
                 "pack = Mod Selfie",

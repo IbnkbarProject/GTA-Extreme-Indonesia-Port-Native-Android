@@ -623,6 +623,32 @@ const Settings &TheSettings()
     return mods.settings;
 }
 
+// v1.0.1: a file under a folder named like an archive (PC modloader's "gta3.img/" folders, whose files go into that
+// .img): only its models, textures, collisions and animations belong there. Anything else in it (DBALL Z's
+// gta3.img/vegeta/data/animgrp.dat, the Vegeta pack's own copy, beside the pack's data/animgrp.dat) is not a game
+// file: PC modloader's std.img leaves it alone, so here it gets no game path and no file name match either
+bool InsideImageFolder(const std::string &normalRel)
+{
+    size_t start = 0;
+    for (;;) {
+        size_t end = normalRel.find('/', start);
+        if (end == std::string::npos)
+            return false;  // the last component is the file itself
+        std::string part = normalRel.substr(start, end - start);
+        if (part.size() > 4 && part.compare(part.size() - 4, 4, ".img") == 0)
+            return true;
+        start = end + 1;
+    }
+}
+
+// v1.0.1: a pack that is a whole modloader folder itself (modloader/DBALL Z/modloader/DBALL Z/...: the archive's
+// own layout copied in as it was). The files are still the outer pack's, by their game folders; this only says so
+bool NestedModloader(const std::string &normalRel)
+{
+    size_t slash = normalRel.find('/');
+    return slash != std::string::npos && normalRel.find("/modloader/", slash) != std::string::npos;
+}
+
 // "MyMod/data/handling.cfg" -> "mymod"; "infernus.dff" -> "infernus"
 std::string ModNameOf(const std::string &relative)
 {
@@ -778,7 +804,8 @@ void PortModLoaderInitialise()
     unsigned long long signature = 1469598103934665603ULL;
     Mix(signature, "gtasa-port-modloader-2");
 
-    int plugins = 0;
+    int plugins = 0, skippedInImages = 0;
+    std::set<std::string> nestedMods;
     for (size_t i = 0; i < files.size(); i++) {
         std::string rel = files[i].path.substr(root.size() + 1);
         std::string name = BaseName(files[i].path);
@@ -804,6 +831,15 @@ void PortModLoaderInitialise()
             continue;
         }
 
+        if (NestedModloader(normal) && nestedMods.insert(ModNameOf(rel)).second)
+            fprintf(stderr, "modloader: %s holds a modloader/ folder of its own: read as one pack\n",
+                    ModNameOf(rel).c_str());
+        if (InsideImageFolder(normal) && !ArchiveFile(lower)) {
+            if (skippedInImages++ < 16)
+                fprintf(stderr, "modloader: %s is inside an .img folder and not a model: not a game file\n",
+                        rel.c_str());
+            continue;
+        }
         std::string gamePath = GamePathOf(rel);
         if (gamePath.empty()) {
             // a mod's own layout isn't the game's: a data file at the mod's
@@ -837,6 +873,8 @@ void PortModLoaderInitialise()
 
     if (textFiles)
         fprintf(stderr, "modloader: %d text entries from %d .fxt files\n", textEntries, textFiles);
+    if (skippedInImages > 16)
+        fprintf(stderr, "modloader: %d files inside .img folders are not models: not game files\n", skippedInImages);
     if (!mods.sfx.empty()) {
         std::set<std::string> banks;
         for (std::map<std::string, SfxOverride>::const_iterator it = mods.sfx.begin(); it != mods.sfx.end(); ++it)

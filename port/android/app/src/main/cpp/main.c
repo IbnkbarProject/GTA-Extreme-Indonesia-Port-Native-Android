@@ -14,6 +14,7 @@
 #include <SDL.h>
 
 #include <android/log.h>
+#include <dirent.h>
 #include <jni.h>
 
 #include <pthread.h>
@@ -21,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -209,6 +211,16 @@ JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeCheat(JNI
         PortCheatRequest(text);
         (*env)->ReleaseStringUTFChars(env, code, text);
     }
+}
+
+/* v1.0.1 (platform/cleo_input.cpp): a letter or digit of the QWERTY toolbar, into PC's cheat string */
+extern void PortCleoQueueCheatChar(int c);
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeQueueCheatChar(JNIEnv *env, jclass clazz, jint c)
+{
+    (void)env;
+    (void)clazz;
+    PortCleoQueueCheatChar((int)c);
 }
 
 JNIEXPORT jstring JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeCoopHud(JNIEnv *env, jclass clazz)
@@ -476,15 +488,45 @@ static void logcat_start(void)
 
 /* ---- the folders --------------------------------------------------------- */
 
-static int game_files_at(const char *dir)
+/* v1.0.1: dir/name with name matched without case (as the game opens its files, win32.cpp's ResolvePath), written
+ * into out; 0 when nothing of that name is there */
+static int child_any_case(const char *dir, const char *name, char *out, size_t size)
 {
+    DIR *folder;
+    struct dirent *entry;
+    int found = 0;
+
+    snprintf(out, size, "%s/%s", dir, name);
+    if (access(out, F_OK) == 0)
+        return 1;
+    folder = opendir(dir);
+    if (!folder)
+        return 0;
+    while ((entry = readdir(folder)) != NULL) {
+        if (strcasecmp(entry->d_name, name) == 0) {
+            snprintf(out, size, "%s/%s", dir, entry->d_name);
+            found = 1;
+            break;
+        }
+    }
+    closedir(folder);
+    return found;
+}
+
+/* models/gta3.img and data/gta.dat, in any case: a stock PC or clean folder copied from Windows may have
+ * MODELS/GTA3.IMG and DATA/GTA.DAT (GateActivity.gameFilesPresent decides the same way) */
+static int game_file_at(const char *dir, const char *folder, const char *name)
+{
+    char sub[1024];
     char path[1024];
 
-    snprintf(path, sizeof(path), "%s/models/gta3.img", dir);
-    if (access(path, R_OK) != 0)
-        return 0;
-    snprintf(path, sizeof(path), "%s/data/gta.dat", dir);
-    return access(path, R_OK) == 0;
+    return child_any_case(dir, folder, sub, sizeof(sub)) && child_any_case(sub, name, path, sizeof(path)) &&
+           access(path, R_OK) == 0;
+}
+
+static int game_files_at(const char *dir)
+{
+    return game_file_at(dir, "models", "gta3.img") && game_file_at(dir, "data", "gta.dat");
 }
 
 /* Copies a file when the destination is missing: the saves and settings made while the port

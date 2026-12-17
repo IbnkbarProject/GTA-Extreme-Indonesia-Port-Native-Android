@@ -30,3 +30,8 @@ extern "C" void PortCleoInputAdvance();
 
 // Lets every key go and drops queued text (pause, focus loss, game reset).
 extern "C" void PortCleoInputRelease();
+
+// v1.0.1: a letter or digit the overlay's QWERTY typed, into PC's cheat string (cheat_char.h), one a frame through
+// the cheat panel's queue (cheat.cpp PortCheatRequest, emptied by CCheat::DoCheats on the game thread). Nothing while
+// DYOM takes a text. Safe to call from any thread.
+extern "C" void PortCleoQueueCheatChar(int c);

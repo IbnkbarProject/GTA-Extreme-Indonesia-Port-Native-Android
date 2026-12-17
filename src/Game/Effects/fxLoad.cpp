@@ -8,6 +8,9 @@
 #include "fxUtils.h"
 #include "../Core/KeyGen.h"
 #include "../RwStuff/TxdStore.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/effect_loader.h"
+#endif
 // the original's file works out Camera.h's constants at startup (850540, #383)
 #include "../Core/Camera.h"
 
@@ -847,6 +850,11 @@ bool8 FxManager_c::LoadFxProject(char *filename)
 
     CloseFile(fileId);
 
+#if defined(PLATFORM_LINUX)
+    // v1.0.1: a mod's EffectLoader textures and effects, with the fx dictionary still current
+    PortEffectLoaderLoad(this);
+
+#endif
     CTxdStore::PopCurrentTxd();
 
     m_fxMemPool.Optimise();

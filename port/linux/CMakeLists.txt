@@ -500,12 +500,12 @@ endif()
 
 # the ones that read the game's headers get its flags (the precompiled header's text, /J)
 set(PLATFORM_GAME_SOURCES platform/osw_linux.cpp platform/cdstream_linux.cpp platform/aliases.cpp ${WINDOW_SOURCE}
-    platform/imfx_port.cpp ${RENDER_SOURCE})
+    platform/imfx_port.cpp platform/effect_loader.cpp ${RENDER_SOURCE})
 set(PLATFORM_SOURCES platform/win32.cpp platform/crt.c platform/paths.cpp platform/settings.cpp platform/dinput_port.cpp
     platform/diagnostics.cpp platform/hang_watchdog.cpp platform/modloader.cpp platform/asi_loader.cpp platform/mission_tools.cpp platform/port_mods_menu.cpp
     platform/coop.cpp platform/cleo.cpp platform/limits.cpp platform/shadow_quality.cpp platform/perf_tuning.cpp ${MOVIE_SOURCE}
     platform/cleo_audio.cpp platform/cleo_fs.cpp platform/cleo_input.cpp platform/cleo_path.cpp
-    platform/pc_compat_bridge.cpp platform/pc_compat_game.cpp platform/gtaind_mods.cpp
+    platform/pc_compat_bridge.cpp platform/pc_compat_game.cpp platform/gtaind_mods.cpp platform/effect_loader_check.cpp
     ${PLATFORM_GAME_SOURCES})
 if(USERTRACKS_FFMPEG)
   list(APPEND PLATFORM_SOURCES ${USERTRACKS_SOURCE})

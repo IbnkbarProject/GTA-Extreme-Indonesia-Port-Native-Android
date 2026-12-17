@@ -12,6 +12,8 @@
 #include "Animation/AnimBlendClumpData.h"
 #include "Control/cheat.h"
 #include "Control/script.h"
+#include "Collision/ColPoint.h"
+#include "Core/Camera.h"
 #include "Core/Physical.h"
 #include "Core/Pools.h"
 #include "Vehicles/Heli.h"  // the vehicle pool's slot size on 32-bit targets (Pools.h: CPool<CVehicle, CHeli>)
@@ -463,7 +465,40 @@ void *ScriptResolve(void *host, const void *, uint32_t offset, uint32_t *length,
     return field;
 }
 
-const PcbKind kScriptKind = {"CRunningScript", kPcScriptSize, ScriptValid, ScriptRead, NULL, ScriptResolve};
+// v1.0.1: 0A8C onto 0x14, the PC: a self-decrypting script (DBALL Z's DBALLZ.cs, XOR 0xFF) decrypts its own code into
+// its buffer, then jumps there by writing its BaseIP (0x10, read the line before) into its PCPointer. The address is
+// the script's own code address (CodeAddress's mapping), and it must land in the very script's buffer, the same bound
+// ScriptJump keeps a GOTO in; anything else (another script's code, the game's ScriptSpace, a variable, a stray value)
+// is refused, and the bridge logs the refused write once at its site. BaseAddressOfThisScript (0x10) stays read-only
+bool ScriptWrite(void *host, const void *, uint32_t offset, int size, uint32_t value)
+{
+    CRunningScript *script = (CRunningScript *)host;
+    if (offset != 0x14 || size != 4)
+        return false;
+    UInt8 *base = NULL;
+    UInt32 codeSize = 0;
+    if (!PortCleoScriptCode(script, &base, &codeSize) || !base || codeSize == 0)
+        return false;
+    uint32_t length = 1;
+    UInt8 *target = (UInt8 *)PcBridgeResolve(value, &length, false);
+    if (!target || target < base || target >= base + codeSize)
+    {
+        // the bridge reports the refused write itself once a site; this says why, the first few times
+        static int told;
+        if (told >= 8)
+            return false;
+        told++;
+        char line[160];
+        snprintf(line, sizeof(line), "[pcbridge] %.8s: PC write 0x%08X refused (not in the script's own code)",
+                 script->ScriptName, (unsigned)value);
+        PcBridgeLog(line);
+        return false;
+    }
+    script->PCPointer = target;
+    return true;
+}
+
+const PcbKind kScriptKind = {"CRunningScript", kPcScriptSize, ScriptValid, ScriptRead, ScriptWrite, ScriptResolve};
 
 // ---- text ------------------------------------------------------------------
 
@@ -661,6 +696,75 @@ bool ScriptSpaceWrite(uint32_t offset, int size, uint32_t value)
     return WriteBytes(CTheScripts::ScriptSpace, sizeof(CTheScripts::ScriptSpace), offset, size, value);
 }
 
+// v1.0.1: 0xB7CD68 CWorld::pIgnoreEntity (World.h). The exe: CWorld's statics are zeroed with it at 0x5631D1 and
+// 0x56320A (0xB7CD6C..6E the bIncludeDeadPeds, CarTyres, Bikers bytes after it), and the sector line tests skip the
+// entity there (`cmp 0xb7cd68, %esi; je`, 0x5632E9, 0x5649A6, 0x566FFA). DBALL Z's GOKU_K*.GOKU set it to the player
+// before a ProcessLineOfSight and back to 0. Only 4-byte accesses: 0 or a live ped, vehicle or object's slot address
+bool IgnoreEntityRead(uint32_t offset, int size, uint32_t *value)
+{
+    if (offset != 0 || size != 4)
+        return false;
+    CEntity *entity = CWorld::pIgnoreEntity;
+    *value = InPool(entity) ? EntityAddress(entity) : 0;
+    return true;
+}
+
+CEntity *PoolEntity(uint32_t address)
+{
+    void *host = PcBridgePoolObject(address, PCB_POOL_PED);
+    if (!host)
+        host = PcBridgePoolObject(address, PCB_POOL_VEHICLE);
+    if (!host)
+        host = PcBridgePoolObject(address, PCB_POOL_OBJECT);
+    return InPool((CEntity *)host) ? (CEntity *)host : NULL;
+}
+
+bool IgnoreEntityWrite(uint32_t offset, int size, uint32_t value)
+{
+    if (offset != 0 || size != 4)
+        return false;
+    if (value == 0)
+    {
+        CWorld::pIgnoreEntity = NULL;
+        return true;
+    }
+    CEntity *entity = PoolEntity(value);
+    if (!entity)
+        return false;
+    CWorld::pIgnoreEntity = entity;
+    return true;
+}
+
+// v1.0.1: 0x5E91CE, 7 bytes of CPed::ProcessControl: `mov dword [esi+0x4C], 0x3E800000` (C7 46 4C 00 00 80 3E,
+// read from the 1.0 US exe), Ped.cpp's `m_vecMoveSpeed.z = 0.25f` for a player who isn't standing. DBALL Z's
+// GOKU_FLY.GOKU / VEG_FLY.GOKU NOP the 7 bytes (0x90 each) to fly up faster and write them back. The bytes are kept
+// here; the cap is off while all 7 are 0x90 (PortPlayerZSpeedCapRemoved, Ped.cpp), on for anything else
+UInt8 gZCapBytes[7] = {0xC7, 0x46, 0x4C, 0x00, 0x00, 0x80, 0x3E};
+bool gZCapRemoved;
+
+bool ZCapRead(uint32_t offset, int size, uint32_t *value)
+{
+    return ReadBytes(gZCapBytes, 7, offset, size, value);
+}
+
+bool ZCapWrite(uint32_t offset, int size, uint32_t value)
+{
+    if (!WriteBytes(gZCapBytes, 7, offset, size, value))
+        return false;
+    bool removed = true;
+    for (int i = 0; i < 7; i++)
+        removed = removed && gZCapBytes[i] == 0x90;
+    if (removed != gZCapRemoved)
+    {
+        char line[128];
+        snprintf(line, sizeof(line), "[pcbridge] 0x5E91CE: the player's 0.25 climb speed cap %s",
+                 removed ? "removed (NOPs)" : "restored");
+        PcBridgeLog(line);
+    }
+    gZCapRemoved = removed;
+    return true;
+}
+
 // CLEO's version probes: the 1.0 US exe's bytes there (0x82457C reads 0x94BF on 1.0 US)
 const UInt8 kVersionBytes[4][4] = {
     {0xBF, 0x94, 0x00, 0x00},  // 0x82457C
@@ -754,6 +858,100 @@ bool CallMatrixArray(uint32_t, const uint32_t *args, int, uint32_t *result)
     return true;
 }
 
+// a CVector at a script's address (12 bytes there)
+bool ReadVector(uint32_t address, CVector *out)
+{
+    uint32_t length = 12;
+    const float *at = (const float *)PcBridgeResolve(address, &length, false);
+    if (!at || length < 12)
+        return false;
+    memcpy(out, at, 12);
+    return true;
+}
+
+bool WriteVector(uint32_t address, const CVector &value)
+{
+    uint32_t length = 12;
+    void *at = PcBridgeResolve(address, &length, true);
+    if (!at || length < 12)
+        return false;
+    memcpy(at, &value, 12);
+    return true;
+}
+
+// a bool argument: the low byte of its dword, as the PC's callees read it
+bool ArgBool(uint32_t arg)
+{
+    return (arg & 0xFF) != 0;
+}
+
+// the PC's CColPoint is 0x2C bytes with the host's layout (CVector, pad, CVector, pad, two 3-byte ColData, depth; no
+// pointers), so it is copied whole
+typedef char kColPointIsPcSized[sizeof(CColPoint) == 0x2C ? 1 : -1];
+
+// v1.0.1: 0x56BA00 CWorld::ProcessLineOfSight(const CVector &, const CVector &, CColPoint &, CEntity *&, bool x8)
+// (World.h:163), cdecl, 12 arguments (DBALL Z's GOKU*.GOKU: `0AA7 0x56BA00 12 pop 12`; the exe's 0x56BB80 `ret`).
+// The colpoint is written only on a hit, the entity always (NULL first, as the original), as its slot address (0 for
+// a building, which scripts can't reach)
+bool CallProcessLineOfSight(uint32_t, const uint32_t *args, int, uint32_t *result)
+{
+    CVector start, end;
+    if (!ReadVector(args[0], &start) || !ReadVector(args[1], &end))
+        return false;
+    uint32_t colLength = sizeof(CColPoint), entityLength = 4;
+    void *colAt = PcBridgeResolve(args[2], &colLength, true);
+    void *entityAt = PcBridgeResolve(args[3], &entityLength, true);
+    if (!colAt || colLength < sizeof(CColPoint) || !entityAt || entityLength < 4)
+        return false;
+    CColPoint colPoint;
+    memcpy(&colPoint, colAt, sizeof(CColPoint));
+    CEntity *hit = NULL;
+    bool found = CWorld::ProcessLineOfSight(start, end, colPoint, hit, ArgBool(args[4]), ArgBool(args[5]),
+                                            ArgBool(args[6]), ArgBool(args[7]), ArgBool(args[8]), ArgBool(args[9]),
+                                            ArgBool(args[10]), ArgBool(args[11]));
+    if (found)
+        memcpy(colAt, &colPoint, sizeof(CColPoint));
+    uint32_t hitAddress = found && InPool(hit) ? EntityAddress(hit) : 0;
+    memcpy(entityAt, &hitAddress, 4);
+    *result = found ? 1 : 0;
+    return true;
+}
+
+// v1.0.1: 0x5E4280 CPed::GetBonePosition(RwV3d &, uint32 boneTag, bool bCalledFromCamera) (Ped.h:571), thiscall on
+// any ped (`0AA6 0x5E4280 this 0@ 3 pop 0`; the exe's `ret 0xc`). Refused for a ped not in the pool, with no clump,
+// a bone tag past aStdBonePosisions[303] or one the hierarchy hasn't (the original would index matrix -1)
+bool CallGetBonePosition(uint32_t thisAddress, const uint32_t *args, int, uint32_t *)
+{
+    CPed *ped = (CPed *)PcBridgePoolObject(thisAddress, PCB_POOL_PED);
+    if (!ped || !InPool(ped) || !ClumpOf(ped) || args[1] >= 303)
+        return false;
+    RpHAnimHierarchy *hierarchy = HierarchyOf(ped);
+    if (hierarchy && RpHAnimIDGetIndex(hierarchy, (RwInt32)args[1]) < 0)
+        return false;
+    uint32_t length = 12;
+    if (!PcBridgeResolve(args[0], &length, true) || length < 12)
+        return false;
+    RwV3d position;
+    ped->GetBonePosition(position, args[1], ArgBool(args[2]));
+    return WriteVector(args[0], *(CVector *)&position);
+}
+
+// v1.0.1: 0x514970 CCamera::Find3rdPersonCamTargetVector(float, CVector, CVector &, CVector &) (Camera.h:879),
+// thiscall on TheCamera 0xB6F028 (the exe's callers: `mov $0xb6f028, %ecx` at 0x60B6FE, 0x61F068, ...; `ret 0x18`,
+// six dwords: the range, the muzzle by value, the two out vectors). GOKU.GOKU's, once its FYP layer is off
+// (`0AA6 0x514970 this 0xB6F028 6 pop 0`, twice)
+bool CallFind3rdPersonCamTargetVector(uint32_t, const uint32_t *args, int, uint32_t *result)
+{
+    CVector muzzle(LoadFloat(args[1]), LoadFloat(args[2]), LoadFloat(args[3]));
+    uint32_t a = 12, b = 12;
+    if (!PcBridgeResolve(args[4], &a, true) || a < 12 || !PcBridgeResolve(args[5], &b, true) || b < 12)
+        return false;
+    CVector source, target;
+    bool ok = TheCamera.Find3rdPersonCamTargetVector(LoadFloat(args[0]), muzzle, source, target);
+    *result = ok ? 1 : 0;
+    return WriteVector(args[4], source) && WriteVector(args[5], target);
+}
+
 PcbGlobal MakeGlobal(uint32_t address, uint32_t size, const char *name, bool (*read)(uint32_t, int, uint32_t *),
                      bool (*write)(uint32_t, int, uint32_t))
 {
@@ -815,6 +1013,8 @@ void PortPcBridgeInitialise()
     }
     AddGlobal(0xA49960, sizeof(CTheScripts::ScriptSpace), "CTheScripts::ScriptSpace", ScriptSpaceRead,
               ScriptSpaceWrite);
+    AddGlobal(0xB7CD68, 4, "CWorld::pIgnoreEntity", IgnoreEntityRead, IgnoreEntityWrite);
+    AddGlobal(0x5E91CE, 7, "CPed::ProcessControl's climb speed cap (code)", ZCapRead, ZCapWrite);
     AddGlobal(0x82457C, 4, "version probe (1.0 US)", Version0Read, NULL);
     AddGlobal(0x8245BC, 4, "version probe", Version1Read, NULL);
     AddGlobal(0x8252FC, 4, "version probe", Version2Read, NULL);
@@ -826,6 +1026,16 @@ void PortPcBridgeInitialise()
     PcBridgeAddNative(0x734A40, false, 0, 1, CallGetAnimHierarchy, "GetAnimHierarchyFromSkinClump");
     PcBridgeAddNative(0x7C51A0, false, 0, 2, CallAnimIdIndex, "RpHAnimIDGetIndex");
     PcBridgeAddNative(0x7C5120, false, 0, 1, CallMatrixArray, "RpHAnimHierarchyGetMatrixArray");
+    PcBridgeAddNative(0x56BA00, false, 0, 12, CallProcessLineOfSight, "CWorld::ProcessLineOfSight");
+    PcBridgeAddNative(0x5E4280, true, PCB_ANY_THIS, 3, CallGetBonePosition, "CPed::GetBonePosition");
+    PcBridgeAddNative(0x514970, true, 0xB6F028, 6, CallFind3rdPersonCamTargetVector,
+                      "CCamera::Find3rdPersonCamTargetVector");
+}
+
+// v1.0.1: Ped.cpp's player climb cap, off while a script has 0x5E91CE NOPed (ZCapWrite)
+bool PortPlayerZSpeedCapRemoved()
+{
+    return gZCapRemoved;
 }
 
 uint32_t PortPcBridgePedAddress(int handle)

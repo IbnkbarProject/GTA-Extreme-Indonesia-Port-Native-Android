@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v1.0.0-F3D27A?style=flat"></a>
+  <a href="https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v1.0.1-F3D27A?style=flat"></a>
   <a href="https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases"><img alt="Android 7.0+" src="https://img.shields.io/badge/Android-7.0%2B_(API_24)-3DDC84?logo=android&logoColor=white"></a>
   <a href="https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases"><img alt="ABI" src="https://img.shields.io/badge/ABI-arm64--v8a_%7C_armeabi--v7a-0A66C2"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-blue.svg"></a>
@@ -32,8 +32,8 @@
 - **Built-in Limit Adjuster &amp; High-FPS Physics Guard**: expanded `IMG`/streaming/entity/collision pools and frame-rate physics protection for 60–120 FPS mobile displays.
 
 **PC Modding Stack on Android**
-- **Native CLEO 4 runtime**: runs PC `.cs` scripts with a PC v1.0 memory/opcode compatibility bridge, automatic script hotkey detection into the in-game CLEO menu, and virtual key / cheat-word injection.
-- **Native ModLoader**: loads `modloader/` folders, `modloader.ini` priorities, custom `.img`, `.ide`, `.ipl`, `gta.dat` merges, `.txd`, `.dff`, `.col`, `.fxt` text overrides, and `.wav` SFX (tested with full PC map mods such as Borobudur).
+- **Native CLEO 4 runtime (including encrypted PC scripts)**: runs plain and self-decrypting (`XOR 0xFF` &amp; `FYP CLEO Cryptor`) PC scripts and custom sub-script extensions with a PC v1.0 memory/function bridge (`ProcessLineOfSight`, `GetBonePosition`, `Find3rdPersonCamTargetVector`), automatic hotkey/combo detection into the in-game CLEO menu, and live QWERTY cheat-word + `TAB`/`TAHAN` combo latch input.
+- **Native ModLoader &amp; EffectLoader**: loads `modloader/` packs (including nested `modloader/<pack>/modloader/` archives), `modloader.ini` priorities, custom `.img`, `.ide`, `.ipl`, `gta.dat` merges, `.txd`, `.dff`, `.col`, `.fxt`, `.wav` SFX, and native `.fxs`/`.png` particle effects (`EffectLoader`, expanded 16 MB FX pool).
 - **Lua 5.1 / MoonLoader support** and native Android equivalents of core GTA Extreme Indonesia `.asi` features (IMFX, RadarRect, DriverView, Limit Adjuster).
 
 **Full PC DYOM Support (Play &amp; Create)**
@@ -43,16 +43,16 @@
   - Dedicated **`DYOM_CAM`** placement layout (`NAIK`, `TURUN`, `PILIH`, `BATAL` + floating left stick movement + right-side drag camera rotation) for camera placement, separate from mission cutscenes.
 
 **Mobile Controls &amp; Live Launcher Settings**
-- **GTA Mobile-style touch overlay**: free-floating left analog stick (auto-fades when idle), context-aware controls (On-Foot, Vehicle, Bicycle with dedicated pedal icon, Aircraft, Cutscene, D-Pad, DYOM Camera), **Auto Aim**, and an interactive **HUD Editor**.
+- **GTA Mobile-style touch overlay**: free-floating left analog stick (auto-fades when idle), context-aware controls (On-Foot, Vehicle, Bicycle with dedicated pedal icon, Aircraft, Cutscene, D-Pad, DYOM Camera, and automatic **PlayStation Controller layout** for rhythm/button minigames like Lowrider Challenge &amp; Dance), **Skin Selector Menu (`L1+L2+R2`)**, **Auto Aim**, 180° landscape cutout-safe HUD, and an interactive **HUD Editor**.
 - **Draggable In-Game Panels**: CLEO menu, PC Cheat panel, and transparent **Ringkas / QWERTY** keyboard that can be dragged anywhere on screen.
 - **Live In-Game Launcher Settings**: switch Shadows, Traffic density, Widescreen (`Layar Lebar`), Auto Aim, HUD Style (`PC` / `Android`), and FPS counter live without restarting the game.
-- **Graphics Presets**: `KENTANG`, `SEIMBANG`, and `TINGGI` presets tuned for low-end Mali/Adreno to flagship devices.
+- **Graphics Presets, Clean PC Support &amp; Update Checker**: `KENTANG`, `SEIMBANG`, and `TINGGI` presets, fixed `DXT1A` 16-bit texture decoding, case-insensitive clean/original GTA SA PC folder detection, and a lightweight offline-safe GitHub Release update checker.
 
 ---
 
 ## Installation
 
-1. Download **`gtaind-v1.0.0-final-release.apk`** from [Releases](https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases/latest) and install it on Android 7.0+ (32-bit or 64-bit ARM).
+1. Download **`gtaind-v1.0.1-release.apk`** from [Releases](https://github.com/IbnkbarProject/GTA-Extreme-Indonesia-Port-Native-Android/releases/latest) and install it on Android 7.0+ (32-bit or 64-bit ARM).
 2. Grant storage permission when prompted by the launcher.
 3. Extract your PC GTA Extreme Indonesia v7.1 (or clean PC GTA SA v1.0 US) data into:
    ```text
@@ -88,7 +88,7 @@ On Windows, map the repository to a short drive letter (`subst G:`) to avoid NDK
 
 ```powershell
 subst G: "C:\path\to\GTA-Extreme-Indonesia-Port-Native-Android"
-cd G:\portndroid
+cd G:\port\android
 .\gradlew.bat assembleDebug --no-daemon
 .\gradlew.bat --stop
 subst G: /d

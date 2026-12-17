@@ -416,6 +416,11 @@ Int8 CRunningScript::ProcessCommands1200To1299(Int32 CurrCommand)
     case COMMAND_SET_OBJECT_RECORDS_COLLISIONS:
         CollectParameters(2);
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: nothing set
+        if (pObj == NULL)
+            return 0;
+#endif
         if (ScriptParams[1])
             pObj->SetUsesCollisionRecords(true);
         else
@@ -425,6 +430,14 @@ Int8 CRunningScript::ProcessCommands1200To1299(Int32 CurrCommand)
         CollectParameters(1);
         LatestCmpFlagResult = false;
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: false
+        if (pObj == NULL)
+        {
+            UpdateCompareFlag(FALSE);
+            return 0;
+        }
+#endif
         if (pObj->m_nNoOfCollisionRecords > 0)
             LatestCmpFlagResult = true;
         UpdateCompareFlag(LatestCmpFlagResult);
@@ -789,6 +802,11 @@ Int8 CRunningScript::ProcessCommands1300To1399(Int32 CurrCommand)
     case COMMAND_FREEZE_CAR_POSITION:
         CollectParameters(2);
         pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: nothing set
+        if (pVehicle == NULL)
+            return 0;
+#endif
         if (ScriptParams[1])
         {
             pVehicle->m_nPhysicalFlags.bInfiniteMass = true;
@@ -1022,6 +1040,12 @@ Int8 CRunningScript::ProcessCommands1300To1399(Int32 CurrCommand)
     case COMMAND_FREEZE_OBJECT_POSITION:
         CollectParameters(2);
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3: a CLEO mod whose CREATE_OBJECT failed (Saitama's model 3225 before its loose void.ide loaded) still
+        // passes the handle on: -1, or a stale one. The PC code dereferenced it (SIGSEGV fault 0x28 at opcode 0750)
+        if (pObj == NULL)
+            return 0;
+#endif
         if (ScriptParams[1])
         {
             pObj->m_nPhysicalFlags.bInfiniteMass = true;

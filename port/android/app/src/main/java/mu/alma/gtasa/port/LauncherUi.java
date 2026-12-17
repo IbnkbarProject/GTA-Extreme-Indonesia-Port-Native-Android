@@ -365,23 +365,28 @@ final class LauncherUi {
     static final class Slider {
         SeekBar bar;
         TextView value;
-        int min, max;
+        int min, max, step = 1;  // v1.0.3: step (Ukuran Peta: 5%)
         String unit = "%";
 
         int get() {
-            return min + bar.getProgress();
+            return min + bar.getProgress() * step;
         }
 
         void set(int v) {
-            bar.setProgress(Math.max(0, Math.min(max - min, v - min)));
+            bar.setProgress(Math.max(0, Math.min((max - min) / step, Math.round((v - min) / (float) step))));
             value.setText(get() + unit);
         }
     }
 
     Slider slider(LinearLayout parent, String title, int min, int max, int initial) {
+        return slider(parent, title, min, max, 1, initial);
+    }
+
+    Slider slider(LinearLayout parent, String title, int min, int max, int step, int initial) {
         final Slider s = new Slider();
         s.min = min;
         s.max = max;
+        s.step = Math.max(1, step);
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setPadding(0, sdp(8), 0, 0);
@@ -391,7 +396,7 @@ final class LauncherUi {
         head.addView(s.value);
         parent.addView(head, matchWrap());
         s.bar = new SeekBar(context);
-        s.bar.setMax(max - min);
+        s.bar.setMax((max - min) / s.step);
         s.bar.setProgressTintList(ColorStateList.valueOf(AMBER));
         s.bar.setThumbTintList(ColorStateList.valueOf(AMBER));
         s.bar.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF3A424B));

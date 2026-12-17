@@ -29,6 +29,11 @@ public final class HudEditorActivity extends Activity {
         super.onCreate(state);
         getWindow().getDecorView().setSystemUiVisibility(5894);
         preferences = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
+        // v1.0.3: the layouts back from <gameDir>/user/hud_layout.ini if an update wiped them; the radar's zone at
+        // the Ukuran Peta the game will draw
+        HudBackup.sync(this);
+        HudLayoutManager.setRadarScale(RadarScale.factor(
+                preferences.getInt(RadarScale.KEY, RadarScale.DEFAULT_PERCENT)));
         mobile = getIntent().getBooleanExtra("mobile",true);
         buttons = getIntent().getBooleanExtra("buttons",false);
         androidHud = getIntent().getBooleanExtra("android",false);
@@ -59,13 +64,29 @@ public final class HudEditorActivity extends Activity {
             float factor = SIZES[i];
             sizes[i] = chip(bar, factor+"x", v -> preview.size(factor));
         }
-        chip(bar, "RESET", v -> { draft[current]=""; preview.load(); });
+        // v1.0.3: RESET takes this context's saved layout away now (prefs and hud_layout.ini); the floating shortcuts
+        // and the panels' places stay
+        chip(bar, "RESET", v -> {
+            draft[current]="";
+            preferences.edit().remove(key(mobile,current)).commit();
+            HudBackup.save(this);
+            preview.load();
+        });
         chip(bar, "BATAL", v -> finish());
         chip(bar, "SIMPAN", v -> {
             SharedPreferences.Editor editor = preferences.edit();
-            for (int i=0; i<draft.length; i++)
-                if (draft[i]!=null) editor.putString(key(mobile,i),draft[i]);
-            if (editor.commit()) finish();
+            for (int i=0; i<draft.length; i++) {
+                if (draft[i]==null) continue;
+                if (draft[i].isEmpty()) editor.remove(key(mobile,i));
+                else editor.putString(key(mobile,i),draft[i]);
+            }
+            if (editor.commit()) {
+                // v1.0.3: and in <gameDir>/user/hud_layout.ini, which an update or a reinstall keeps
+                boolean backed = HudBackup.save(this);
+                Toast.makeText(this, backed ? "Tersimpan (aman saat update)"
+                        : "Tersimpan (hud_layout.ini tidak bisa ditulis)", Toast.LENGTH_SHORT).show();
+                finish();
+            }
             else Toast.makeText(this,"Gagal menyimpan tata letak",Toast.LENGTH_SHORT).show();
         }).setTextColor(0xffffbe53);
         setContentView(root);

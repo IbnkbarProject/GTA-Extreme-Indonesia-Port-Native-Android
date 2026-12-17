@@ -339,6 +339,10 @@ void CPlantMgr::Render()
         CGrassRenderer::FlushTriPlantBuffer();
     }
 
+#if defined(PLATFORM_LINUX)
+    extern void PortFinishGrassFrame();
+    PortFinishGrassFrame();
+#endif
     RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
     RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
     RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, (void *)rwALPHATESTFUNCTIONGREATEREQUAL);

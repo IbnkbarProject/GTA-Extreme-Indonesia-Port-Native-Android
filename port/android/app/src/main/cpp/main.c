@@ -336,12 +336,41 @@ JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetHudStyle(JN
     PortSetHudAndroidStyle(androidHud ? 1 : 0);
 }
 
+/* v1.0.3: Ukuran Peta, live from the in-game PENGATURAN LAUNCHER (gtaind_mods.cpp, clamped to 0.70 - 1.85) */
+extern void PortSetRadarScale(float scale);
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetRadarScale(JNIEnv *env, jclass clazz,
+                                                                               jfloat scale)
+{
+    (void)env;
+    (void)clazz;
+    PortSetRadarScale((float)scale);
+}
+
 /* Windows virtual keys for CLEO's 0AB0 (platform/cleo_input.cpp): held, tapped for some
  * frames, or text typed key by key. */
 extern void PortCleoSetVirtualKey(int vk, int down);
 extern void PortCleoPulseVirtualKey(int vk, int frames);
 extern void PortCleoTypeVirtualText(const char *text);
 extern void PortCleoPulseKeys(const int *keys, int count, int frames);
+/* v1.0.3: a floating shortcut's sequence (STM): the keys one after another, 2 frames down and 1 up each */
+extern void PortCleoTypeVirtualKeys(const int *keys, int count);
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeTypeVirtualKeys(JNIEnv *env, jclass clazz,
+                                                                                  jintArray vks)
+{
+    jint keys[32];
+    jsize count;
+
+    (void)clazz;
+    if (!vks)
+        return;
+    count = (*env)->GetArrayLength(env, vks);
+    if (count > 32)
+        count = 32;
+    (*env)->GetIntArrayRegion(env, vks, 0, count, keys);
+    PortCleoTypeVirtualKeys((const int *)keys, (int)count);
+}
 /* The mission pack that is running, 0 for the game itself (platform/cleo.cpp). */
 extern int PortMissionPackId(void);
 
@@ -675,6 +704,7 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
     unsetenv("GTASA_PORT_STREAMING_MB");
     unsetenv("GTASA_PORT_STREAMING_OVERRIDE");
     unsetenv("GTASA_PORT_HUD_STYLE");
+    unsetenv("GTASA_PORT_RADAR_SCALE");  /* v1.0.3: Ukuran Peta (gtaind_mods.cpp PortRadarScale) */
     unsetenv("GTASA_PORT_COLORFILTER");
     /* Phase 7H: SpeedFX, off unless speedfx=1 (perf_tuning.cpp) */
     unsetenv("GTASA_PORT_SPEEDFX");
@@ -771,6 +801,8 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
             setenv("GTASA_PORT_STREAMING_OVERRIDE", value, 1);
         else if (!strcmp(key, "hud_style") && *value)
             setenv("GTASA_PORT_HUD_STYLE", value, 1);
+        else if (!strcmp(key, "radar_scale") && *value)
+            setenv("GTASA_PORT_RADAR_SCALE", value, 1);
         else if (!strcmp(key, "colorfilter") && *value)
             setenv("GTASA_PORT_COLORFILTER", value, 1);
         else if (!strcmp(key, "auto_aim") && *value)

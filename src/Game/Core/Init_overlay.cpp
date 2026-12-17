@@ -2050,6 +2050,9 @@ void CAnimManager::ReadAnimAssociationDefinitions()
     char type[32];
     int32 numAnims;
     CAnimManager::AnimAssocDefinition *pDef;  // PC's isn't initialised
+#if defined(PLATFORM_LINUX)
+    pDef = NULL;
+#endif
 
     CFileMgr::SetDir("");
     fid = CFileMgr::OpenFile("DATA\\ANIMGRP.DAT", "rb");
@@ -2061,13 +2064,35 @@ void CAnimManager::ReadAnimAssociationDefinitions()
 
         if (!loadingAnims)
         {
+#if defined(PLATFORM_LINUX)
+            numAnims = 0;
+            if (sscanf(pLine, "%31s %31s %31s %d", name, file, type, &numAnims) == 4 && numAnims > 0 && numAnims <= 191)
+                pDef = AddAnimAssocDefinition(name, file, 7, numAnims, aStdAnimDescs);
+            else
+                pDef = NULL;
+#else
             sscanf(pLine, "%s %s %s %d", name, file, type, &numAnims);
             // 7 is ModelIds.h's MODEL_MALE01, the default ped, which this file doesn't include
             pDef = AddAnimAssocDefinition(name, file, 7, numAnims, aStdAnimDescs);
+#endif
             loadingAnims = true;
         }
         else
         {
+#if defined(PLATFORM_LINUX)
+            if (sscanf(pLine, "%31s", name) == 1)
+            {
+                if (!strcmp(name, "end"))
+                {
+                    loadingAnims = false;
+                    pDef = NULL;
+                }
+                else if (pDef != NULL)
+                {
+                    AddAnimToAssocDefinition(pDef, name);
+                }
+            }
+#else
             if (sscanf(pLine, "%s", name) == 1)
             {
                 if (!strcmp(name, "end"))
@@ -2075,6 +2100,7 @@ void CAnimManager::ReadAnimAssociationDefinitions()
                 else
                     AddAnimToAssocDefinition(pDef, name);
             }
+#endif
         }
     }
 

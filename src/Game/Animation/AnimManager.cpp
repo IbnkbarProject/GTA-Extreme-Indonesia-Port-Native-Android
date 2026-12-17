@@ -117,12 +117,21 @@ int32 CAnimManager::GetAnimationBlockIndex(const char *pName)
 
 AssocGroupId CAnimManager::GetFirstAssocGroup(const char *pName)
 {
+#if defined(PLATFORM_LINUX)
+    for (int32 i = 0; i < ms_numAnimAssocDefinitions; i++)
+    {
+        if (!_stricmp(ms_aAnimAssocDefinitions[i].pBlockName, pName))
+            return (AssocGroupId)i;
+    }
+    return ANIM_NUM_ASSOCGROUPS;
+#else
     for (int32 i = 0; i < ANIM_NUM_ASSOCGROUPS; i++)
     {
         if (!_stricmp(ms_aAnimAssocDefinitions[i].pBlockName, pName))
             return (AssocGroupId)i;
     }
     return ANIM_NUM_ASSOCGROUPS;
+#endif
 }
 
 // libGTASA's DWARF defines GetAnimation(const char*) at :196, ahead of GetAnimation(uint32) at :218, and Android has
@@ -425,6 +434,43 @@ CAnimManager::AnimAssocDefinition *CAnimManager::AddAnimAssocDefinition(const ch
                                                                         uint32 modelId, uint32 numAnims,
                                                                         CAnimManager::AnimDescriptor *pAnimDescs)
 {
+#if defined(PLATFORM_LINUX)
+    while (ms_numAnimAssocDefinitions < NUM_ANIM_ASSOC_DEFINITIONS &&
+           ms_aAnimAssocDefinitions[ms_numAnimAssocDefinitions].pName[0] != '\0')
+        ms_numAnimAssocDefinitions++;
+
+    if (ms_numAnimAssocDefinitions >= NUM_ANIM_ASSOC_DEFINITIONS || numAnims == 0 || numAnims > 191)
+    {
+        fprintf(stderr, "[anim] AddAnimAssocDefinition skipped '%s' (used=%d/%d, numAnims=%u)\n",
+                pName ? pName : "", (int)ms_numAnimAssocDefinitions, NUM_ANIM_ASSOC_DEFINITIONS,
+                (unsigned)numAnims);
+        return NULL;
+    }
+
+    AnimAssocDefinition *pDef = &ms_aAnimAssocDefinitions[ms_numAnimAssocDefinitions];
+
+    strncpy(pDef->pName, pName, ANIM_GROUP_NAME_LENGTH - 1);
+    pDef->pName[ANIM_GROUP_NAME_LENGTH - 1] = '\0';
+    strncpy(pDef->pBlockName, pFile, ANIM_BLOCK_NAME_LENGTH - 1);
+    pDef->pBlockName[ANIM_BLOCK_NAME_LENGTH - 1] = '\0';
+    pDef->associatedClumpId = modelId;
+    pDef->numReqAnims = numAnims;
+    pDef->aAnimDesc = pAnimDescs;
+
+    pDef->aReqAnims = new const char *[numAnims];
+    char *pAnimNames = new char[numAnims * ANIM_NAME_LENGTH];
+    for (uint32 i = 0; i < numAnims; i++)
+    {
+        pDef->aReqAnims[i] = &pAnimNames[i * ANIM_NAME_LENGTH];
+        ((char *)pDef->aReqAnims[i])[0] = '\0';
+    }
+
+    ms_numAnimAssocDefinitions++;
+    if (ms_numAnimAssocDefinitions < NUM_ANIM_ASSOC_DEFINITIONS)
+        ms_aAnimAssocDefinitions[ms_numAnimAssocDefinitions].pName[0] = '\0';
+
+    return pDef;
+#else
     while (ms_aAnimAssocDefinitions[ms_numAnimAssocDefinitions].pName[0] != '\0')
         ms_numAnimAssocDefinitions++;
 
@@ -449,15 +495,29 @@ CAnimManager::AnimAssocDefinition *CAnimManager::AddAnimAssocDefinition(const ch
         ms_aAnimAssocDefinitions[ms_numAnimAssocDefinitions].pName[0] = '\0';
 
     return pDef;
+#endif
 }
 
 void CAnimManager::AddAnimToAssocDefinition(CAnimManager::AnimAssocDefinition *pDef, const char *pName)
 {
+#if defined(PLATFORM_LINUX)
+    if (!pDef || !pName || !pDef->aReqAnims || pDef->numReqAnims <= 0)
+        return;
+    int32 i = 0;
+    while (i < pDef->numReqAnims && pDef->aReqAnims[i][0] != '\0')
+        i++;
+    if (i >= pDef->numReqAnims)
+        return;
+
+    strncpy((char *)pDef->aReqAnims[i], pName, ANIM_NAME_LENGTH - 1);
+    ((char *)pDef->aReqAnims[i])[ANIM_NAME_LENGTH - 1] = '\0';
+#else
     int32 i = 0;
     while (pDef->aReqAnims[i][0] != '\0')
         i++;
 
     strcpy((char *)pDef->aReqAnims[i], pName);
+#endif
 }
 
 void CAnimManager::CreateAnimAssocGroups()

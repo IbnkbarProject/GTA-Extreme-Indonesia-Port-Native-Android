@@ -39,8 +39,23 @@ android {
         // was evaluated before AudioEngine initialization)
         // v1.0.2: versionCode 49 (installs over the local 48: no HUD cut by HiOS's navigation bar on Android 11+,
         // Android Go / 4 GB streaming tiers and the game's own memory watch, GetBoundRect and GetFirstTexture guards)
-        versionCode 49
-        versionName '1.0.2'
+        // v1.0.3: versionCode 50 (Saitama: a pack's loose .ide / .ipl and lines.txt reach gta.dat, CLEO object opcodes
+        // null-guarded; timed key taps; QWERTY's F / ENTER / SPACE / SHIFT / TAB to the game's keyboard; help text names
+        // the keyboard's keys; the D-pad is CLEO's arrows in play; floating shortcuts; NUM/FN tab; hud_layout.ini
+        // backup; Ukuran Peta 70-185%; grass nearest first with KENTANG / SEIMBANG / TINGGI budgets)
+        // v1.0.3: versionCode 51 (installs over local 50: native FYP CLEO fast-decrypt + non-FYP self-decrypt VM
+        // burst so Saitama/Gojo transform instantly; frame-wide proportional grass allocation + per-texture RwIm3D
+        // batching + 512 LocTri pool for full hillside coverage at higher FPS; 5-frame/110ms key pulse + 140ms
+        // EngineKeyHold with 00E1 scriptPad mirror so Cheat Indonesia Weather/Time/Weapon keyboard controls work)
+        // v1.0.3: versionCode 52 (installs over local 51: multi-pack animgrp.dat block merge + 256 AnimManager slots
+        // + 0245 auto-load/bounds guard; pcbridge CPed+0x58C for neon_by_DK22.cs and CVehicle/ModelInfo/Coronas/Paths
+        // + SHR/AND helpers for turn_indicators2.1.cs; 155ms EngineKeyHold for Y/N/SPACE/ENTER/F + RINGKAS F key +
+        // releaseTouches reassert so DYOM ANIMSEL WAIT 100 and Cheat Indonesia Weather taps never drop)
+        // v1.0.3: versionCode 53 (installs over local 52: CLEO 0AB2 returns every value (DBALL Z's raycasts); stale
+        // object / car handles guarded in 27 SCM commands + CLEO never cut inside an AND/OR block, 16000 / 96000 steps
+        // and a 2 ms grace; DYOM typing: NUM keys type digits, sticky SHIFT, KB on NUM/FN, KETIK DYOM tap, Done types)
+        versionCode 53
+        versionName '1.0.3'
 
         ndk {
             // Phase 7E: one universal APK, 64-bit and 32-bit ARM ("Aplikasi tidak kompatibel" on 32-bit phones)

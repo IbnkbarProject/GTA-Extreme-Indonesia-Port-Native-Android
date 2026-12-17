@@ -960,12 +960,29 @@ Int8 CRunningScript::ProcessCommands1800To1899(Int32 CurrCommand)
         return 0;
     case COMMAND_GET_OBJECT_HEALTH:
         CollectParameters(1);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (a CLEO pool scan) is NULL here: health 0
+        {
+            CObject *pHealthObject = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+            ScriptParams[0] = pHealthObject != NULL ? (Int32)pHealthObject->m_fHealth : 0;
+        }
+#else
         ScriptParams[0] = CPools::GetObjectPool().GetAt(ScriptParams[0])->m_fHealth;
+#endif
         StoreParameters(1);
         return 0;
     case COMMAND_SET_OBJECT_HEALTH:
         CollectParameters(2);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (a CLEO pool scan) is NULL here: nothing set
+        {
+            CObject *pHealthObject = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+            if (pHealthObject != NULL)
+                pHealthObject->m_fHealth = ScriptParams[1];
+        }
+#else
         CPools::GetObjectPool().GetAt(ScriptParams[0])->m_fHealth = ScriptParams[1];
+#endif
         return 0;
     case COMMAND_GET_VEHICLE_WHEEL_UPGRADE_CLASS:
         return 0;
@@ -1507,6 +1524,12 @@ Int8 CRunningScript::ProcessCommands1800To1899(Int32 CurrCommand)
     case COMMAND_SET_OBJECT_VISIBLE:
         CollectParameters(2);
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3: a CLEO mod whose CREATE_OBJECT failed (Saitama's model 3225 before its loose void.ide loaded) still
+        // passes the handle on: -1, or a stale one. The PC code dereferenced it (SIGSEGV fault 0x28 at opcode 0750)
+        if (pObj == NULL)
+            return 0;
+#endif
         if (ScriptParams[1])
             pObj->m_nFlags.bIsVisible = true;
         else

@@ -190,6 +190,8 @@ public class TouchControlsView extends View implements Runnable {
 
     // the KEY panel (DYOM's keys) and the CLEO menu's source, or null when the launcher switched them off
     private ModToolbar toolbar;
+    // v1.0.3: the floating keyboard shortcuts (FloatingShortcutOverlay), there with the toolbar
+    private FloatingShortcutOverlay floating;
     private ModToolbar.Host toolbarHost;
 
     // the CHEAT and CLEO menus (GtaMenu): while one is open it has every finger
@@ -355,6 +357,8 @@ public class TouchControlsView extends View implements Runnable {
             cleoMenu.setSafeInsets(safeInsets);
         if (toolbar != null)
             toolbar.setSafeInsets(safeInsets);
+        if (floating != null)
+            floating.setSafeInsets(safeInsets);
         rebuildControls();
     }
 
@@ -383,6 +387,8 @@ public class TouchControlsView extends View implements Runnable {
         this.steeringButtons = buttons;
         if (toolbar != null)
             toolbar.setScale(scale);
+        if (floating != null)
+            floating.setScale(scale);
         cheatMenu.setSize(getWidth(), getHeight(), scale);
         if (cleoMenu != null)
             cleoMenu.setSize(getWidth(), getHeight(), scale);
@@ -428,6 +434,7 @@ public class TouchControlsView extends View implements Runnable {
             public void placementChanged(GtaMenu menu) {
                 String key = menu == cheatMenu ? LauncherSettings.KEY_PLACE_CHEAT : LauncherSettings.KEY_PLACE_CLEO;
                 prefs.edit().putString(key, menu.place.save()).apply();
+                HudBackup.saveSoon(getContext());  // v1.0.3: hud_layout.ini
                 invalidate();
             }
 
@@ -495,7 +502,8 @@ public class TouchControlsView extends View implements Runnable {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("hold (\\d+) ?s").matcher(label.toLowerCase());
         if (m.find())
             return Math.min(600, Integer.parseInt(m.group(1)) * 45);
-        return ModToolbar.PULSE_FRAMES;
+        // v1.0.3: a menu row's key has no finger to hold it: the frames it always had (ModToolbar's taps are timed)
+        return ModToolbar.MENU_PULSE_FRAMES;
     }
 
     private GtaMenu openMenu() {
@@ -560,6 +568,25 @@ public class TouchControlsView extends View implements Runnable {
         toolbar.setSafeInsets(safeInsets);
         toolbar.setDyomTyping(dyomTyping);
         toolbar.setSize(getWidth(), getHeight());
+        // v1.0.3: the floating shortcuts, saved in the prefs and hud_layout.ini (HudBackup)
+        floating = new FloatingShortcutOverlay(host, new FloatingShortcutOverlay.Listener() {
+            @Override
+            public void shortcutsChanged(List<FloatingShortcut> list) {
+                prefs.edit().putString(HudBackupStore.KEY_FLOATING, FloatingShortcut.encodeList(list)).apply();
+                HudBackup.saveSoon(getContext());
+                invalidate();
+            }
+
+            @Override
+            public void toast(String text) {
+                showToast(text);
+            }
+        });
+        floating.setScale(scale);
+        floating.setSafeInsets(safeInsets);
+        floating.setDyomTyping(dyomTyping);
+        floating.load(FloatingShortcut.decodeList(prefs.getString(HudBackupStore.KEY_FLOATING, "")));
+        floating.setSize(getWidth(), getHeight());
         // the dock's CLEO and keyboard buttons need it
         rebuildControls();
     }
@@ -800,6 +827,8 @@ public class TouchControlsView extends View implements Runnable {
         super.onSizeChanged(w, h, oldw, oldh);
         if (toolbar != null)
             toolbar.setSize(w, h);
+        if (floating != null)
+            floating.setSize(w, h);
         cheatMenu.setSize(w, h, scale);
         if (cleoMenu != null)
             cleoMenu.setSize(w, h, scale);
@@ -1225,6 +1254,10 @@ public class TouchControlsView extends View implements Runnable {
         int a = (int) (opacity * 255f);
         if (toolbar != null && !userHidden && !(mobile && cutsceneShown()))
             toolbar.draw(canvas, fill, border, labelPaint, a);
+        if (floatingShown()) {
+            floating.draw(canvas, fill, border, labelPaint);
+            restoreLabelPaint();
+        }
         GtaMenu menu = openMenu();
         if (menu != null) {
             menu.draw(canvas, fill, labelPaint, now);
@@ -1372,6 +1405,8 @@ public class TouchControlsView extends View implements Runnable {
             dyomTyping = typing;
             if (toolbar != null)
                 toolbar.setDyomTyping(typing);
+            if (floating != null)
+                floating.setDyomTyping(typing);
             invalidate();
         }
         if (cam != dyomCam) {
@@ -1586,6 +1621,11 @@ public class TouchControlsView extends View implements Runnable {
             return;
         }
 
+        // v1.0.3: the floating shortcuts are drawn over everything: asked first
+        if (floatingShown() && floating.pointerDown(id, x, y)) {
+            invalidate();
+            return;
+        }
         // the toolbar's KEY panel is drawn on top, so it is asked first; a finger on it does nothing else
         if (!(mobile && cutsceneShown()) && !controlsHidden() && toolbar != null && toolbar.pointerDown(id, x, y))
             return;
@@ -1679,6 +1719,8 @@ public class TouchControlsView extends View implements Runnable {
             boolean slid = id == tapPointer && Math.hypot(x - tapDownX, y - tapDownY) > tapSlop();
             if (menu != null && menu.owns(id)) {
                 changed |= menu.pointerMove(id, x, y);
+            } else if (floating != null && floating.owns(id)) {
+                changed |= floating.pointerMove(id, x, y);
             } else if (toolbar != null && toolbar.owns(id)) {
                 // v1.0.0: the keyboard panel's header drag; a finger on a key stays where it is
                 changed |= toolbar.pointerMove(id, x, y);
@@ -1712,6 +1754,11 @@ public class TouchControlsView extends View implements Runnable {
         GtaMenu menu = openMenu();
         if (menu != null && menu.owns(id)) {
             menu.pointerUp(id, event.getX(index), event.getY(index));
+            return;
+        }
+        if (floating != null && floating.owns(id)) {
+            floating.pointerUp(id, event.getX(index), event.getY(index));
+            invalidate();
             return;
         }
         if (toolbar != null && toolbar.owns(id)) {
@@ -1783,6 +1830,14 @@ public class TouchControlsView extends View implements Runnable {
             for (int id : toolbar.ownedPointers()) {
                 if (event.findPointerIndex(id) == -1) {
                     toolbar.pointerUp(id);
+                    changed = true;
+                }
+            }
+        }
+        if (floating != null) {
+            for (int id : floating.ownedPointers()) {
+                if (event.findPointerIndex(id) == -1) {
+                    floating.pointerLost(id);
                     changed = true;
                 }
             }
@@ -1910,7 +1965,15 @@ public class TouchControlsView extends View implements Runnable {
                 // a script menu's loop must see a quick tap, and its arrows read the keyboard too
                 c.holdBrief = true;
                 c.sentVk = scriptMenuKey(c.padButton);
+            } else {
+                // v1.0.3: the D-pad is the keyboard's arrows for CLEO (0AB0) in play too, not only in a script menu:
+                // Cheat Indonesia.cs's Atur Waktu reads the arrows with no menu of the game's open (DpadMirror)
+                c.sentVk = DpadMirror.pressVk(c.padButton, false, frontend, psMinigame, notInPlay);
             }
+            // v1.0.3: Triangle (VEHICLE_ENTER_EXIT) is 00E1(0, 15) for the vending machine and Atur Waktu: a quick
+            // tap is held MIN_PRESS_MS so the script's loop sees it
+            if (c.padButton == PAD_Y)
+                c.holdBrief = true;
         }
         if (c.sentPad != -1 && HudLayoutManager.DYOM_CANCEL.equals(c.id)) {
             // v1.0.0 (v41): DYOM's "F to cancel" (VEHICLE_ENTER_EXIT: Triangle); the key F goes too
@@ -1957,6 +2020,43 @@ public class TouchControlsView extends View implements Runnable {
                 postDelayed(this, REPEAT_MS);
             }
         }, delay);
+    }
+
+    /** v1.0.3: the D-pad mirrors the keyboard's arrows for CLEO: in play, not in a rhythm / button minigame. */
+    boolean cleoArrows() {
+        return DpadMirror.active(frontend, psMinigame, notInPlay);
+    }
+
+    /** v1.0.3: the floating shortcuts show: in play, not in a menu, a cutscene, behind the eye or a gamepad. */
+    boolean floatingShown() {
+        return floating != null && !frontend && !notInPlay && padEnabled && !gamepadHidden && !userHidden
+                && !cutscene && openMenu() == null;
+    }
+
+    /** v1.0.3: a new floating shortcut (GameActivity's dialog); false when there are 16 already. */
+    boolean addFloatingShortcut(FloatingShortcut shortcut) {
+        if (floating == null)
+            return false;
+        boolean added = floating.add(shortcut);
+        invalidate();
+        return added;
+    }
+
+    boolean floatingFull() {
+        return floating != null && floating.full();
+    }
+
+    /** v1.0.3: the floating shortcuts as they are saved now (after the backup was restored into the prefs). */
+    void reloadFloating() {
+        if (floating != null) {
+            floating.load(FloatingShortcut.decodeList(prefs.getString(HudBackupStore.KEY_FLOATING, "")));
+            invalidate();
+        }
+    }
+
+    /** v1.0.3: a physical gamepad's D-pad key (GameActivity.dispatchKeyEvent): the arrow for CLEO, or 0. */
+    static int gamepadArrowVk(int keyCode) {
+        return DpadMirror.gamepadVk(keyCode);
     }
 
     /** The keyboard arrow a D-pad button also holds in a script menu, or 0. */
@@ -2188,6 +2288,8 @@ public class TouchControlsView extends View implements Runnable {
         endSkipTap();
         if (toolbar != null)
             toolbar.releaseAll();
+        if (floating != null)
+            floating.releaseAll();
         // a pause, a lost focus or the game's menu: an open CHEAT or CLEO menu goes with its keys
         closeMenus();
         releaseTouches();
@@ -2342,6 +2444,8 @@ public class TouchControlsView extends View implements Runnable {
         setAxis(AXIS_TRIGGER_LEFT, TRIGGER_RELEASED);
         setAxis(AXIS_TRIGGER_RIGHT, TRIGGER_RELEASED);
         nativeScriptPad(-1, false);
+        if (toolbarHost != null)
+            toolbarHost.reassertEnginePads();
         invalidate();
     }
 }

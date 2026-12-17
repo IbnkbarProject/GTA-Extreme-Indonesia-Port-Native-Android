@@ -629,6 +629,10 @@ Int8 CRunningScript::ProcessCommands2200To2299(Int32 CurrCommand)
         CollectParameters(2);
         {
             CObject *pObject = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+            // v1.0.3: a failed CREATE_OBJECT's handle (see COMMAND_SET_OBJECT_VISIBLE)
+            if (pObject != NULL)
+#endif
             pObject->SetObjectScale(*(float *)&ScriptParams[1]);
         }
         return 0;
@@ -2300,6 +2304,15 @@ Int8 CRunningScript::ProcessCommands2400To2499(Int32 CurrCommand)
     {
         CollectParameters(1);
         CObject *pObject = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: model -1
+        if (pObject == NULL)
+        {
+            ScriptParams[0] = -1;
+            StoreParameters(1);
+            return 0;
+        }
+#endif
         ScriptParams[0] = pObject->m_nModelIndex;
         StoreParameters(1);
     }

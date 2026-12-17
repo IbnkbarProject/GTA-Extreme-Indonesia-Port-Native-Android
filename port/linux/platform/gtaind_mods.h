@@ -60,14 +60,12 @@ float PortRadarWidth(float screenHeight, float width, float height);
 // from the bottom so the bigger disc's border stays on the screen (124 - 102.6 - 4 = 17.4 units spare)
 #define PORT_RADAR_PC_WIDTH 94.0f
 #define PORT_RADAR_PC_HEIGHT 76.0f
-#if defined(__ANDROID__)
-#define PORT_RADAR_SCALE 1.35f
-#define PORT_RADAR_PC_SCALED_TOP_FROM_BOTTOM 124.0f
-#else
-// a desktop build keeps PC's radar
-#define PORT_RADAR_SCALE 1.0f
-#define PORT_RADAR_PC_SCALED_TOP_FROM_BOTTOM PORT_RADAR_PC_TOP_FROM_BOTTOM
-#endif
+// v1.0.3: Ukuran Peta: the factor is the player's now (radar_scale.h): 0.70 to 1.85, 1.35 by default on Android and
+// 1.0 (PC's) on a desktop build. launcher.conf's radar_scale= (GTASA_PORT_RADAR_SCALE) starts it, the in-game
+// PENGATURAN LAUNCHER changes it live (JNI nativeSetRadarScale, the UI thread): atomic, asked every frame
+float PortRadarScale();
+extern "C" void PortSetRadarScale(float scale);
+#define PORT_RADAR_SCALE (PortRadarScale())
 #define PORT_RADAR_ANDROID_LEFT 28.0f
 #define PORT_RADAR_ANDROID_TOP 22.0f  // from the top: the disc's 4-unit border stays on the screen
 bool PortHudAndroidStyle();

@@ -116,6 +116,19 @@ final class HudLayoutManager {
      */
     static final float RADAR_SCALE = 1.35f;
     static final float RADAR_HEIGHT_UNITS = 76f * RADAR_SCALE;
+    /**
+     * v1.0.3: Ukuran Peta (RadarScale): the factor the game draws the radar at now. The launcher, the HUD editor and
+     * the game set it from the prefs (setRadarScale); the zones below follow it, so no button lands on a bigger disc.
+     */
+    private static volatile float radarScale = RADAR_SCALE;
+
+    static void setRadarScale(float scale) {
+        radarScale = RadarScale.clampFactor(scale);
+    }
+
+    static float radarScale() {
+        return radarScale;
+    }
     static final float RADAR_BORDER_UNITS = 4f;
     static final float RADAR_WIDTH_PER_HEIGHT = 0.80354591724f / 0.831f;
     /** Room kept round the radar, as fractions of the screen's width and height. */
@@ -123,12 +136,17 @@ final class HudLayoutManager {
 
     /** The radar with its border and margin: left, top, right, bottom as fractions of a w x h screen. */
     static float[] radarRect(boolean android, float w, float h) {
+        return radarRect(android, w, h, radarScale);
+    }
+
+    /** The same for a radar scale (v1.0.3: 0.70 to 1.85; PC's top grows upwards, radar_scale.h). */
+    static float[] radarRect(boolean android, float w, float h, float scale) {
         if (w <= 0 || h <= 0) { w = 1920; h = 1080; }
         float multX = h / 480f, multY = h / 448f;
-        float heightPx = RADAR_HEIGHT_UNITS * multY, widthPx = heightPx * RADAR_WIDTH_PER_HEIGHT;
+        float heightPx = RadarScale.heightUnits(scale) * multY, widthPx = heightPx * RADAR_WIDTH_PER_HEIGHT;
         float bx = RADAR_BORDER_UNITS * multX, by = RADAR_BORDER_UNITS * multY;
         float left = (android ? 28f : 40f) * multX;
-        float top = android ? 22f * multY : h - 124f * multY;
+        float top = android ? 22f * multY : h - RadarScale.pcTopFromBottom(scale) * multY;
         float right = (left + widthPx + bx) / w + RADAR_MARGIN;
         if (android)
             return new float[]{0f, 0f, right, Math.min(1f, (top + heightPx + by) / h + RADAR_MARGIN)};
@@ -519,11 +537,65 @@ final class HudLayoutManager {
                         move(slot, x, y, w, h);
                 } catch (NumberFormatException ignored) { }
             }
+            // v1.0.3: a layout saved with a smaller radar is moved clear of a bigger one before it is checked
+            if (context != CUTSCENE && context != SETTINGS)
+                avoidRadar(out, w, h, android);
             for (Slot slot : out)
                 if (!valid(slot, out, w, h, android))
                     return layout(context, w, h, scale, android, mobile, buttons, "");
         }
+        // v1.0.3: Ukuran Peta: whatever a bigger radar would cover moves clear of it (no radar in a cutscene or the
+        // menus)
+        if (context != CUTSCENE && context != SETTINGS)
+            avoidRadar(out, w, h, android);
         return out;
+    }
+
+    private static boolean inDock(String id) {
+        for (String d : DOCK)
+            if (d.equals(id))
+                return true;
+        return false;
+    }
+
+    private static boolean overlaps(Slot s, float left, float top, float right, float bottom) {
+        float cx = Math.max(left, Math.min(s.x, right)), cy = Math.max(top, Math.min(s.y, bottom));
+        float dx = s.x - cx, dy = s.y - cy;
+        return dx * dx + dy * dy < s.r * s.r;
+    }
+
+    /**
+     * v1.0.3: the slots the radar's zone (radarRect at the current Ukuran Peta) covers, moved the shortest way out:
+     * right of it, or below it (HUD Android, the radar top left) / above it (PC, bottom left). HUD Android's dock
+     * moves down as one column, its spacing kept. The stick floats under the thumb and is left alone.
+     */
+    static void avoidRadar(List<Slot> out, float w, float h, boolean android) {
+        if (w <= 0f || h <= 0f)
+            return;
+        float[] r = radarRect(android, w, h);
+        float left = r[0] * w, top = r[1] * h, right = r[2] * w, bottom = r[3] * h;
+        float gap = Math.min(w, h) * 0.006f;
+        if (android) {
+            float shift = 0f;
+            for (Slot s : out)
+                if (inDock(s.id) && overlaps(s, left, top, right, bottom))
+                    shift = Math.max(shift, bottom + s.r + gap - s.y);
+            if (shift > 0f)
+                for (Slot s : out)
+                    if (inDock(s.id))
+                        s.y += shift;
+        }
+        for (Slot s : out) {
+            if (STICK.equals(s.id) || (android && inDock(s.id)) || !overlaps(s, left, top, right, bottom))
+                continue;
+            float dx = right + s.r + gap - s.x;
+            float dy = android ? bottom + s.r + gap - s.y : top - s.r - gap - s.y;
+            boolean verticalFits = android ? s.y + dy + s.r <= h : s.y + dy - s.r >= 0f;
+            if (verticalFits && Math.abs(dy) < Math.abs(dx))
+                s.y += dy;
+            else
+                s.x += dx;
+        }
     }
 
     /**

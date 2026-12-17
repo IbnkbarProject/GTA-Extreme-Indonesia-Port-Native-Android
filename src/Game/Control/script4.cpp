@@ -992,6 +992,11 @@ Int8 CRunningScript::ProcessCommands800To899(Int32 CurrCommand)
     case COMMAND_SET_OBJECT_VELOCITY:
         CollectParameters(4);
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: nothing set
+        if (pObj == NULL)
+            return 0;
+#endif
         NewX = *(float *)&ScriptParams[1];
         NewY = *(float *)&ScriptParams[2];
         NewZ = *(float *)&ScriptParams[3];
@@ -1000,6 +1005,12 @@ Int8 CRunningScript::ProcessCommands800To899(Int32 CurrCommand)
     case COMMAND_SET_OBJECT_COLLISION:
         CollectParameters(2);
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3: a CLEO mod whose CREATE_OBJECT failed (Saitama's model 3225 before its loose void.ide loaded) still
+        // passes the handle on: -1, or a stale one. The PC code dereferenced it (SIGSEGV fault 0x28 at opcode 0750)
+        if (pObj == NULL)
+            return 0;
+#endif
         if (ScriptParams[1])
             pObj->m_nFlags.bUsesCollision = true;
         else
@@ -1374,6 +1385,12 @@ Int8 CRunningScript::ProcessCommands900To999(Int32 CurrCommand)
     case COMMAND_SET_OBJECT_DYNAMIC:
         CollectParameters(2);
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3: a CLEO mod whose CREATE_OBJECT failed (Saitama's model 3225 before its loose void.ide loaded) still
+        // passes the handle on: -1, or a stale one. The PC code dereferenced it (SIGSEGV fault 0x28 at opcode 0750)
+        if (pObj == NULL)
+            return 0;
+#endif
         if (ScriptParams[1])
         {
             if (pObj->m_nFlags.bIsStatic)

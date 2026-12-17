@@ -28,6 +28,9 @@ private:
     static void GenPointInTriangle(CVector *pRes, const CVector *V1, const CVector *V2, const CVector *V3, float s,
                                    float t);
 
+#if defined(PLATFORM_LINUX)
+    friend void PortFinishGrassFrame();
+#endif
 public:
     static bool8 SetPlantModelsTab(uint32 index, RpAtomic **plantModels);
     static RpAtomic **GetPlantModelsTab(uint32 index);

@@ -157,6 +157,8 @@ public class GateActivity extends Activity {
     private Switch controlsSwitch, toolbarSwitch, invertXSwitch, invertYSwitch, gamepadSwitch, keyboardButtonSwitch;
     private TextView toolbarNote;
     private LauncherUi.Slider scaleRow, opacityRow, lookRow;
+    // v1.0.3: Ukuran Peta, the radar's size (RadarScale: 70% to 185% by 5%)
+    private LauncherUi.Slider radarRow;
 
     private int nativeWidth, nativeHeight;
     private AlertDialog dialog;
@@ -171,6 +173,9 @@ public class GateActivity extends Activity {
             getWindow().setAttributes(attributes);
         }
         prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
+        // v1.0.3: an update that wiped the prefs gets the HUD back from <gameDir>/user/hud_layout.ini, or the first
+        // backup is written
+        HudBackup.sync(this);
         measureScreen();
         DisplayMetrics metrics = getResources().getDisplayMetrics();
         int heightDp = (int) (Math.min(metrics.widthPixels, metrics.heightPixels) / metrics.density);
@@ -876,6 +881,8 @@ public class GateActivity extends Activity {
         hudStyleChips.add("HUD PC Ori", "radar bottom left", LauncherSettings.HUD_PC);
         hudStyleChips.add("HUD Android", "radar top left", LauncherSettings.HUD_ANDROID);
         display.addView(hudStyleChips.view, ui.matchWrap());
+        radarRow = ui.slider(display, "Ukuran Peta", RadarScale.MIN_PERCENT, RadarScale.MAX_PERCENT,
+                RadarScale.STEP_PERCENT, RadarScale.DEFAULT_PERCENT);
         display.addView(ui.divider());
         postFxSwitch = ui.toggle(false);
         display.addView(ui.switchRow("Post-FX", "Heat haze, radiosity, grain, SpeedFX and MSAA: full-screen "
@@ -963,6 +970,7 @@ public class GateActivity extends Activity {
         kbModeChips = new LauncherUi.Chips(ui);
         kbModeChips.add("RINGKAS", "DYOM's keys", ModToolbar.KB_COMPACT);
         kbModeChips.add("QWERTY", "full keyboard", ModToolbar.KB_QWERTY);
+        kbModeChips.add("NUM/FN", "F1-F12, numpad", ModToolbar.KB_EXT);
         touch.addView(kbModeChips.view, ui.matchWrap());
         touch.addView(ui.divider());
         touch.addView(ui.caps("GAYA KONTROL", 11, LauncherUi.TEXT_FAINT));
@@ -1351,6 +1359,7 @@ public class GateActivity extends Activity {
         scaleRow.set(100);
         opacityRow.set(55);
         lookRow.set(100);
+        radarRow.set(RadarScale.DEFAULT_PERCENT);
         gamepadSwitch.setChecked(true);
         imfxSwitch.setChecked(true);
         atcSwitch.setChecked(true);
@@ -1405,7 +1414,8 @@ public class GateActivity extends Activity {
             s.append(t.isChecked() ? '1' : '0');
         s.append('|').append(style.value()).append('|').append(steering.value()).append('|')
                 .append(kbModeChips.value());
-        s.append('|').append(scaleRow.get()).append('|').append(opacityRow.get()).append('|').append(lookRow.get());
+        s.append('|').append(scaleRow.get()).append('|').append(opacityRow.get()).append('|').append(lookRow.get())
+                .append('|').append(radarRow.get());
         s.append('|').append(shadowChips.value()).append('|').append(resolutionChips.value());
         s.append('|').append(drawDistChips.value()).append('|').append(texCapChips.value()).append('|')
                 .append(trafficChips.value()).append('|').append(postFxSwitch.isChecked()).append(plantsSwitch.isChecked())
@@ -1437,8 +1447,9 @@ public class GateActivity extends Activity {
         controlsSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_CONTROLS, true));
         toolbarSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_MOD_TOOLBAR, true));
         keyboardButtonSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_KEYBOARD_BUTTON, true));
-        kbModeChips.selectValue(ModToolbar.KB_QWERTY.equals(prefs.getString(LauncherSettings.KEY_KB_MODE,
-                ModToolbar.KB_COMPACT)) ? ModToolbar.KB_QWERTY : ModToolbar.KB_COMPACT);
+        kbModeChips.selectValue(ModToolbar.keyboardModeOf(prefs.getString(LauncherSettings.KEY_KB_MODE,
+                ModToolbar.KB_COMPACT)));
+        radarRow.set(RadarScale.clampPercent(prefs.getInt(RadarScale.KEY, RadarScale.DEFAULT_PERCENT)));
         autoAimSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_AUTO_AIM, true));
         invertXSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_X, false));
         invertYSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, false));
@@ -2092,6 +2103,7 @@ public class GateActivity extends Activity {
                 .putInt(LauncherSettings.KEY_CONTROL_SCALE, scaleRow.get())
                 .putInt(LauncherSettings.KEY_CONTROL_OPACITY, opacityRow.get())
                 .putInt(LauncherSettings.KEY_LOOK_SENSITIVITY, lookRow.get())
+                .putInt(RadarScale.KEY, RadarScale.clampPercent(radarRow.get()))
                 .putBoolean(LauncherSettings.KEY_LOOK_INVERT_X, invertXSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, invertYSwitch.isChecked())
                 .putString(LauncherSettings.KEY_SHADOWS, selectedShadows())
@@ -2118,6 +2130,9 @@ public class GateActivity extends Activity {
                 // written now, not later: the game reads them in its own process (":game"), which loads the file
                 // once when it starts, before an apply() might have reached the disk
                 .commit();
+        // v1.0.3: Ukuran Peta and the rest of the HUD, kept through an update (hud_layout.ini)
+        HudLayoutManager.setRadarScale(RadarScale.factor(radarRow.get()));
+        HudBackup.save(this);
     }
 
     private static int coopModeIndex(String value) {
@@ -2174,6 +2189,7 @@ public class GateActivity extends Activity {
         out.append("imfx=").append(imfxSwitch.isChecked() ? 1 : 0).append('\n');
         out.append("gfx_preset=").append(presetOfCurrent()).append('\n');
         out.append("hud_style=").append(selectedHudStyle()).append('\n');
+        out.append("radar_scale=").append(RadarScale.confValue(radarRow.get())).append('\n');
         out.append("draw_dist=").append(selectedDrawDist()).append('\n');
         out.append("tex_cap=").append(selectedTexCap()).append('\n');
         out.append("traffic=").append(selectedTraffic()).append('\n');

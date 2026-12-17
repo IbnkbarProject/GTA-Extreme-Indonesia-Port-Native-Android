@@ -2006,6 +2006,12 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         CollectParameters(8);
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
         pPed = CPools::GetPedPool().GetAt(ScriptParams[1]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3: a CLEO mod whose CREATE_OBJECT failed (Saitama's model 3225 before its loose void.ide loaded) still
+        // passes the handle on: -1, or a stale one. The PC code dereferenced it (SIGSEGV fault 0x28 at opcode 0750)
+        if (pObj == NULL || pPed == NULL)
+            return 0;
+#endif
         TempCoors.x = *(float *)&ScriptParams[2];
         TempCoors.y = *(float *)&ScriptParams[3];
         TempCoors.z = *(float *)&ScriptParams[4];

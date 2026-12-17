@@ -4,7 +4,9 @@
 // are diverted by the platform's fopen/CreateFileA hooks.
 #include "modloader.h"
 
+#include "animgrp_merge.h"
 #include "data_merge.h"
+#include "loose_data.h"
 #include "mod_formats.h"
 #include "platform.h"
 
@@ -467,7 +469,7 @@ bool MergeableFile(const std::string &gamePath)
         return false;
     static const char *const names[] = {
         "gta.dat", "default.dat", "handling.cfg", "pedstats.dat", "surface.dat",
-        "surfinfo.dat", "surfaud.dat",
+        "surfinfo.dat", "surfaud.dat", "animgrp.dat",
     };
     std::string base = BaseName(gamePath);
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
@@ -521,9 +523,10 @@ std::string MergedName(const std::string &gamePath)
 // Merges the game's file and every mod's copy, in load order, into outPath.
 // False when no mod line differs from the game's (the game's file is already
 // right, and a partial mod file must not be used instead).
+// v1.0.3: extraLines, the loose .ide/.ipl lines (loose_data.h), are merged after every mod's copy
 bool MergeDataFile(const std::string &base, const std::string &gamePath,
                    const std::vector<std::string> &modFiles, const std::string &outFolder,
-                   std::string &outPath)
+                   std::string &outPath, const std::vector<std::string> &extraLines)
 {
     bool wholeLineKey = BaseName(gamePath) == "gta.dat" || BaseName(gamePath) == "default.dat";
 
@@ -536,9 +539,19 @@ bool MergeDataFile(const std::string &base, const std::string &gamePath,
         if (ReadLines(modFiles[m], one))
             modLines.push_back(one);
     }
-    // v1.0.0 (v42): gta.dat / default.dat's new lines go where LoadLevel reads their directive (data_merge.h)
-    if (!port_data_merge::MergeLines(lines, modLines, wholeLineKey, wholeLineKey))
-        return false;
+    if (!extraLines.empty())
+        modLines.push_back(extraLines);
+    if (BaseName(gamePath) == "animgrp.dat") {
+        port_animgrp_merge::MergeStats stats;
+        if (!port_animgrp_merge::MergeAnimGrp(lines, modLines, &stats))
+            return false;
+        fprintf(stderr, "modloader: animgrp.dat merged (%d groups total, +%d added, %d overridden)\n",
+                stats.totalGroups, stats.addedGroups, stats.replacedGroups);
+    } else {
+        // v1.0.0 (v42): gta.dat / default.dat's new lines go where LoadLevel reads their directive (data_merge.h)
+        if (!port_data_merge::MergeLines(lines, modLines, wholeLineKey, wholeLineKey))
+            return false;
+    }
 
     if (mkdir(outFolder.c_str(), 0755) != 0 && errno != EEXIST) {
         fprintf(stderr, "modloader: cannot create %s: %s\n", outFolder.c_str(), strerror(errno));
@@ -806,6 +819,15 @@ void PortModLoaderInitialise()
 
     int plugins = 0, skippedInImages = 0;
     std::set<std::string> nestedMods;
+
+    // v1.0.3: the packs' loose .ide / .ipl files and lines.txt (loose_data.h), by game-root relative path. The game
+    // opens them where they are: PortModLoaderFile never diverts a modloader/ path
+    std::string rootRel;
+    if (root.size() > base.size() + 1 && root.compare(0, base.size() + 1, base + "/") == 0)
+        rootRel = root.substr(base.size() + 1);
+    std::vector<port_loose_data::Pack> loosePacks;
+    std::map<std::string, size_t> loosePackIndex;
+    std::map<std::string, std::string> looseKnown;  // normal game-root relative path -> as on disk
     for (size_t i = 0; i < files.size(); i++) {
         std::string rel = files[i].path.substr(root.size() + 1);
         std::string name = BaseName(files[i].path);
@@ -834,11 +856,40 @@ void PortModLoaderInitialise()
         if (NestedModloader(normal) && nestedMods.insert(ModNameOf(rel)).second)
             fprintf(stderr, "modloader: %s holds a modloader/ folder of its own: read as one pack\n",
                     ModNameOf(rel).c_str());
-        if (InsideImageFolder(normal) && !ArchiveFile(lower)) {
+        if (InsideImageFolder(normal) && !ArchiveFile(lower) && lower != "animgrp.dat") {
             if (skippedInImages++ < 16)
                 fprintf(stderr, "modloader: %s is inside an .img folder and not a model: not a game file\n",
                         rel.c_str());
             continue;
+        }
+        // v1.0.3 (v52): animgrp.dat placed inside an .img folder (e.g. DBALL Z/gta3.img/vegeta/data/animgrp.dat)
+        // participates in block-level merging without replacing any base entries
+        if (InsideImageFolder(normal) && lower == "animgrp.dat") {
+            mods.merge["data/animgrp.dat"].push_back(files[i].path);
+            continue;
+        }
+        if (!rootRel.empty()) {
+            std::string onDisk = rootRel + "/" + rel;
+            std::string kind = port_loose_data::KindOf(lower);
+            bool linesTxt = lower == "lines.txt" && rel.find('/') != std::string::npos;
+            if (!kind.empty() || linesTxt) {
+                std::string pack = ModNameOf(rel);
+                std::map<std::string, size_t>::iterator at = loosePackIndex.find(pack);
+                if (at == loosePackIndex.end()) {
+                    at = loosePackIndex.insert(std::make_pair(pack, loosePacks.size())).first;
+                    loosePacks.push_back(port_loose_data::Pack());
+                }
+                port_loose_data::Pack &entry = loosePacks[at->second];
+                if (linesTxt) {
+                    ReadLines(files[i].path, entry.linesTxt);
+                    entry.folder = onDisk.substr(0, onDisk.rfind('/'));
+                } else {
+                    looseKnown[port_loose_data::NormalPath(onDisk)] = onDisk;
+                    // a binary IPL is streamed out of modloader.img; a file in an .img folder is that image's
+                    if (!InsideImageFolder(normal) && !(kind == "ipl" && IsBinaryIpl(files[i].path)))
+                        entry.looseFiles.push_back(onDisk);
+                }
+            }
         }
         std::string gamePath = GamePathOf(rel);
         if (gamePath.empty()) {
@@ -896,12 +947,57 @@ void PortModLoaderInitialise()
     // data files a mod ships only lines of: merge them into the game's file and
     // hand the game the merged copy (PC modloader's std.data)
     int merged = 0;
+    std::vector<std::string> looseLines;
+    if (!loosePacks.empty()) {
+        port_loose_data::Loaded loaded;
+        const char *const datFiles[] = {"data/default.dat", "data/gta.dat"};
+        for (size_t d = 0; d < 2; d++) {
+            std::vector<std::string> datLines;
+            ReadLines(AbsolutePath(base, ResolvePath(datFiles[d])), datLines);
+            loaded.Add(datLines);
+        }
+        // a mod's own gta.dat lines are loaded already too
+        std::map<std::string, std::vector<std::string> >::const_iterator modDat = mods.merge.find("data/gta.dat");
+        for (size_t m = 0; modDat != mods.merge.end() && m < modDat->second.size(); m++) {
+            std::vector<std::string> datLines;
+            ReadLines(modDat->second[m], datLines);
+            loaded.Add(datLines);
+        }
+        // a lines.txt entry may name a game file outside modloader/ (any case, as gta.dat does)
+        for (size_t p = 0; p < loosePacks.size(); p++)
+            for (size_t l = 0; l < loosePacks[p].linesTxt.size(); l++) {
+                std::string directive, path;
+                if (!port_loose_data::ParseDataLine(loosePacks[p].linesTxt[l], directive, path))
+                    continue;
+                std::string normal = port_loose_data::NormalPath(path);
+                if (normal.compare(0, 10, "modloader/") == 0 || looseKnown.count(normal))
+                    continue;
+                std::string onDisk = ResolvePath(normal.c_str());
+                struct stat info;
+                if (!onDisk.empty() && stat(AbsolutePath(base, onDisk).c_str(), &info) == 0 && S_ISREG(info.st_mode))
+                    looseKnown[normal] = path;
+            }
+        port_loose_data::Plan plan = port_loose_data::PlanLooseData(loosePacks, loaded, looseKnown);
+        looseLines = plan.lines;
+        if (plan.ides || plan.ipls || plan.missing || plan.unfit)
+            fprintf(stderr,
+                    "modloader: loose data: %d .ide and %d .ipl added to gta.dat (%d already listed, %d replace a game "
+                    "file, %d lines.txt entr%s for no file, %d paths too long or with a comma)\n",
+                    plan.ides, plan.ipls, plan.duplicates, plan.replacements, plan.missing,
+                    plan.missing == 1 ? "y" : "ies", plan.unfit);
+        for (size_t l = 0; l < looseLines.size() && l < 16; l++)
+            fprintf(stderr, "modloader:   %s\n", looseLines[l].c_str());
+        if (!looseLines.empty())
+            mods.merge["data/gta.dat"];  // merged even when no pack ships a gta.dat
+    }
     if (!mods.merge.empty()) {
         std::string dataFolder = modelsFolder + "/modloader_data";
         for (std::map<std::string, std::vector<std::string> >::iterator it = mods.merge.begin();
              it != mods.merge.end(); ++it) {
             std::string path;
-            if (MergeDataFile(base, it->first, it->second, dataFolder, path)) {
+            static const std::vector<std::string> none;
+            if (MergeDataFile(base, it->first, it->second, dataFolder, path,
+                              it->first == "data/gta.dat" ? looseLines : none)) {
                 mods.byPath[it->first] = path;
                 merged++;
             } else {

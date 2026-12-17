@@ -11,6 +11,7 @@
 
 #include "Animation/AnimBlendClumpData.h"
 #include "Control/cheat.h"
+#include "Control/pathfind.h"
 #include "Control/script.h"
 #include "Collision/ColPoint.h"
 #include "Core/Camera.h"
@@ -22,11 +23,13 @@
 #include "Core/player.h"
 #include "FrontEnd/Frontend.h"
 #include "FrontEnd/hud.h"
+#include "ModelInfo/ModelInfo.h"
 #include "ModelInfo/VehicleModelInfo.h"
 #include "Objects/CutsceneObject.h"
 #include "Objects/Object.h"
 #include "Peds/Ped.h"
 #include "Peds/copped.h"
+#include "Renderer/Coronas.h"
 #include "Renderer/font.h"
 #include "Renderer/Streaming.h"
 #include "RwStuff/handy.h"
@@ -60,6 +63,7 @@ const uint32_t kPcFrameDataSize = 0x18; // AnimBlendFrameData: flags, RwV3d, a p
 int kPed = -1, kVehicle = -1, kObject = -1;
 int kScript = -1, kPool = -1, kPoolFlags = -1;
 int kClump = -1, kHierarchy = -1, kMatrices = -1, kFrame = -1;
+int kModelInfo = -1, kVehicleStruct = -1, kPathNodes = -1, kPathLinks = -1;
 
 bool InPool(const CEntity *entity)
 {
@@ -112,6 +116,11 @@ float LoadFloat(uint32_t value)
     return f;
 }
 
+bool IsFiniteFloat(float f)
+{
+    return f == f && (f - f) == 0.0f;
+}
+
 // copies size bytes of a host field at a byte offset into it
 bool ReadBytes(const void *field, uint32_t fieldSize, uint32_t offset, int size, uint32_t *value)
 {
@@ -145,6 +154,11 @@ bool ReadPhysical(CPhysical *physical, uint32_t offset, int size, uint32_t *valu
         *value = PcBridgeProxy(kClump, ClumpOf(physical), physical);
         return true;
     }
+    if (offset == 0x22 && size == 2)  // CEntity::m_nModelIndex (Entity.h:107)
+    {
+        *value = (uint32_t)(UInt16)physical->GetModelIndex();
+        return true;
+    }
     if (offset >= 0x40 && offset < 0x44)  // m_nPhysicalFlags (Physical.h:71): 32 bits, LSB first on both
         return ReadBytes(&physical->m_nPhysicalFlags, 4, offset - 0x40, size, value);
     if (offset == 0x98 && size == 4)  // m_fAirResistance (Physical.h:83)
@@ -173,6 +187,11 @@ bool PedRead(void *host, const void *, uint32_t offset, int size, uint32_t *valu
         *value = PcBridgeProxy(kFrame, ped->m_aPedFrames[(offset - 0x488) / 4], ped);
         return true;
     }
+    if (offset == 0x58C && size == 4)  // m_pMyVehicle (Ped.h:332; neon_by_DK22.cs)
+    {
+        *value = EntityAddress(ped->m_pMyVehicle);
+        return true;
+    }
     if (offset == 0x71C && size == 4)  // m_pEntLockOnTarget (Ped.h:344)
     {
         *value = EntityAddress(ped->m_pEntLockOnTarget);
@@ -194,6 +213,22 @@ bool VehicleRead(void *host, const void *, uint32_t offset, int size, uint32_t *
         *value = (uint32_t)(UInt16)vehicle->m_VehicleAudioEntity.PortACPlayPositionThisFrame();
         return true;
     }
+    // CAutoPilot (0x390): OldLink +0x14 (0x3A4), NewLink +0x16 (0x3A6), VeryOldLink +0x18 (0x3A8) (AutoPilot.h:150-152)
+    if (offset == 0x3A4 && size == 2)
+    {
+        *value = vehicle->AutoPilot.OldLink.PortRaw();
+        return true;
+    }
+    if (offset == 0x3A6 && size == 2)
+    {
+        *value = vehicle->AutoPilot.NewLink.PortRaw();
+        return true;
+    }
+    if (offset == 0x3A8 && size == 2)
+    {
+        *value = vehicle->AutoPilot.VeryOldLink.PortRaw();
+        return true;
+    }
     if (offset >= 0x428 && offset < 0x430)  // m_nVehicleFlags (Vehicle.h:299), 8 bytes of bits
         return ReadBytes(&vehicle->m_nVehicleFlags, 8, offset - 0x428, size, value);
     if (offset == 0x49C && size == 4)  // m_fGasPedal (Vehicle.h:325)
@@ -201,6 +236,20 @@ bool VehicleRead(void *host, const void *, uint32_t offset, int size, uint32_t *
         StoreFloat(value, vehicle->m_fGasPedal);
         return true;
     }
+    if (offset == 0x4C4 && size == 4)  // m_pTowingVehicle (Vehicle.h:346)
+    {
+        *value = EntityAddress(vehicle->m_pTowingVehicle);
+        return true;
+    }
+    if (offset == 0x4C8 && size == 4)  // m_pVehicleBeingTowed (Vehicle.h:347)
+    {
+        *value = EntityAddress(vehicle->m_pVehicleBeingTowed);
+        return true;
+    }
+    if (offset >= 0x590 && offset < 0x594)  // m_baseVehicleType (Vehicle.h:392)
+        return ReadBytes(&vehicle->m_baseVehicleType, 4, offset - 0x590, size, value);
+    if (offset >= 0x594 && offset < 0x598)  // m_vehicleType (Vehicle.h:393)
+        return ReadBytes(&vehicle->m_vehicleType, 4, offset - 0x594, size, value);
     if ((offset == 0x94C || offset == 0x950) && size == 4 && vehicle->GetBaseVehicleType() == VEHICLE_TYPE_CAR)
     {
         // CAutomobile::GunOrientation, GunElevation (Automobile.h:120-121; the Rhino's turret)
@@ -401,6 +450,66 @@ const PcbKind kClumpKind = {"RpClump", 0, ClumpValid, NULL, NULL, NULL};
 const PcbKind kHierarchyKind = {"RpHAnimHierarchy", 0, HierarchyValid, NULL, NULL, NULL};
 const PcbKind kMatricesKind = {"RwMatrix[]", 0, MatricesValid, NULL, NULL, MatricesResolve};
 const PcbKind kFrameKind = {"AnimBlendFrameData", kPcFrameDataSize, FrameValid, FrameRead, NULL, NULL};
+
+// ---- model info & vehicle structure (turn_indicators2.1.cs) ----------------
+
+bool ModelInfoRead(void *host, const void *, uint32_t offset, int size, uint32_t *value)
+{
+    CBaseModelInfo *mi = (CBaseModelInfo *)host;
+    if (!mi)
+        return false;
+    if (offset == 0x5C && size == 4 && mi->GetModelType() == MI_TYPE_VEHICLE)  // CVehicleModelInfo::m_pStructure
+    {
+        CVehicleModelInfo::CVehicleStructure *s = ((CVehicleModelInfo *)mi)->PortGetStructure();
+        *value = s ? PcBridgeProxy(kVehicleStruct, s, mi) : 0;
+        return true;
+    }
+    return false;
+}
+
+bool VehicleStructValid(void *host, const void *owner)
+{
+    const CVehicleModelInfo *vmi = (const CVehicleModelInfo *)owner;
+    if (!vmi || vmi->PortGetStructure() != host)
+        return false;
+    return CVehicleModelInfo::CVehicleStructure::m_pInfoPool != NULL &&
+           CVehicleModelInfo::CVehicleStructure::m_pInfoPool->IsValidPtr(
+               (CVehicleModelInfo::CVehicleStructure *)host);
+}
+
+// CVehicleStructure::m_positions[15] (0x00..0xB3, 15 * 12 bytes of floats: headlights at 0x00, taillights at 0x0C)
+bool VehicleStructRead(void *host, const void *, uint32_t offset, int size, uint32_t *value)
+{
+    CVehicleModelInfo::CVehicleStructure *s = (CVehicleModelInfo::CVehicleStructure *)host;
+    if (offset + (uint32_t)size <= sizeof(s->m_positions))
+        return ReadBytes(s->m_positions, sizeof(s->m_positions), offset, size, value);
+    return false;
+}
+
+// CPathFind::pLinks[region] (CCarPathLink stride 0x0E bytes: CoorsX at +0, CoorsY at +2)
+bool PathLinksRead(void *host, const void *, uint32_t offset, int size, uint32_t *value)
+{
+    int region = (int)(intptr_t)host - 1;
+    if (region < 0 || region >= NUM_PATH_MAP_AREAS + NUM_PATH_INTERIOR_AREAS)
+        return false;
+    CCarPathLink *links = ThePaths.pLinks[region];
+    if (!links)
+        return false;
+    uint32_t idx = offset / 0x0Eu;
+    uint32_t field = offset % 0x0Eu;
+    if (idx >= (uint32_t)ThePaths.NumCarPathLinks[region])
+        return false;
+    if (field == 0 && size == 2)
+        return ReadBytes(&links[idx].CoorsX, 2, 0, 2, value);
+    if (field == 2 && size == 2)
+        return ReadBytes(&links[idx].CoorsY, 2, 0, 2, value);
+    return false;
+}
+
+const PcbKind kModelInfoKind = {"CBaseModelInfo", 0x308, NULL, ModelInfoRead, NULL, NULL};
+const PcbKind kVehicleStructKind = {"CVehicleStructure", 0x314, VehicleStructValid, VehicleStructRead, NULL, NULL};
+const PcbKind kPathNodesKind = {"CPathNode[]", 0, NULL, NULL, NULL, NULL};
+const PcbKind kPathLinksKind = {"CCarPathLink[]", 0, NULL, PathLinksRead, NULL, NULL};
 
 // ---- scripts (0A9F) ----------------------------------------------------------
 
@@ -765,6 +874,42 @@ bool ZCapWrite(uint32_t offset, int size, uint32_t value)
     return true;
 }
 
+// 0xA9B0C8 CModelInfo::ms_modelInfoPtrs[NUM_MODEL_INFOS] (verified in 1.0 US exe xrefs 0x62D, 0x31A7)
+bool ModelInfoPtrsRead(uint32_t offset, int size, uint32_t *value)
+{
+    if (size != 4 || (offset & 3) != 0)
+        return false;
+    int32 index = (int32)(offset / 4);
+    if (index < 0 || index >= NUM_MODEL_INFOS)
+        return false;
+    CBaseModelInfo *mi = CModelInfo::GetModelInfo(index);
+    *value = mi ? PcBridgeProxy(kModelInfo, mi, NULL) : 0;
+    return true;
+}
+
+// 0x96F854 ThePaths.pNodes[72] & 0x96F974 ThePaths.pLinks[72] (verified in 1.0 US exe xrefs 0x1ADD1, 0x1AE0A)
+bool PathNodesPtrRead(uint32_t offset, int size, uint32_t *value)
+{
+    if (size != 4 || (offset & 3) != 0)
+        return false;
+    int region = (int)(offset / 4);
+    if (region < 0 || region >= NUM_PATH_MAP_AREAS + NUM_PATH_INTERIOR_AREAS)
+        return false;
+    *value = ThePaths.pNodes[region] ? PcBridgeProxy(kPathNodes, (void *)(intptr_t)(region + 1), NULL) : 0;
+    return true;
+}
+
+bool PathLinksPtrRead(uint32_t offset, int size, uint32_t *value)
+{
+    if (size != 4 || (offset & 3) != 0)
+        return false;
+    int region = (int)(offset / 4);
+    if (region < 0 || region >= NUM_PATH_MAP_AREAS + NUM_PATH_INTERIOR_AREAS)
+        return false;
+    *value = ThePaths.pLinks[region] ? PcBridgeProxy(kPathLinks, (void *)(intptr_t)(region + 1), NULL) : 0;
+    return true;
+}
+
 // CLEO's version probes: the 1.0 US exe's bytes there (0x82457C reads 0x94BF on 1.0 US)
 const UInt8 kVersionBytes[4][4] = {
     {0xBF, 0x94, 0x00, 0x00},  // 0x82457C
@@ -952,6 +1097,50 @@ bool CallFind3rdPersonCamTargetVector(uint32_t, const uint32_t *args, int, uint3
     return WriteVector(args[4], source) && WriteVector(args[5], target);
 }
 
+// v1.0.3 (v52): 0x6D1080 CVehicle::GetVehicleAppearance() const (Vehicle.cpp:1009; verified at 0x6D1080 in 1.0 US exe),
+// thiscall on any live CVehicle (`0AA8 0x6D1080 struct veh 0 pop 0 res`; returns APR_CAR=1, APR_BIKE=2, ...).
+bool CallGetVehicleAppearance(uint32_t thisAddress, const uint32_t *, int, uint32_t *result)
+{
+    CVehicle *vehicle = (CVehicle *)PcBridgePoolObject(thisAddress, PCB_POOL_VEHICLE);
+    if (!vehicle || !InPool(vehicle) || !vehicle->pHandling)
+        return false;
+    *result = (uint32_t)vehicle->GetVehicleAppearance();
+    return true;
+}
+
+// v1.0.3 (v52): 0x6FC580 CCoronas::RegisterCorona(..., UInt8 CoronaType, ...) (Coronas.h:185; verified at 0x6FC580
+// in 1.0 US exe), cdecl, 21 arguments (`0AA5 0x6FC580 21 pop 21 ...`, used by turn_indicators2.1.cs).
+bool CallRegisterCorona(uint32_t, const uint32_t *args, int, uint32_t *)
+{
+    CEntity *attached = NULL;
+    if (args[1] != 0)
+    {
+        attached = PoolEntity(args[1]);
+        if (!attached)
+            return false;
+    }
+    CVector pos;
+    if (!ReadVector(args[6], &pos))
+        return false;
+    float size = LoadFloat(args[7]);
+    float range = LoadFloat(args[8]);
+    float normalAngle = LoadFloat(args[14]);
+    float pull = LoadFloat(args[16]);
+    float fadeSpeed = LoadFloat(args[18]);
+    if (!IsFiniteFloat(pos.x) || !IsFiniteFloat(pos.y) || !IsFiniteFloat(pos.z) || !IsFiniteFloat(size) ||
+        !IsFiniteFloat(range) || !IsFiniteFloat(normalAngle) || !IsFiniteFloat(pull) || !IsFiniteFloat(fadeSpeed))
+        return false;
+    UInt8 coronaType = (UInt8)(args[9] & 0xFF);
+    if (coronaType >= CCoronas::CORONATYPE_NONE)
+        coronaType = CCoronas::CORONATYPE_SHINYSTAR;
+    CCoronas::RegisterCorona((u_native)args[0], attached, (UInt8)(args[2] & 0xFF), (UInt8)(args[3] & 0xFF),
+                             (UInt8)(args[4] & 0xFF), (UInt8)(args[5] & 0xFF), pos, size, range, coronaType,
+                             (UInt8)(args[10] & 0xFF), (UInt8)(args[11] & 0xFF), (UInt8)(args[12] & 0xFF),
+                             (UInt8)(args[13] & 0xFF), normalAngle, ArgBool(args[15]), pull, ArgBool(args[17]),
+                             fadeSpeed, ArgBool(args[19]), ArgBool(args[20]));
+    return true;
+}
+
 PcbGlobal MakeGlobal(uint32_t address, uint32_t size, const char *name, bool (*read)(uint32_t, int, uint32_t *),
                      bool (*write)(uint32_t, int, uint32_t))
 {
@@ -986,6 +1175,10 @@ void PortPcBridgeInitialise()
     kHierarchy = PcBridgeAddKind(&kHierarchyKind);
     kMatrices = PcBridgeAddKind(&kMatricesKind);
     kFrame = PcBridgeAddKind(&kFrameKind);
+    kModelInfo = PcBridgeAddKind(&kModelInfoKind);
+    kVehicleStruct = PcBridgeAddKind(&kVehicleStructKind);
+    kPathNodes = PcBridgeAddKind(&kPathNodesKind);
+    kPathLinks = PcBridgeAddKind(&kPathLinksKind);
 
     gPedPool.kind = kPed;
     gVehiclePool.kind = kVehicle;
@@ -1014,6 +1207,11 @@ void PortPcBridgeInitialise()
     AddGlobal(0xA49960, sizeof(CTheScripts::ScriptSpace), "CTheScripts::ScriptSpace", ScriptSpaceRead,
               ScriptSpaceWrite);
     AddGlobal(0xB7CD68, 4, "CWorld::pIgnoreEntity", IgnoreEntityRead, IgnoreEntityWrite);
+    AddGlobal(0xA9B0C8, (uint32_t)NUM_MODEL_INFOS * 4, "CModelInfo::ms_modelInfoPtrs", ModelInfoPtrsRead, NULL);
+    AddGlobal(0x96F854, (uint32_t)(NUM_PATH_MAP_AREAS + NUM_PATH_INTERIOR_AREAS) * 4, "CPathFind::pNodes",
+              PathNodesPtrRead, NULL);
+    AddGlobal(0x96F974, (uint32_t)(NUM_PATH_MAP_AREAS + NUM_PATH_INTERIOR_AREAS) * 4, "CPathFind::pLinks",
+              PathLinksPtrRead, NULL);
     AddGlobal(0x5E91CE, 7, "CPed::ProcessControl's climb speed cap (code)", ZCapRead, ZCapWrite);
     AddGlobal(0x82457C, 4, "version probe (1.0 US)", Version0Read, NULL);
     AddGlobal(0x8245BC, 4, "version probe", Version1Read, NULL);
@@ -1030,6 +1228,8 @@ void PortPcBridgeInitialise()
     PcBridgeAddNative(0x5E4280, true, PCB_ANY_THIS, 3, CallGetBonePosition, "CPed::GetBonePosition");
     PcBridgeAddNative(0x514970, true, 0xB6F028, 6, CallFind3rdPersonCamTargetVector,
                       "CCamera::Find3rdPersonCamTargetVector");
+    PcBridgeAddNative(0x6D1080, true, PCB_ANY_THIS, 0, CallGetVehicleAppearance, "CVehicle::GetVehicleAppearance");
+    PcBridgeAddNative(0x6FC580, false, 0, 21, CallRegisterCorona, "CCoronas::RegisterCorona");
 }
 
 // v1.0.1: Ped.cpp's player climb cap, off while a script has 0x5E91CE NOPed (ZCapWrite)

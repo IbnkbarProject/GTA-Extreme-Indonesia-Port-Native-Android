@@ -8,7 +8,9 @@
 #endif
 
 #include "cleo_audio.h"
+#include "cleo_budget.h"
 #include "cleo_cheat.h"
+#include "cleo_cryptor.h"
 #include "cleo_fs.h"
 #include "cleo_ini.h"
 #include "cleo_input.h"
@@ -18,6 +20,7 @@
 #include "pc_compat_game.h"
 #include "platform.h"
 #include "port_log.h"
+#include "scm_return.h"
 
 extern "C" unsigned int PortScriptPadHeld(void);  // src/Game/Core/Pad.cpp: the touch overlay's held shoulders
 
@@ -84,12 +87,19 @@ const int kMaxThreads = 128;
 const int kMaxOpenFiles = 12;
 const int kMaxCalls = 12;
 const int kMaxFileBytes = 4 * 1024 * 1024;
-const int kStepsPerThread = 2500;
-const int kStepsPerFrame = 60000;
+// v1.0.3 (v53): 2500 / 60000 cut Saitama's and cannon.cs's pool scans between a handle's test and its use (the v52
+// crash logs); the time budget still ends a frame's CLEO work, and cleo_budget.h never cuts inside an AND/OR block
+const int kStepsPerThread = 16000;
+const int kStepsPerFrame = 96000;
 const int kFrameBudgetMs = 8;
+// v1.0.3 (v53): what a thread that is running when the 8 ms run out may still take (one hard ceiling)
+const int kAtomicGraceMs = 2;
 // What a script that draws the HUD may still take once the budget is spent: it runs every frame, so its one-frame
 // sprites and text (038D, 033E, ...) do not blink when other scripts use up the 8 ms
 const int kHudGraceMs = 3;
+// v1.0.3 (v51): burst ceiling for non-FYP self-decrypting scripts before their first WAIT (0A8C into own code)
+const int kDecryptBurstSteps = 200000;
+const int kDecryptGraceMs = 6;
 const int kSharedVariables = 1024;
 
 struct CallFrame {
@@ -122,6 +132,8 @@ struct Thread : ScriptState {
     bool announced;  // "running <name>" is in the log
     unsigned int perfSteps;  // commands run since the last [perf] line (PortCleoTopScripts)
     bool drawsHud;  // has drawn a sprite, a rectangle or text: never left out of a frame for the budget
+    bool hasWaited;      // v1.0.3 (v51): has executed a WAIT / yielded at least once
+    bool selfModified;   // v1.0.3 (v51): wrote into its own bytecode via 0A8C before first WAIT
     char name[40];
     std::string path;
     std::vector<UInt8> code;
@@ -400,6 +412,12 @@ bool ReadWholeFile(const std::string &path, std::vector<UInt8> &out)
     for (int i = 0; i < 512; i++)
         out[(size_t)size + i] = 0;
     fclose(file);
+    if (size > 0)
+    {
+        size_t decBytes = port_cleo_cryptor::TryDecryptFyp(&out[0], (size_t)size);
+        if (decBytes > 0)
+            Log("fast-decrypted FYP script %s (%lu bytes)", path.c_str(), (unsigned long)decBytes);
+    }
     return true;
 }
 
@@ -449,6 +467,8 @@ bool StartThread(const ScriptFile &file)
     thread.stop = false;
     thread.announced = false;
     thread.drawsHud = false;
+    thread.hasWaited = false;
+    thread.selfModified = false;
     thread.path = file.path;
     thread.folder = file.folder;
     ResetState(&thread);
@@ -1060,6 +1080,8 @@ bool StartNamedScript(Context &from, CRunningScript *script, const char *name, b
     target.stop = false;
     target.announced = false;
     target.drawsHud = false;
+    target.hasWaited = false;
+    target.selfModified = false;
     target.path = file.path;
     target.folder = file.folder;
     ResetState(&target);
@@ -1100,6 +1122,31 @@ Int32 StoreOpenFile(ScriptState *thread, FILE *file)
     }
     return 0;
 }
+
+// v1.0.3 (v53): scm_return.h's script, over CRunningScript: its ARGLIST_* numbers are commands.h's
+typedef char ScmReturnArgsMatch[(ARGLIST_END == port_scm_return::kArgEnd && ARGLIST_VALUE == port_scm_return::kArgValue
+                                  && ARGLIST_GLOBAL == port_scm_return::kArgGlobal
+                                  && ARGLIST_LOCAL == port_scm_return::kArgLocal
+                                  && ARGLIST_FLOAT == port_scm_return::kArgFloat
+                                  && ARGLIST_GLOBAL_ARRAY == port_scm_return::kArgGlobalArray
+                                  && ARGLIST_LOCAL_ARRAY == port_scm_return::kArgLocalArray) ? 1 : -1];
+
+struct ScmReturnIO
+{
+    CRunningScript *script;
+    int NextType() { return *script->PCPointer; }
+    Int32 CollectOne()
+    {
+        script->CollectParameters(1);
+        return ScriptParams[0];
+    }
+    void SkipOne() { SkipOperand(script); }
+    void StoreOne(Int32 value)
+    {
+        ScriptParams[0] = value;
+        script->StoreParameters(1);
+    }
+};
 
 bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
 {
@@ -1160,6 +1207,15 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
         Int32 size = ParamInt(script);
         uint32_t value = (uint32_t)ParamInt(script);
         ParamInt(script);
+        if (ctx.thread && !ctx.thread->hasWaited && !ctx.thread->selfModified && !ctx.thread->code.empty())
+        {
+            uint32_t probeLen = size > 0 ? (uint32_t)size : 1u;
+            void *dst = PcBridgeResolve(address, &probeLen, true);
+            const UInt8 *begin = &ctx.thread->code[0];
+            const UInt8 *end = begin + ctx.thread->code.size();
+            if (dst && (const UInt8 *)dst >= begin && (const UInt8 *)dst < end)
+                ctx.thread->selfModified = true;
+        }
         if (size == 1 || size == 2 || size == 4)
             PcBridgeWrite(address, (int)size, value);
         else if (size > 0)
@@ -1557,10 +1613,11 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
             Log("%s: 0AB2 without a call", ctx.name);
             return false;
         }
-        if (count > 32)
-            count = 32;
-        for (int i = 0; i < count; i++)
-            script->CollectParameters(1);
+        // v1.0.3 (v53): each value into its own slot. CollectParameters(1) writes ScriptParams[0] each time, so
+        // the old loop handed the caller (last, junk, junk): DBALL Z's raycast (ret 3 X Y Z) exploded at random
+        ScmReturnIO io = {script};
+        Int32 results[port_scm_return::kMaxValues];
+        int actual = port_scm_return::CollectReturns(io, (int)count, results);
         CallFrame &frame = ctx.state->calls[--ctx.state->callDepth];
         memcpy(script->GetPointerToLocalVariable(0), frame.locals, 32 * sizeof(Int32));
         script->PCPointer = frame.returnAddress;
@@ -1568,7 +1625,8 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
         script->AndOrState = frame.andOrState;
         script->CmpFlag = frame.cmpFlag;
         script->NotForLatestExpression = frame.notForLatest;
-        script->StoreParameters((Int16)count);
+        // one by one: a caller with fewer variables than values takes its first ones, never reading past its 0
+        port_scm_return::StoreReturns(io, results, actual);
         // the call site's return variables are a terminated operand list: after
         // writing the ones the caller has room for, skip the rest and the 0
         SkipParametersToEnd(script);
@@ -2449,6 +2507,7 @@ void RunThreads()
     unsigned long long started = PortNanoseconds();
     const unsigned long long budget = kFrameBudgetMs * 1000000ull;
     const unsigned long long hudBudget = (kFrameBudgetMs + kHudGraceMs) * 1000000ull;
+    const unsigned long long decryptBudget = (kFrameBudgetMs + kDecryptGraceMs) * 1000000ull;
     int totalSteps = 0;
     int first = gNextThread;
     bool deferred = false;
@@ -2486,13 +2545,25 @@ void RunThreads()
         int steps = 0;
         UInt8 *codeBegin = thread.code.empty() ? NULL : &thread.code[0];
         UInt8 *codeEnd = codeBegin ? codeBegin + thread.code.size() : NULL;
-        unsigned long long limit = thread.drawsHud ? hudBudget : budget;
+        // v1.0.3 (v53): a limit reached marks the thread, which stops at the first command outside an AND/OR block
+        port_cleo_budget::Gate gate;
+        const unsigned long long atomicGrace = kAtomicGraceMs * 1000000ull;
         gRunningThread = &thread;
-        while (steps < kStepsPerThread && (totalSteps < kStepsPerFrame || thread.drawsHud))
+        for (;;)
         {
+            bool decryptBurst = thread.selfModified && !thread.hasWaited;
+            int stepCap = decryptBurst ? kDecryptBurstSteps : kStepsPerThread;
+            bool reached = gate.Pending() || steps >= stepCap ||
+                           (!thread.drawsHud && !decryptBurst && totalSteps >= kStepsPerFrame);
             // the clock every 64 commands, not before each: a script command is well under a microsecond, and
             // clock_gettime once per command was a measurable part of CLEO's 2-3 ms a frame on the phone
-            if ((steps & 63) == 63 && PortNanoseconds() - started > limit)
+            if (!reached && (steps & 63) == 63)
+            {
+                unsigned long long curLimit = port_cleo_budget::ThreadLimitNs(thread.drawsHud, decryptBurst, budget,
+                                                                              hudBudget, decryptBudget, atomicGrace);
+                reached = PortNanoseconds() - started > curLimit;
+            }
+            if (gate.MustYield(steps, reached, thread.script.AndOrState != 0))
                 break;
             if (thread.stop)
                 break;
@@ -2507,9 +2578,16 @@ void RunThreads()
             totalSteps++;
             thread.perfSteps++;
             if (result || !thread.script.bActive)
+            {
+                if (result)
+                    thread.hasWaited = true;
                 break;
+            }
             if (CTimer::GetTimeInMilliseconds() < thread.script.ActivateTime)
+            {
+                thread.hasWaited = true;
                 break;
+            }
         }
         gRunningThread = NULL;
 
@@ -2519,7 +2597,7 @@ void RunThreads()
                 Log("%s: stopped by a command", thread.name);
             StopThread(&thread);
         }
-        else if (steps >= kStepsPerThread)
+        else if (steps >= ((thread.selfModified && !thread.hasWaited) ? kDecryptBurstSteps : kStepsPerThread))
         {
             thread.script.ActivateTime = CTimer::GetTimeInMilliseconds() + 1;
         }

@@ -531,6 +531,11 @@ Int8 CRunningScript::ProcessCommands2500To2599(Int32 CurrCommand)
     case COMMAND_SET_OBJECT_PROOFS:
         CollectParameters(6);
         pObject = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: nothing set
+        if (pObject == NULL)
+            return 0;
+#endif
 
         pObject->m_nPhysicalFlags.bNotDamagedByBullets = ScriptParams[1];
         pObject->m_nPhysicalFlags.bNotDamagedByFlames = ScriptParams[2];
@@ -551,12 +556,28 @@ Int8 CRunningScript::ProcessCommands2500To2599(Int32 CurrCommand)
     case COMMAND_DOES_OBJECT_HAVE_THIS_MODEL:
         CollectParameters(2);
         pObject = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: false
+        if (pObject == NULL)
+        {
+            UpdateCompareFlag(FALSE);
+            return 0;
+        }
+#endif
         {
             int32 ModelIndex = ScriptParams[1];
             if (ModelIndex < 0)
             {
                 int32 ArrayIndex = -ModelIndex;
 
+#if defined(PLATFORM_LINUX)
+                // v1.0.3 (v53): a negative model past UsedObjectArray read beyond it: no model matches
+                if (ArrayIndex < 0 || ArrayIndex >= NUM_USED_OBJECTS)
+                {
+                    UpdateCompareFlag(FALSE);
+                    return 0;
+                }
+#endif
                 ModelIndex = CTheScripts::UsedObjectArray[ArrayIndex].Index;
             }
 

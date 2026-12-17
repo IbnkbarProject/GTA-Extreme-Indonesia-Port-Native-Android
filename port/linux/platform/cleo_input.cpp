@@ -1,9 +1,11 @@
 // See cleo_input.h.
 #include "cleo_input.h"
 #include "cheat_char.h"
+#include "key_pulse.h"
 
 #include <pthread.h>
 #include <string.h>
+#include <time.h>
 
 #include <string>
 
@@ -26,12 +28,20 @@ const size_t TYPE_QUEUE_LIMIT = 1024;
 pthread_mutex_t gLock = PTHREAD_MUTEX_INITIALIZER;
 bool gPhysical[VK_COUNT];
 bool gHeld[VK_COUNT];
-int gPulse[VK_COUNT];
+// v1.0.3: a tap or a pulse of frames (key_pulse.h)
+port_key_pulse::Pulse gPulse[VK_COUNT];
 std::string gQueue;
 int gTypedKey;
 bool gTypedShift;
 int gTypedFrames;
 int gGapFrames;
+// v1.0.3: PortCleoTypeVirtualKeys's queue (virtual keys, not text)
+const int FAST_HOLD_FRAMES = 2;
+const int FAST_GAP_FRAMES = 1;
+std::string gFastQueue;  // one byte a key
+int gFastKey;
+int gFastFrames;
+int gFastGap;
 
 struct Locked {
     Locked() { pthread_mutex_lock(&gLock); }
@@ -156,11 +166,34 @@ bool KeyForChar(char c, int &key, bool &shift)
     return false;
 }
 
+unsigned long long NowMs()
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (unsigned long long)now.tv_sec * 1000ULL + (unsigned long long)(now.tv_nsec / 1000000);
+}
+
+// frames < 1: a tap (key_pulse.h); else that many frames
+void StartPulseLocked(int vk, int frames, unsigned long long now)
+{
+    if (frames < 1)
+        port_key_pulse::StartTap(gPulse[vk], now, gHeld[vk] || gPhysical[vk]);
+    else
+        port_key_pulse::StartFrames(gPulse[vk], frames);
+}
+
 bool DownLocked(int vk)
 {
-    if (gPhysical[vk] || gHeld[vk] || gPulse[vk] > 0)
+    if (gPhysical[vk])
+        return true;
+    // v1.0.3: the one up frame between two quick taps of the same key
+    if (port_key_pulse::ForcedUp(gPulse[vk]))
+        return false;
+    if (gHeld[vk] || port_key_pulse::Down(gPulse[vk]))
         return true;
     if (gTypedFrames > 0 && (vk == gTypedKey || (vk == VKEY_SHIFT && gTypedShift)))
+        return true;
+    if (gFastFrames > 0 && vk == gFastKey)
         return true;
     return false;
 }
@@ -198,19 +231,19 @@ extern "C" void PortCleoPulseVirtualKey(int vk, int frames)
     if (vk <= 0 || vk >= VK_COUNT)
         return;
     Locked lock;
-    gPulse[vk] = frames < 1 ? 1 : frames > 600 ? 600 : frames;
+    StartPulseLocked(vk, frames, NowMs());
 }
 
 extern "C" void PortCleoPulseKeys(const int *keys, int count, int frames)
 {
     if (!keys)
         return;
-    frames = frames < 1 ? 1 : frames > 600 ? 600 : frames;
+    unsigned long long now = NowMs();
     // under one lock, so that a script never sees half a combination
     Locked lock;
     for (int i = 0; i < count; i++)
-        if (keys[i] > 0 && keys[i] < VK_COUNT && gPulse[keys[i]] < frames)
-            gPulse[keys[i]] = frames;
+        if (keys[i] > 0 && keys[i] < VK_COUNT)
+            StartPulseLocked(keys[i], frames, now);
 }
 
 extern "C" void PortCleoTypeVirtualText(const char *text)
@@ -225,6 +258,16 @@ extern "C" void PortCleoTypeVirtualText(const char *text)
         if (KeyForChar(*text, key, shift))
             gQueue += *text;
     }
+}
+
+extern "C" void PortCleoTypeVirtualKeys(const int *keys, int count)
+{
+    if (!keys)
+        return;
+    Locked lock;
+    for (int i = 0; i < count && gFastQueue.size() < TYPE_QUEUE_LIMIT; i++)
+        if (keys[i] > 0 && keys[i] < VK_COUNT)
+            gFastQueue += (char)(unsigned char)keys[i];
 }
 
 extern "C" int PortCleoIsVirtualKeyDown(int vk)
@@ -251,10 +294,11 @@ extern "C" int PortCleoIsTypingVirtualText()
 
 extern "C" void PortCleoInputAdvance()
 {
+    unsigned long long now = NowMs();
     Locked lock;
     for (int i = 0; i < VK_COUNT; i++)
-        if (gPulse[i] > 0)
-            gPulse[i]--;
+        if (port_key_pulse::Active(gPulse[i]))
+            port_key_pulse::Advance(gPulse[i], now);
 
     if (gTypedFrames > 0)
     {
@@ -271,6 +315,22 @@ extern "C" void PortCleoInputAdvance()
         gQueue.erase(0, 1);
         gTypedFrames = TYPE_HOLD_FRAMES;
     }
+
+    if (gFastFrames > 0)
+    {
+        if (--gFastFrames == 0)
+            gFastGap = FAST_GAP_FRAMES;
+    }
+    else if (gFastGap > 0)
+    {
+        gFastGap--;
+    }
+    if (gFastFrames == 0 && gFastGap == 0 && !gFastQueue.empty())
+    {
+        gFastKey = (unsigned char)gFastQueue[0];
+        gFastQueue.erase(0, 1);
+        gFastFrames = FAST_HOLD_FRAMES;
+    }
 }
 
 extern "C" void PortCleoInputRelease()
@@ -278,10 +338,14 @@ extern "C" void PortCleoInputRelease()
     Locked lock;
     memset(gPhysical, 0, sizeof(gPhysical));
     memset(gHeld, 0, sizeof(gHeld));
-    memset(gPulse, 0, sizeof(gPulse));
+    for (int i = 0; i < VK_COUNT; i++)
+        gPulse[i] = port_key_pulse::Pulse();
     gQueue.clear();
     gTypedFrames = 0;
     gGapFrames = 0;
+    gFastQueue.clear();
+    gFastFrames = 0;
+    gFastGap = 0;
 }
 
 // v1.0.1: cleo_input.h

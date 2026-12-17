@@ -7,6 +7,7 @@
 #include <string>
 
 #include "gtaind_formats.h"
+#include "radar_scale.h"
 
 namespace {
 
@@ -159,10 +160,55 @@ extern "C" void PortSetHudAndroidStyle(int android)
         fprintf(stderr, "[gtaind] HUD style: %s (live)\n", HudStyleName(value));
 }
 
+// v1.0.3: Ukuran Peta (radar_scale.h). The value is a float's bits in an int, for the atomics; 0: not read yet
+namespace {
+int radarScaleBits;
+
+float BitsToFloat(int bits)
+{
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+int FloatToBits(float value)
+{
+    int bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+}  // namespace
+
+float PortRadarScale()
+{
+    int bits = __atomic_load_n(&radarScaleBits, __ATOMIC_ACQUIRE);
+    if (bits == 0) {
+        float read = port_radar_scale::Parse(getenv("GTASA_PORT_RADAR_SCALE"));
+        int expected = 0;
+        if (__atomic_compare_exchange_n(&radarScaleBits, &expected, FloatToBits(read), false, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_ACQUIRE)) {
+            fprintf(stderr, "[gtaind] radar scale: %.2f\n", read);
+            return read;
+        }
+        bits = expected;  // a live value set meanwhile wins
+    }
+    return BitsToFloat(bits);
+}
+
+extern "C" void PortSetRadarScale(float scale)
+{
+    float value = port_radar_scale::Clamp(scale);
+    PortRadarScale();  // the launcher's value read (and logged) first
+    int bits = FloatToBits(value);
+    if (__atomic_exchange_n(&radarScaleBits, bits, __ATOMIC_ACQ_REL) != bits)
+        fprintf(stderr, "[gtaind] radar scale: %.2f (live)\n", value);
+}
+
 float PortRadarLeftFor(bool android) { return android ? PORT_RADAR_ANDROID_LEFT : PORT_RADAR_PC_LEFT; }
 float PortRadarTopFromBottomFor(bool android)
 {
-    return android ? PORT_HUD_HEIGHT - PORT_RADAR_ANDROID_TOP : PORT_RADAR_PC_SCALED_TOP_FROM_BOTTOM;
+    // v1.0.3: PC's bottom left grows upwards with Ukuran Peta, the bottom room kept (radar_scale.h)
+    return android ? port_radar_scale::AndroidTopFromBottom() : port_radar_scale::PcTopFromBottom(PortRadarScale());
 }
 float PortRadarLeft() { return PortRadarLeftFor(PortHudAndroidStyle()); }
 float PortRadarTopFromBottom() { return PortRadarTopFromBottomFor(PortHudAndroidStyle()); }

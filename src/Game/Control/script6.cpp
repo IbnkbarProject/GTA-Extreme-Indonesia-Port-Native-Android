@@ -220,6 +220,15 @@ Int8 CRunningScript::ProcessCommands1000To1099(Int32 CurrCommand)
     case COMMAND_GET_OFFSET_FROM_OBJECT_IN_WORLD_COORDS:
         CollectParameters(4);
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: (0, 0, 0)
+        if (pObj == NULL)
+        {
+            ScriptParams[0] = ScriptParams[1] = ScriptParams[2] = 0;  // 0.0f
+            StoreParameters(3);
+            return 0;
+        }
+#endif
         TempVec = CVector(*(float *)&ScriptParams[1], *(float *)&ScriptParams[2], *(float *)&ScriptParams[3]);
         TempCoors = Multiply3x3(pObj->GetMatrix(), TempVec);
         TempCoors += pObj->GetPosition();
@@ -229,6 +238,15 @@ Int8 CRunningScript::ProcessCommands1000To1099(Int32 CurrCommand)
     case COMMAND_GET_OFFSET_FROM_CAR_IN_WORLD_COORDS:
         CollectParameters(4);
         pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: (0, 0, 0)
+        if (pVehicle == NULL)
+        {
+            ScriptParams[0] = ScriptParams[1] = ScriptParams[2] = 0;  // 0.0f
+            StoreParameters(3);
+            return 0;
+        }
+#endif
         TempVec = CVector(*(float *)&ScriptParams[1], *(float *)&ScriptParams[2], *(float *)&ScriptParams[3]);
         TempCoors = Multiply3x3(pVehicle->GetMatrix(), TempVec);
         TempCoors += pVehicle->GetPosition();
@@ -530,7 +548,15 @@ Int8 CRunningScript::ProcessCommands1000To1099(Int32 CurrCommand)
         return 0;
     case COMMAND_GET_CAR_MODEL:
         CollectParameters(1);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (cannon.cs's car scan) is NULL here: model -1
+        {
+            CVehicle *pModelVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);
+            ScriptParams[0] = pModelVehicle != NULL ? pModelVehicle->GetModelIndex() : -1;
+        }
+#else
         ScriptParams[0] = CPools::GetVehiclePool().GetAt(ScriptParams[0])->GetModelIndex();
+#endif
         StoreParameters(1);
         return 0;
     case COMMAND_ARE_ANY_CAR_CHEATS_ACTIVATED:
@@ -634,6 +660,11 @@ Int8 CRunningScript::ProcessCommands1100To1199(Int32 CurrCommand)
     case COMMAND_SET_OBJECT_ROTATION:
         CollectParameters(4);
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: nothing set
+        if (pObj == NULL)
+            return 0;
+#endif
         CWorld::Remove(pObj);
         pObj->SetOrientation(DEGTORAD(*(float *)&ScriptParams[1]), DEGTORAD(*(float *)&ScriptParams[2]),
                              DEGTORAD(*(float *)&ScriptParams[3]));

@@ -35,6 +35,7 @@ final class LauncherSettings {
     // v1.0.0: Auto Aim (the touch camera locks onto a target, as a pad's aim does), on unless turned off
     static final String KEY_AUTO_AIM = "auto_aim";
     // v1.0.0: the keyboard panel's layout, ModToolbar.KB_COMPACT ("compact", RINGKAS) or KB_QWERTY ("qwerty")
+    // v1.0.3: ModToolbar.KB_COMPACT (RINGKAS), KB_QWERTY or KB_EXT (NUM/FN)
     static final String KEY_KB_MODE = "kb_mode";
     // v1.0.0: where the CHEAT and CLEO menus and the keyboard panel were dragged (PanelPlacement.save())
     static final String KEY_PLACE_CHEAT = "place_cheat_menu";

@@ -27,7 +27,13 @@ struct RpClump;
 #define NUM_ANIMATIONS 2500  // real name unknown: ms_aAnimations, every loaded animation hierarchy
 #endif
 #define NUM_ANIM_BLOCKS 180  // real name unknown: ms_aAnimBlocks, one per animation file (ped.ifp and the .ifp blocks)
+#if defined(PLATFORM_LINUX)
+// v1.0.3 (v52): PC's 145 slots hold 118 built-in + 21 base animgrp.dat groups (only 6 spare).
+// Expanding to 256 leaves 117 slots for merged modloader animgrp.dat packs (Saitama, DBALL Z, etc.).
+#define NUM_ANIM_ASSOC_DEFINITIONS 256  // real name unknown: ms_aAnimAssocDefinitions, animgrp.dat's groups
+#else
 #define NUM_ANIM_ASSOC_DEFINITIONS 145  // real name unknown: ms_aAnimAssocDefinitions, animgrp.dat's groups
+#endif
 #define ANIM_NAME_LENGTH 24  // real name unknown: an .ifp file's block, animation and node names
 #define ANIM_BLOCK_NAME_LENGTH 16  // real name unknown: CAnimBlock::m_name and a definition's block name
 #define ANIM_GROUP_NAME_LENGTH 16  // real name unknown: a definition's group name

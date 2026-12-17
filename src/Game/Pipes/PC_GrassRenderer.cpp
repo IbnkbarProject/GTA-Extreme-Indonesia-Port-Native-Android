@@ -37,8 +37,52 @@ void CGrassRenderer::SetCurrentScanCode(uint16 currScanCode)
     m_currScanCode = currScanCode;
 }
 
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/grass_order.h"  // v1.0.3 (v51): frame-wide allocation + RwIm3D batching
+extern "C" void PortPerfGrassBudget(float *, float *, int *);
+void PortFinishGrassFrame();
+
+struct PortFrameTriPlant
+{
+    PPTriPlant plant;
+    RpAtomic **modelsTab;
+};
+
+static PortFrameTriPlant gPortFrameTris[port_grass_order::kMaxFrameTris];
+static int gPortFrameTriCount = 0;
+
+static const int kPortGrassBatchMaxVerts = 9216;  // 3072 triangles per RwIm3D draw call (~221 KB)
+static RwIm3DVertex gPortGrassBatch[kPortGrassBatchMaxVerts];
+static int gPortGrassBatchVerts = 0;
+static RwTexture *gPortGrassBatchTex = NULL;
+
+static void PortFlushGrassIm3D()
+{
+    if (gPortGrassBatchVerts <= 0)
+        return;
+    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, gPortGrassBatchTex ? RwTextureGetRaster(gPortGrassBatchTex) : NULL);
+    if (RwIm3DTransform(gPortGrassBatch, (RwUInt32)gPortGrassBatchVerts, NULL,
+                        rwIM3D_VERTEXUV | rwIM3D_VERTEXRGBA))
+    {
+        RwIm3DRenderPrimitive(rwPRIMTYPETRILIST);
+        RwIm3DEnd();
+    }
+    gPortGrassBatchVerts = 0;
+}
+#endif
 void CGrassRenderer::AddTriPlant(PPTriPlant *pSrcPlant, uint32 ePlantModelSet)
 {
+#if defined(PLATFORM_LINUX)
+    if (gPortFrameTriCount >= port_grass_order::kMaxFrameTris)
+        PortFinishGrassFrame();
+    RpAtomic **modelsTab = PPTriPlantBuffer.GetPlantModelsTab(ePlantModelSet);
+    if (modelsTab)
+    {
+        gPortFrameTris[gPortFrameTriCount].plant = *pSrcPlant;
+        gPortFrameTris[gPortFrameTriCount].modelsTab = modelsTab;
+        gPortFrameTriCount++;
+    }
+#else
     PPTriPlantBuffer.ChangeCurrentPlantModelsSet(ePlantModelSet);
 
     PPTriPlant *pDstPlant = PPTriPlantBuffer.GetPPTriPlantPtr(1);
@@ -46,11 +90,16 @@ void CGrassRenderer::AddTriPlant(PPTriPlant *pSrcPlant, uint32 ePlantModelSet)
     *pDstPlant = *pSrcPlant;
 
     PPTriPlantBuffer.IncreaseBufferIndex(ePlantModelSet, 1);
+#endif
 }
 
 void CGrassRenderer::FlushTriPlantBuffer()
 {
+#if defined(PLATFORM_LINUX)
+    // Frame-wide flush runs once in PortFinishGrassFrame() after all 4 plant slots are collected
+#else
     PPTriPlantBuffer.Flush();
+#endif
 }
 
 bool8 CGrassRenderer::SetPlantModelsTab(uint32 index, RpAtomic **plantModels)
@@ -107,9 +156,258 @@ static void SetMaterialColourAndTexture(RpAtomic *pAtomic, RwRGBA color, RwTextu
 // srcAlpha first and then overwrites it, reported as gtasa-android-matching#2423). The history is in the journals,
 // 2026-11-07 to 2026-11-18, and the symptoms they cite.
 #if defined(PLATFORM_LINUX)
-extern "C" void PortPerfGrassBudget(float *, float *, int *);
 static int grassDraws;
-void PortResetGrassCount() { grassDraws = 0; }
+void PortResetGrassCount()
+{
+    grassDraws = 0;
+    gPortFrameTriCount = 0;
+    gPortGrassBatchVerts = 0;
+    gPortGrassBatchTex = NULL;
+}
+
+void PortFinishGrassFrame()
+{
+    if (gPortFrameTriCount <= 0)
+        return;
+
+    const int nTris = gPortFrameTriCount;
+    gPortFrameTriCount = 0;
+
+    float distanceScale, density;
+    int budget;
+    PortPerfGrassBudget(&distanceScale, &density, &budget);
+    if (budget <= 0 || !(density > 0.0f))
+        return;
+
+    const uint32 savedSeed = CGeneral::GetRandomNumber();
+    const CVector forward = TheCamera.m_cameraMatrix.GetForward();
+    const CVector camPos = CGrassRenderer::m_vecCameraPos;
+
+    float baseFarDist = (g_fx.GetFxQuality() >= FX_QUALITY_HIGH) ? CGrassRenderer::m_farDist
+                                                                 : (CGrassRenderer::m_farDist * 0.5f);
+    const float farDist = baseFarDist * distanceScale;
+    const float farFadeLimit = farDist + GRASS_FAR_FADE_DIST;
+    const float nearFadeLimit = CGrassRenderer::m_closeDist - 2.0f;
+    const float windBending = CGrassRenderer::m_windBending;
+
+    static float triDist[port_grass_order::kMaxFrameTris];
+    static int triRawPlants[port_grass_order::kMaxFrameTris];
+    static bool triVisible[port_grass_order::kMaxFrameTris];
+    static int triCounts[port_grass_order::kMaxFrameTris];
+    static const void *triTexPtrs[port_grass_order::kMaxFrameTris];
+    static int triOrder[port_grass_order::kMaxFrameTris];
+
+    for (int i = 0; i < nTris; i++)
+    {
+        const PPTriPlant &tri = gPortFrameTris[i].plant;
+        const float d = (tri.center - camPos).Magnitude();
+        triDist[i] = d;
+        triRawPlants[i] = (int)tri.num_plants;
+        triTexPtrs[i] = (const void *)tri.texture_ptr;
+
+        if (d > farFadeLimit)
+        {
+            triVisible[i] = false;
+            continue;
+        }
+        if (DotProduct(tri.V1 - camPos, forward) < 0.0f &&
+            DotProduct(tri.V2 - camPos, forward) < 0.0f &&
+            DotProduct(tri.V3 - camPos, forward) < 0.0f)
+        {
+            triVisible[i] = false;
+            continue;
+        }
+        const float radius = port_grass_order::SphereRadius(tri.center.x, tri.center.y, tri.center.z,
+                                                            &tri.V1.x, &tri.V2.x, &tri.V3.x, 2.0f);
+        triVisible[i] = TheCamera.IsSphereVisible(tri.center, radius);
+    }
+
+    int remaining = budget - grassDraws;
+    if (remaining <= 0)
+    {
+        CGeneral::SetRandomSeed(savedSeed);
+        return;
+    }
+
+    int allocated = port_grass_order::AllocateCounts(triDist, triRawPlants, triVisible, nTris, density, remaining,
+                                                     triCounts);
+    if (allocated <= 0)
+    {
+        CGeneral::SetRandomSeed(savedSeed);
+        return;
+    }
+
+    int grouped = port_grass_order::GroupByTexture(triTexPtrs, triCounts, nTris, triOrder);
+    gPortGrassBatchVerts = 0;
+    gPortGrassBatchTex = NULL;
+
+    for (int k = 0; k < grouped; k++)
+    {
+        const int idx = triOrder[k];
+        const int count = triCounts[idx];
+        if (count <= 0)
+            continue;
+
+        PPTriPlant *pCurrTriPlant = &gPortFrameTris[idx].plant;
+        RpAtomic **plantModelsTab = gPortFrameTris[idx].modelsTab;
+        if (!plantModelsTab || pCurrTriPlant->model_id >= 4)
+            continue;
+        RpAtomic *pAtomic = plantModelsTab[pCurrTriPlant->model_id];
+        if (!pAtomic)
+            continue;
+
+        const CVector *v1 = &pCurrTriPlant->V1;
+        const CVector *v2 = &pCurrTriPlant->V2;
+        const CVector *v3 = &pCurrTriPlant->V3;
+        const float dist = triDist[idx];
+
+        CGeneral::SetRandomSeed(pCurrTriPlant->seed);
+
+        RwRGBA PCcolour;
+        const uint8 srcAlpha = pCurrTriPlant->color.alpha;
+        if (dist < farDist)
+            PCcolour.alpha = srcAlpha;
+        else
+        {
+            int32 alpha = CMaths::Floor((farFadeLimit - dist) / GRASS_FAR_FADE_DIST * srcAlpha);
+            alpha = CMaths::Min(alpha, 255.0f);
+            alpha = CMaths::Max(alpha, 0.0f);
+            PCcolour.alpha = (uint8)alpha;
+        }
+        if (PCcolour.alpha == 0)
+            continue;
+
+        uint16 intensity = pCurrTriPlant->intensity;
+        intensity = CMaths::Min(intensity, 255.0f);
+        PCcolour.red = (uint8)((pCurrTriPlant->color.red * intensity) >> 8);
+        PCcolour.green = (uint8)((pCurrTriPlant->color.green * intensity) >> 8);
+        PCcolour.blue = (uint8)((pCurrTriPlant->color.blue * intensity) >> 8);
+
+        RpGeometry *pGeom = RpAtomicGetGeometry(pAtomic);
+        bool canBatch = false;
+        const RwV3d *localVerts = NULL;
+        const RwTexCoords *localUvs = NULL;
+        const RpTriangle *localTris = NULL;
+        int numLocalVerts = 0;
+        int numLocalTris = 0;
+        if (pGeom && pGeom->numTriangles > 0 && pGeom->numTriangles <= 96 && pGeom->numVertices > 0 &&
+            pGeom->morphTarget && pGeom->morphTarget->verts && pGeom->texCoords[0] && pGeom->triangles)
+        {
+            localVerts = pGeom->morphTarget->verts;
+            localUvs = pGeom->texCoords[0];
+            localTris = pGeom->triangles;
+            numLocalVerts = pGeom->numVertices;
+            numLocalTris = pGeom->numTriangles;
+            canBatch = true;
+        }
+
+        if (canBatch)
+        {
+            if (gPortGrassBatchVerts > 0 && gPortGrassBatchTex != pCurrTriPlant->texture_ptr)
+                PortFlushGrassIm3D();
+            gPortGrassBatchTex = pCurrTriPlant->texture_ptr;
+
+            const int vertsPerBlade = numLocalTris * 3;
+            const float variationXY = pCurrTriPlant->scale_var_xy;
+            const float variationZ = pCurrTriPlant->scale_var_z;
+            const float variationBend = pCurrTriPlant->wind_bend_var;
+            const float baseScaleXY = pCurrTriPlant->scale.x;
+            const float baseScaleZ = pCurrTriPlant->scale.y;
+            const float baseBend = windBending * pCurrTriPlant->wind_bend_scale;
+
+            for (int32 i = 0; i < count; i++)
+            {
+                const float s = CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                const float t = CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                CVector posPlant;
+                CGrassRenderer::GenPointInTriangle(&posPlant, v1, v2, v3, s, t);
+
+                const float bladeDist = (posPlant - camPos).Magnitude();
+                if (bladeDist < nearFadeLimit)
+                {
+                    CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                    CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                    CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                    continue;
+                }
+
+                const float scaleXY = baseScaleXY + variationXY * CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                const float scaleZ = baseScaleZ + variationZ * CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                const float bending =
+                    (1.0f + (variationBend * CGeneral::GetRandomNumberInRange(0.0f, 1.0f))) * baseBend;
+
+                if (gPortGrassBatchVerts + vertsPerBlade > kPortGrassBatchMaxVerts)
+                    PortFlushGrassIm3D();
+
+                RwIm3DVertex *dst = &gPortGrassBatch[gPortGrassBatchVerts];
+                for (int ti = 0; ti < numLocalTris; ti++)
+                {
+                    const RpTriangle &tri = localTris[ti];
+                    for (int vi = 0; vi < 3; vi++)
+                    {
+                        const int vIdx = (int)tri.vertIndex[vi];
+                        const RwV3d &lv = localVerts[vIdx < numLocalVerts ? vIdx : 0];
+                        const RwTexCoords &uv = localUvs[vIdx < numLocalVerts ? vIdx : 0];
+                        const float wx = lv.x * scaleXY + lv.z * bending + posPlant.x;
+                        const float wy = lv.y * scaleXY + lv.z * bending + posPlant.y;
+                        const float wz = lv.z * scaleZ + posPlant.z;
+                        RwIm3DVertexSetPos(dst, wx, wy, wz);
+                        RwIm3DVertexSetU(dst, uv.u);
+                        RwIm3DVertexSetV(dst, uv.v);
+                        RwIm3DVertexSetRGBA(dst, PCcolour.red, PCcolour.green, PCcolour.blue, PCcolour.alpha);
+                        dst++;
+                    }
+                }
+                gPortGrassBatchVerts += vertsPerBlade;
+                grassDraws++;
+            }
+        }
+        else
+        {
+            PortFlushGrassIm3D();
+            RwFrame *pFrame = RpAtomicGetFrame(pAtomic);
+            RwMatrix *pRwMatrix = RwFrameGetMatrix(pFrame);
+            SetMaterialColourAndTexture(pAtomic, PCcolour, pCurrTriPlant->texture_ptr);
+            for (int32 i = 0; i < count; i++)
+            {
+                const float s = CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                const float t = CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                CVector posPlant;
+                CGrassRenderer::GenPointInTriangle(&posPlant, v1, v2, v3, s, t);
+
+                const float bladeDist = (posPlant - camPos).Magnitude();
+                if (bladeDist < nearFadeLimit)
+                {
+                    CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                    CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                    CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                    continue;
+                }
+
+                RwFrameTranslate(pFrame, &posPlant, rwCOMBINEREPLACE);
+                const float scaleXY =
+                    pCurrTriPlant->scale.x + pCurrTriPlant->scale_var_xy * CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                pRwMatrix->right.x *= scaleXY;
+                pRwMatrix->up.y *= scaleXY;
+                const float scaleZ =
+                    pCurrTriPlant->scale.y + pCurrTriPlant->scale_var_z * CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
+                pRwMatrix->at.z *= scaleZ;
+                const float bending =
+                    (1.0f + (pCurrTriPlant->wind_bend_var * CGeneral::GetRandomNumberInRange(0.0f, 1.0f))) *
+                    (windBending * pCurrTriPlant->wind_bend_scale);
+                pRwMatrix->at.x = bending;
+                pRwMatrix->at.y = bending;
+                RwMatrixUpdate(pRwMatrix);
+                grassDraws++;
+                RpAtomicRender(pAtomic);
+            }
+        }
+    }
+
+    PortFlushGrassIm3D();
+    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, NULL);
+    CGeneral::SetRandomSeed(savedSeed);
+}
 #endif
 RwBool CGrassRenderer::DrawTriPlants(PPTriPlant *triPlants, RwInt32 numTriPlants, RpAtomic **plantModelsTab,
                                      RwMatrix *pLTM)
@@ -126,18 +424,43 @@ RwBool CGrassRenderer::DrawTriPlants(PPTriPlant *triPlants, RwInt32 numTriPlants
     int budget;
     PortPerfGrassBudget(&distanceScale, &density, &budget);
     const CVector forward = TheCamera.m_cameraMatrix.GetForward();
+    // v1.0.3: the batch's triangles the camera's frustum sees (a sphere round each, a plant's height added), nearest
+    // bucket first (port_grass_order); each may spend only its bucket's share of the frame's count
+    float triDist[port_grass_order::kMaxBatch];
+    bool triVisible[port_grass_order::kMaxBatch];
+    int triOrder[port_grass_order::kMaxBatch], triBucket[port_grass_order::kMaxBatch];
+    const int batch = numTriPlants < port_grass_order::kMaxBatch ? numTriPlants : port_grass_order::kMaxBatch;
+    for (int i = 0; i < batch; i++)
+    {
+        const PPTriPlant &tri = triPlants[i];
+        triDist[i] = (tri.center - m_vecCameraPos).Magnitude();
+        const float radius = port_grass_order::SphereRadius(tri.center.x, tri.center.y, tri.center.z, &tri.V1.x,
+                                                            &tri.V2.x, &tri.V3.x, 2.0f);
+        triVisible[i] = TheCamera.IsSphereVisible(tri.center, radius);
+    }
+    const int ordered = port_grass_order::Order(triDist, triVisible, batch, triOrder, triBucket);
+    int orderPos = 0, bucketCap = budget;
 #endif
     TriIdx = 0;
     while (TriIdx < numTriPlants)
     {
         PPTriPlant *pCurrTriPlant = &triPlants[TriIdx];
+#if defined(PLATFORM_LINUX)
+        // v1.0.3: the next one in the order instead (each pass steps TriIdx once, so the loop ends with the order)
+        if (orderPos >= ordered)
+            break;
+        pCurrTriPlant = &triPlants[triOrder[orderPos]];
+        bucketCap = port_grass_order::BucketCap(triBucket[orderPos], budget);
+        orderPos++;
+#endif
 
         const CVector *v1 = &pCurrTriPlant->V1;
         const CVector *v2 = &pCurrTriPlant->V2;
         const CVector *v3 = &pCurrTriPlant->V3;
 
 #if defined(PLATFORM_LINUX)
-        if (grassDraws >= budget) break;
+        // v1.0.3: the bucket's share; the rest of the order is as far or farther, with a share no bigger
+        if (grassDraws >= bucketCap) break;
         // A triangle crosses the camera plane if even one vertex is in front.
         if (DotProduct(*v1 - m_vecCameraPos, forward) < 0 &&
             DotProduct(*v2 - m_vecCameraPos, forward) < 0 &&
@@ -203,7 +526,7 @@ RwBool CGrassRenderer::DrawTriPlants(PPTriPlant *triPlants, RwInt32 numTriPlants
 
 #if defined(PLATFORM_LINUX)
         const int32 count = (int32)(pCurrTriPlant->num_plants * density + 0.5f);
-        for (int32 i = 0; i < count && grassDraws < budget; i++)
+        for (int32 i = 0; i < count && grassDraws < bucketCap; i++)
 #else
         const int32 count = pCurrTriPlant->num_plants;
         for (int32 i = 0; i < count; i++)

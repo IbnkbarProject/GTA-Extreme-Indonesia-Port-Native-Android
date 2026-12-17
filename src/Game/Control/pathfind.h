@@ -183,6 +183,9 @@ public:
     bool IsEmpty() const { return Address == EMPTY_LINK_ADDRESS; }
     bool operator==(const CLinkAddress &Other) { return Address == Other.Address; }
     bool operator!=(const CLinkAddress &Other) { return Address != Other.Address; }
+#if defined(PLATFORM_LINUX)
+    UInt16 PortRaw() const { return Address; }
+#endif
 };
 
 // a link's direction from its byte. In libGTASA's rows the FindLinkPointer, the byte's load and the multiply by 0.01f

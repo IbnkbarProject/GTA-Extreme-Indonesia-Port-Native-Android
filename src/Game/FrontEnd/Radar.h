@@ -36,8 +36,9 @@
 // narrowed or widened by the widescreen fix's RadarWidthScale. Phase 7G: 1.35 times PC's size (gtaind_mods.h's
 // PORT_RADAR_SCALE), both sides, so the square map keeps its shape; RADAR_PC_HEIGHT is PC's, for the zone name placed
 // by PC's radar
-#define RADAR_WIDTH (PortRadarWidth((float)RsGlobal.screenHeight, PORT_RADAR_PC_WIDTH * PORT_RADAR_SCALE, RADAR_HEIGHT))
-#define RADAR_HEIGHT (PORT_RADAR_PC_HEIGHT * PORT_RADAR_SCALE)
+// v1.0.3: the player's Ukuran Peta (PortRadarScale, 0.70 to 1.85), live
+#define RADAR_WIDTH (PortRadarWidth((float)RsGlobal.screenHeight, PORT_RADAR_PC_WIDTH * PortRadarScale(), RADAR_HEIGHT))
+#define RADAR_HEIGHT (PORT_RADAR_PC_HEIGHT * PortRadarScale())
 #define RADAR_PC_HEIGHT PORT_RADAR_PC_HEIGHT
 #else
 #define RADAR_WIDTH 94.0f  // real name unknown

@@ -262,7 +262,13 @@ uint32 CCheat::m_aCheatHashKeys[NUM_CHEATS] = {
 // The port's cheat menu (the touch overlay's): the codes it sends are typed into PC's own cheat
 // string, one letter a frame, so AddToCheatString finds each by hash exactly as it does the
 // keyboard's (CheatKeys.h). The UI thread posts a code; the game thread, inside DoCheats, types it.
+#if defined(PLATFORM_LINUX)
+// v1.0.3: the QWERTY panel and the floating shortcuts send one letter a code: eight were dropped past the eighth
+// letter typed in one frame on a slow phone
+#define PORT_CHEAT_QUEUE 64
+#else
 #define PORT_CHEAT_QUEUE 8
+#endif
 #define PORT_CHEAT_CODE_LENGTH 64
 
 static char PortCheatCodes[PORT_CHEAT_QUEUE][PORT_CHEAT_CODE_LENGTH];

@@ -3199,6 +3199,11 @@ Int8 CRunningScript::ProcessCommands100To199(Int32 CurrCommand)
     case COMMAND_SET_CAR_COORDINATES:
         CollectParameters(4);
         pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: nothing moved
+        if (pVehicle == NULL)
+            return 0;
+#endif
         NewX = *(float *)&ScriptParams[1];
         NewY = *(float *)&ScriptParams[2];
         NewZ = *(float *)&ScriptParams[3];

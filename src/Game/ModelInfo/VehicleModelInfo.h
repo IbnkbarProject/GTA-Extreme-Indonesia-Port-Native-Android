@@ -344,6 +344,9 @@ public:
     int32 GetNumberOfDoors() { return m_numDoors; }
     void SetNumberOfDoors(const int32 numDoors) { m_numDoors = numDoors; }
     const CVector &GetPosnOnVehicle(VehiclePartPosn posn) { return m_pStructure->m_positions[posn]; }
+#if defined(PLATFORM_LINUX)
+    CVehicleStructure *PortGetStructure() const { return m_pStructure; }
+#endif
     // a boat's front seat is in its first position slot (the slots' names are Android's). An if and two returns, where
     // Android has a ?:, as CWeapon::FireInstantHitFromCar's `seat.y + box.y` loads the box first only this way
     const CVector &GetFrontSeatPosn()

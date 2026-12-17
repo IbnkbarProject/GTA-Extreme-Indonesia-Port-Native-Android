@@ -1525,6 +1525,14 @@ void CRunningScript::LocateCarCommand(Int32 CurrCommand)
         CollectParameters(6);
 
     pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+    // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: not in the area
+    if (pVehicle == NULL)
+    {
+        UpdateCompareFlag(FALSE);
+        return;
+    }
+#endif
 
     switch (CurrCommand)
     {

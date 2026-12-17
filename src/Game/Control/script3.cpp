@@ -181,6 +181,11 @@ Int8 CRunningScript::ProcessCommands500To599(Int32 CurrCommand)
     case COMMAND_EXPLODE_CAR:
         CollectParameters(1);
         pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: no blast
+        if (pVehicle == NULL)
+            return 0;
+#endif
         pVehicle->BlowUpCar(NULL, false);
         return 0;
     case COMMAND_ADD_EXPLOSION:
@@ -297,6 +302,11 @@ Int8 CRunningScript::ProcessCommands500To599(Int32 CurrCommand)
     case COMMAND_SET_CAR_HEALTH:
         CollectParameters(2);
         pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: nothing set
+        if (pVehicle == NULL)
+            return 0;
+#endif
         pVehicle->m_nHealth = ScriptParams[1];
         return 0;
     case COMMAND_GET_CHAR_HEALTH:
@@ -308,6 +318,15 @@ Int8 CRunningScript::ProcessCommands500To599(Int32 CurrCommand)
     case COMMAND_GET_CAR_HEALTH:
         CollectParameters(1);
         pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: health 0
+        if (pVehicle == NULL)
+        {
+            ScriptParams[0] = 0;
+            StoreParameters(1);
+            return 0;
+        }
+#endif
         ScriptParams[0] = pVehicle->m_nHealth;
         StoreParameters(1);
         return 0;
@@ -459,7 +478,33 @@ Int8 CRunningScript::ProcessCommands500To599(Int32 CurrCommand)
             else
                 loop++;
         }
+#if defined(PLATFORM_LINUX)
+        if (pPed && bFound)
+        {
+            CAnimBlendAssocGroup *pGrp = CAnimManager::GetAnimBlendAssoc((AssocGroupId)loop);
+            if (pGrp && !pGrp->IsCreated())
+            {
+                int32 blk = CAnimManager::GetAnimationBlockIndex(CAnimManager::GetAnimBlockName((AssocGroupId)loop));
+                if (blk >= 0)
+                {
+                    CStreaming::RequestModel(RESOURCE_ID_IFP + blk, STRFLAG_MISSION_REQUIRED);
+                    CStreaming::LoadAllRequestedModels(false);
+                }
+            }
+            if (pGrp && pGrp->IsCreated())
+                pPed->m_motionAnimGroup = (AssocGroupId)loop;
+            else
+                fprintf(stderr, "[anim] 0245: anim group '%s' block not ready, keeping %d\n", AnimGroupName,
+                        (int)pPed->m_motionAnimGroup);
+        }
+        else if (pPed)
+        {
+            fprintf(stderr, "[anim] 0245: unknown anim group '%s', keeping %d\n", AnimGroupName,
+                    (int)pPed->m_motionAnimGroup);
+        }
+#else
         pPed->m_motionAnimGroup = (AssocGroupId)loop;
+#endif
         return 0;
     }
     case COMMAND_REQUEST_MODEL:
@@ -735,6 +780,11 @@ Int8 CRunningScript::ProcessCommands600To699(Int32 CurrCommand)
     case COMMAND_SET_CAR_PROOFS:
         CollectParameters(6);
         pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        // v1.0.3 (v53): a stale handle (SCM's "if and" runs every test; a CLEO pool scan) is NULL here: nothing set
+        if (pVehicle == NULL)
+            return 0;
+#endif
         if (ScriptParams[1])
             pVehicle->m_nPhysicalFlags.bNotDamagedByBullets = true;
         else

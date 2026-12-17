@@ -731,6 +731,25 @@ bool PcBridgeCall(uint32_t address, bool method, uint32_t thisAddress, const uin
     std::map<uint32_t, Native>::iterator it = gNatives.find(address);
     if (it == gNatives.end())
     {
+        // v1.0.3 (v52): pure-bitop inline x86 helpers inside a CLEO script's own code buffer
+        // (turn_indicators2.1.cs @SHR_0Ah / @AND_3FFh for CLinkAddress region/index unpacking)
+        if (method && count == 0 && pop == 0)
+        {
+            uint32_t avail = 9;
+            const uint8_t *code = (const uint8_t *)PcBridgeResolve(address, &avail, false);
+            static const uint8_t kShr10[6] = {0xC1, 0xE9, 0x0A, 0x89, 0xC8, 0xC3};
+            static const uint8_t kAnd3FF[9] = {0x81, 0xE1, 0xFF, 0x03, 0x00, 0x00, 0x89, 0xC8, 0xC3};
+            if (code && avail >= sizeof(kShr10) && memcmp(code, kShr10, sizeof(kShr10)) == 0)
+            {
+                *result = thisAddress >> 10;
+                return true;
+            }
+            if (code && avail >= sizeof(kAnd3FF) && memcmp(code, kAnd3FF, sizeof(kAnd3FF)) == 0)
+            {
+                *result = thisAddress & 0x3FFu;
+                return true;
+            }
+        }
         Report("unmapped CALL", address, count);
         return false;
     }

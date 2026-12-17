@@ -165,6 +165,10 @@ public class GameActivity extends SDLActivity {
         applyEdgeToEdge();
 
         SharedPreferences prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
+        // v1.0.3: an update that wiped the prefs gets the HUD back from <gameDir>/user/hud_layout.ini first
+        HudBackup.sync(this);
+        HudLayoutManager.setRadarScale(RadarScale.factor(
+                prefs.getInt(RadarScale.KEY, RadarScale.DEFAULT_PERCENT)));
         // the overlay is always there for the game's menus (a finger is their mouse); the launcher's on-screen
         // controls switch only takes the pad and the toolbar out of play
         boolean pad = prefs.getBoolean(LauncherSettings.KEY_CONTROLS, true);
@@ -254,7 +258,13 @@ public class GameActivity extends SDLActivity {
 
             @Override
             public void pad(int button, boolean down) {
-                controls.scriptPad(button, down);
+                // v1.0.3 (v52): route ModToolbar Y/N pad presses through EngineKeyHold (155 ms floor) so DYOM's
+                // WAIT 100 animation browser (ANIMSEL) and multi-WAIT scripts never miss quick taps.
+                long now = SystemClock.uptimeMillis();
+                if (down)
+                    engineKeys.pressPad(button, now);
+                else
+                    engineKeys.releasePad(button, now);
             }
 
             @Override
@@ -305,8 +315,155 @@ public class GameActivity extends SDLActivity {
                 if (place != null)
                     edit.putString(LauncherSettings.KEY_PLACE_KEYBOARD, place);
                 edit.apply();
+                HudBackup.saveSoon(GameActivity.this);
+            }
+
+            @Override
+            public void engineKey(int vk, boolean down) {
+                // v1.0.3 (v51): minimum hold floor + 00E1 scriptPad mirror for SPACE / ENTER / F (EngineKeyHold)
+                if (engineKeyCode(vk) == KeyEvent.KEYCODE_UNKNOWN)
+                    return;
+                long now = SystemClock.uptimeMillis();
+                if (down)
+                    engineKeys.press(vk, now);
+                else
+                    engineKeys.release(vk, now);
+            }
+
+            @Override
+            public void engineKeysClear() {
+                engineKeys.releaseAllImmediate();
+            }
+
+            @Override
+            public void reassertEnginePads() {
+                engineKeys.reassertPads();
+            }
+
+            @Override
+            public void typeKeys(int[] vks) {
+                try {
+                    nativeTypeVirtualKeys(vks);
+                } catch (UnsatisfiedLinkError e) {
+                    Log.w(TAG, "type keys: the game library is not loaded");
+                }
+            }
+
+            @Override
+            public void addShortcut() {
+                showAddShortcut();
             }
         };
+    }
+
+    /** v1.0.3 (v51): minimum hold floor for ModToolbar ENGINE_KEYS on the UI thread. */
+    private final EngineKeyHold engineKeys = new EngineKeyHold(new EngineKeyHold.Sink() {
+        @Override
+        public void nativeKey(int vk, boolean down) {
+            int code = engineKeyCode(vk);
+            if (code == KeyEvent.KEYCODE_UNKNOWN)
+                return;
+            if (down)
+                SDLActivity.onNativeKeyDown(code);
+            else
+                SDLActivity.onNativeKeyUp(code);
+        }
+
+        @Override
+        public void scriptPad(int padButton, boolean down) {
+            if (controls != null)
+                controls.scriptPad(padButton, down);
+        }
+
+        @Override
+        public void postDelayed(Runnable action, long delayMs) {
+            if (controls != null)
+                controls.postDelayed(action, delayMs);
+            else
+                action.run();
+        }
+    });
+
+    /** v1.0.3: ModToolbar.ENGINE_KEYS as Android's keys (SDL's scancodes for the PC game's keyboard). */
+    static int engineKeyCode(int vk) {
+        switch (vk) {
+            case ModControls.VK_RETURN: return KeyEvent.KEYCODE_ENTER;
+            case 'F': return KeyEvent.KEYCODE_F;
+            case ModControls.VK_SPACE: return KeyEvent.KEYCODE_SPACE;
+            case ModControls.VK_SHIFT: return KeyEvent.KEYCODE_SHIFT_LEFT;
+            case ModControls.VK_TAB: return KeyEvent.KEYCODE_TAB;
+            default: return KeyEvent.KEYCODE_UNKNOWN;
+        }
+    }
+
+    private Dialog shortcutDialog;
+
+    /**
+     * v1.0.3: + PIN: Tambah Shortcut Melayang. A label (up to 10 letters, made from the keys when empty), the kind
+     * (Kode / Urutan: STM or S+T+M typed one by one; Combo Bersamaan: Z+1, SHIFT+CTRL+F at once; Tombol Tunggal: one
+     * key, held while the finger stays) and the keys. The shortcut floats on the game, the panel shut or open.
+     */
+    private void showAddShortcut() {
+        if (shortcutDialog != null || keyboardDialog != null || isFinishing() || isDestroyed() || controls == null)
+            return;
+        if (controls.floatingFull()) {
+            controls.showToast("Maksimal " + FloatingShortcut.MAX_SHORTCUTS + " shortcut melayang");
+            return;
+        }
+        releaseMouse();
+        controls.releaseAll();
+        GtaDialog box = new GtaDialog(this, "Tambah Shortcut Melayang");
+        box.message("Tombol melayang di layar game. Geser untuk memindah, seret ke \uD83D\uDDD1 Buang untuk menghapus.");
+        final int[] type = {FloatingShortcut.SEQUENCE};
+        final String[] hints = {"Contoh: STM atau S+T+M", "Contoh: Z+1 atau SHIFT+CTRL+F", "Contoh: X, F5, NUM+"};
+        final String[] names = {"Kode / Urutan", "Combo Bersamaan", "Tombol Tunggal"};
+        final Button[] chips = new Button[3];
+        final EditText keys = box.input(hints[0], GtaDialog.CODE_INPUT);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 3; i++) {
+            final int kind = i;
+            chips[i] = box.chip(names[i]);
+            chips[i].setOnClickListener(v -> {
+                type[0] = kind;
+                keys.setHint(hints[kind]);
+                for (int j = 0; j < 3; j++)
+                    chips[j].setAlpha(j == kind ? 1f : 0.45f);
+            });
+            chips[i].setAlpha(i == 0 ? 1f : 0.45f);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.rightMargin = box.dp(6);
+            row.addView(chips[i], params);
+        }
+        HorizontalScrollView chipRow = new HorizontalScrollView(this);
+        chipRow.addView(row);
+        box.view(chipRow);
+        final EditText label = box.input("Label (opsional, maks. 10 huruf)",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        label.setFilters(new android.text.InputFilter[]{
+                new android.text.InputFilter.LengthFilter(FloatingShortcut.MAX_LABEL)});
+        nativeCoopTyping(true);
+        box.button("Batal", false, null);
+        box.button("Tambah", true, () -> {
+            FloatingShortcut.Result result = FloatingShortcut.parse(type[0], keys.getText().toString(),
+                    label.getText().toString(), 0.6f, 0.4f);
+            if (result.shortcut == null) {
+                controls.showToast(result.error);
+                return;
+            }
+            if (controls.addFloatingShortcut(result.shortcut))
+                controls.showToast("Shortcut \"" + result.shortcut.label + "\" ditambahkan");
+            else
+                controls.showToast("Maksimal " + FloatingShortcut.MAX_SHORTCUTS + " shortcut melayang");
+        });
+        box.onDismiss(() -> {
+            shortcutDialog = null;
+            suppressBack();
+            nativeCoopTyping(false);
+        });
+        shortcutDialog = box.show(true);
+        keys.requestFocus();
     }
 
     // v1.0.0: the CLEO menu's scan of the game's scripts (CleoAutoScanner): made once a session, off the UI thread
@@ -410,8 +567,10 @@ public class GameActivity extends SDLActivity {
 
         // the game keeps running behind the dialog (as for the co-op chat)
         nativeCoopTyping(true);
-        box.button("Batal", false, null);
-        box.button("Ketik", true, () -> {
+        // v1.0.3 (v53): Ketik's work, for its button and for the keyboard's Done / Enter
+        final Runnable ketik = () -> {
+            if (typed[0] != null)
+                return;  // once: Done, then the dialog's own button
             keyboardEnter = enter.isChecked();
             StringBuilder dropped = new StringBuilder();
             typed[0] = ModControls.dyomText(input.getText().toString(), dropped);
@@ -419,13 +578,26 @@ public class GameActivity extends SDLActivity {
                 typed[0] += "\n";
             if (dropped.length() > 0 && controls != null)
                 controls.showToast("DYOM tidak bisa menulis: " + dropped);
+        };
+        box.button("Batal", false, null);
+        box.button("Ketik", true, ketik);
+        // v1.0.3 (v53): Done / Enter on Android's keyboard is Ketik (it did nothing: the text never reached DYOM)
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            ketik.run();
+            if (keyboardDialog != null)
+                keyboardDialog.dismiss();
+            return true;
         });
         box.onDismiss(() -> {
             keyboardDialog = null;
             suppressBack();
-            nativeCoopTyping(false);
-            if (typed[0] != null && !typed[0].isEmpty())
-                nativeTypeVirtualText(typed[0]);
+            // v1.0.3 (v53): as showCheatEntry: the button's action runs after dismiss(), so the text is read on the
+            // loop's next turn, and the game takes it while it still counts the dialog as typing
+            packHandler.post(() -> {
+                if (typed[0] != null && !typed[0].isEmpty())
+                    nativeTypeVirtualText(typed[0]);
+                nativeCoopTyping(false);
+            });
         });
         keyboardDialog = box.show(true);
         input.requestFocus();
@@ -599,6 +771,15 @@ public class GameActivity extends SDLActivity {
             if (mLayout != null)
                 placeFpsBadge(mLayout.getWidth(), mLayout.getHeight());
         }
+        // v1.0.3: Ukuran Peta live: the game's radar, then the zones that keep the pad off it
+        float radar = RadarScale.factor(prefs.getInt(RadarScale.KEY, RadarScale.DEFAULT_PERCENT));
+        HudLayoutManager.setRadarScale(radar);
+        try {
+            nativeSetRadarScale(radar);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+        if (mLayout != null)
+            placeFpsBadge(mLayout.getWidth(), mLayout.getHeight());
         if (controls != null) {
             controls.applyLiveSettings(prefs.getInt(LauncherSettings.KEY_CONTROL_SCALE, 100) / 100f,
                     prefs.getInt(LauncherSettings.KEY_CONTROL_OPACITY, 55) / 100f,
@@ -909,6 +1090,7 @@ public class GameActivity extends SDLActivity {
     @Override
     protected void onPause() {
         releaseMouse();
+        engineKeys.releaseAllImmediate();
         if (controls != null)
             controls.releaseAll();
         if (gamepads != null)
@@ -964,6 +1146,7 @@ public class GameActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        engineKeys.releaseAllImmediate();
         if (keyboardDialog != null) keyboardDialog.dismiss();
         if (coopChatDialog != null) coopChatDialog.dismiss();
         if (cheatDialog != null) cheatDialog.dismiss();
@@ -1017,9 +1200,54 @@ public class GameActivity extends SDLActivity {
                 return true;
             }
         }
-        if (controls != null && GamepadMonitor.fromGamepad(event))
+        if (controls != null && GamepadMonitor.fromGamepad(event)) {
             controls.onGamepadInput();
+            mirrorGamepadKey(event);
+        }
         return super.dispatchKeyEvent(event);
+    }
+
+    // v1.0.3: the physical gamepad's arrows CLEO holds, and when its Y went down
+    private final java.util.Set<Integer> gamepadArrows = new java.util.HashSet<Integer>();
+    private long gamepadYDown;
+    private final Handler gamepadHandler = new Handler(Looper.getMainLooper());
+    private final Runnable gamepadYRelease = () -> {
+        if (controls != null)
+            controls.scriptPad(ModControls.TRIANGLE, false);
+    };
+
+    /**
+     * v1.0.3: a physical gamepad's D-pad is the keyboard's arrows for CLEO (0AB0) in play too, as the touch D-pad's
+     * is; a quick tap of Y (Triangle) is held 140 ms on the scripts' pad so 00E1(0, 15) sees it. The game reads the
+     * gamepad itself as before (super.dispatchKeyEvent).
+     */
+    private void mirrorGamepadKey(KeyEvent event) {
+        int action = event.getAction();
+        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP)
+            return;
+        boolean down = action == KeyEvent.ACTION_DOWN;
+        int vk = TouchControlsView.gamepadArrowVk(event.getKeyCode());
+        if (vk != 0) {
+            if (down && event.getRepeatCount() == 0 && controls.cleoArrows() && gamepadArrows.add(vk))
+                nativeSetVirtualKey(vk, true);
+            else if (!down && gamepadArrows.remove(vk))
+                nativeSetVirtualKey(vk, false);
+            return;
+        }
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_Y) {
+            if (down && event.getRepeatCount() == 0 && controls.cleoArrows()) {
+                gamepadHandler.removeCallbacks(gamepadYRelease);
+                gamepadYDown = SystemClock.uptimeMillis();
+                controls.scriptPad(ModControls.TRIANGLE, true);
+            } else if (!down && gamepadYDown != 0) {
+                long left = 140 - (SystemClock.uptimeMillis() - gamepadYDown);
+                gamepadYDown = 0;
+                if (left > 0)
+                    gamepadHandler.postDelayed(gamepadYRelease, left);
+                else
+                    controls.scriptPad(ModControls.TRIANGLE, false);
+            }
+        }
     }
 
     @Override
@@ -1293,6 +1521,12 @@ public class GameActivity extends SDLActivity {
 
     /** v1.0.1: a letter or digit of the QWERTY panel into PC's cheat string (main.c, platform/cleo_input.cpp). */
     static native void nativeQueueCheatChar(int c);
+
+    /** v1.0.3: keys one after another into CLEO's 0AB0 (cleo_input.cpp PortCleoTypeVirtualKeys), at most 32. */
+    static native void nativeTypeVirtualKeys(int[] vks);
+
+    /** v1.0.3: Ukuran Peta live (gtaind_mods.cpp PortSetRadarScale): 0.70 to 1.85. */
+    static native void nativeSetRadarScale(float scale);
 
     /** The mission pack that runs (CGame::bMissionPackGame), 0 for the game itself. */
     static native int nativeMissionPackId();

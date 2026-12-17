@@ -2535,6 +2535,22 @@ void CControllerConfigManager::GetGxtStringOfCommandKeys(UInt16 KeyIndex, char *
 {
     char *pRetString = NULL;
 
+#if defined(PLATFORM_LINUX)
+    // v1.0.3: the help text's ~k~ keys name the keyboard's key first (F / ENTER, TAB, SPACE, SHIFT, Y, N), then the
+    // mouse, the joystick last. The touch pad is a joystick to the game (m_ControlMethod), so the PC order wrote
+    // "JOY4 Beli Ponarisweet" where GTA Extreme Indonesia's scripts mean the keyboard's F; the on-screen QWERTY, the
+    // floating shortcuts and a physical keyboard press those keys
+    pRetString = GetControllerSettingTextKeyBoard((e_ControllerAction)KeyIndex, KEYBOARD);
+
+    if (pRetString == NULL)
+        pRetString = GetControllerSettingTextKeyBoard((e_ControllerAction)KeyIndex, OPTIONAL_EXTRA_KEY);
+
+    if (pRetString == NULL)
+        pRetString = GetControllerSettingTextMouse((e_ControllerAction)KeyIndex);
+
+    if (pRetString == NULL)
+        pRetString = GetControllerSettingTextJoystick((e_ControllerAction)KeyIndex);
+#else
     if (FrontEndMenuManager.m_ControlMethod)
         pRetString = GetControllerSettingTextJoystick((e_ControllerAction)KeyIndex);
     else
@@ -2551,6 +2567,7 @@ void CControllerConfigManager::GetGxtStringOfCommandKeys(UInt16 KeyIndex, char *
 
     if (pRetString == NULL)
         pRetString = GetControllerSettingTextMouse((e_ControllerAction)KeyIndex);
+#endif
 
     UInt16 BigStringLength = CMessages::GetGxtStringLength(pRetString);
     CMessages::GxtStringCopy(pStringToFill, pRetString, MaximumLength - BigStringLength);

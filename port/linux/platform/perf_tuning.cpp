@@ -318,10 +318,13 @@ void PortPerfGrassBudget(float *distance, float *density, int *count)
     const perf::Settings &s = perf::Current();
     bool high = s.preset == perf::PRESET_HIGH;
 #if defined(__ANDROID__) || defined(PORT_PERF_MOBILE_TEST)
-    // Phase 7H: v37's 0.85/0.75/420 and 0.65/0.50/220, cut on Android; potato draws no grass
-    *distance = high ? 0.70f : 0.55f;
-    *density = high ? 0.60f : 0.45f;
-    *count = !s.plants || s.preset == perf::PRESET_POTATO ? 0 : high ? 260 : 160;
+    // v1.0.3 (v51): grass blades are now frame-sorted, proportionally allocated across all visible triangles, and
+    // batched per texture through RwIm3D (~4-10 GL draw calls instead of 480 separate RpAtomicRender calls). That
+    // lets every preset cover the full hillside cleanly while running faster than v50's unbatched 140/320/480.
+    bool potato = s.preset == perf::PRESET_POTATO;
+    *distance = high ? 1.00f : potato ? 0.65f : 0.85f;
+    *density = high ? 0.70f : potato ? 0.40f : 0.55f;
+    *count = !s.plants ? 0 : high ? 1350 : potato ? 420 : 850;
 #else
     *distance = high ? 0.85f : 0.65f;
     *density = high ? 0.75f : 0.50f;

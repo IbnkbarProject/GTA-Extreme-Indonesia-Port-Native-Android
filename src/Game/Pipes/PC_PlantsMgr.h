@@ -21,7 +21,11 @@
 #define NUM_PLANT_SLOTS 4  // real name unknown
 #define NUM_PLANT_MODELS_PER_SET 4  // real name unknown
 #define NUM_PLANT_TEXTURES_PER_SET 4  // real name unknown
+#if defined(PLATFORM_LINUX)
+#define MAX_NUM_PLANT_LOCTRIS 512  // v1.0.3 (v51): avoid pool starvation on dense GTA EI hills
+#else
 #define MAX_NUM_PLANT_LOCTRIS 256  // real name unknown
+#endif
 #define MAX_NUM_PLANT_COLENTRIES 40  // real name unknown
 #define NUM_PLANTS_PER_LOCTRI 3  // real name unknown; same as PLANTSURFPROP_NUM_PLANTS (PlantSurfPropMgr.h)
 // the close list a location triangle that only creates objects goes on (CPlantLocTri::Add and Release): the last slot's

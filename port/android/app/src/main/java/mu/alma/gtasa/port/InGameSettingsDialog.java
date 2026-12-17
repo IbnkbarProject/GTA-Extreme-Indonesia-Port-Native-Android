@@ -119,8 +119,8 @@ final class InGameSettingsDialog {
                     prefs.edit().putBoolean(LauncherSettings.KEY_GAMEPAD_AUTOHIDE, on).commit();
                     activity.applyLiveSettings();
                 });
-        choice("Mode Keyboard", new String[]{"RINGKAS", "QWERTY"},
-                new String[]{ModToolbar.KB_COMPACT, ModToolbar.KB_QWERTY},
+        choice("Mode Keyboard", new String[]{"RINGKAS", "QWERTY", "NUM/FN"},
+                new String[]{ModToolbar.KB_COMPACT, ModToolbar.KB_QWERTY, ModToolbar.KB_EXT},
                 prefs.getString(LauncherSettings.KEY_KB_MODE, ModToolbar.KB_COMPACT), value -> {
                     prefs.edit().putString(LauncherSettings.KEY_KB_MODE, value).commit();
                     activity.applyLiveSettings();
@@ -165,6 +165,13 @@ final class InGameSettingsDialog {
                     } catch (UnsatisfiedLinkError ignored) {
                     }
                     activity.applyLiveSettings();
+                });
+        // v1.0.3: Ukuran Peta: the radar's size, live; the pad's zones and the FPS badge follow it
+        slider("Ukuran Peta", RadarScale.MIN_PERCENT, RadarScale.MAX_PERCENT, RadarScale.STEP_PERCENT,
+                RadarScale.clampPercent(prefs.getInt(RadarScale.KEY, RadarScale.DEFAULT_PERCENT)), "%", value -> {
+                    prefs.edit().putInt(RadarScale.KEY, RadarScale.clampPercent(value)).commit();
+                    activity.applyLiveSettings();
+                    HudBackup.saveSoon(activity);
                 });
         note("Resolusi, RAM streaming, dan pack ModLoader diatur di Launcher (atau PENGATURAN MOD).");
 
@@ -319,17 +326,23 @@ final class InGameSettingsDialog {
 
     private void slider(String title, final int min, int max, int value, final String suffix,
                         OnValue<Integer> listener) {
+        slider(title, min, max, 1, value, suffix, listener);
+    }
+
+    /** v1.0.3: a slider in steps (Ukuran Peta: 70% to 185% by 5%). */
+    private void slider(String title, final int min, int max, final int step, int value, final String suffix,
+                        OnValue<Integer> listener) {
         LinearLayout row = row();
         final TextView t = label(row, title + "  " + value + suffix, null);
         SeekBar bar = new SeekBar(activity);
-        bar.setMax(max - min);
-        bar.setProgress(Math.max(0, Math.min(max - min, value - min)));
+        bar.setMax((max - min) / step);
+        bar.setProgress(Math.max(0, Math.min((max - min) / step, (value - min) / step)));
         bar.setThumbTintList(ColorStateList.valueOf(GtaMenu.GOLD));
         bar.setProgressTintList(ColorStateList.valueOf(GtaMenu.GOLD));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                t.setText(title + "  " + (progress + min) + suffix);
+                t.setText(title + "  " + (progress * step + min) + suffix);
             }
 
             @Override
@@ -338,7 +351,7 @@ final class InGameSettingsDialog {
 
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
-                listener.changed(seekBar.getProgress() + min);
+                listener.changed(seekBar.getProgress() * step + min);
             }
         });
         row.addView(bar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));

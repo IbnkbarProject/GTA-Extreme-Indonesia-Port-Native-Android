@@ -174,8 +174,15 @@ void CColAccel::cacheIPLSection(CEntity **ppListIn, int32 iListSize)
     {
         for (; m_iNumIPLItems < m_iSectionSize[m_iNumSections]; m_iNumIPLItems++)
         {
+#if defined(PLATFORM_LINUX)
+            // Phase 7H: a slot a full pool left out is NULL
+            if ((mp_caccIPLItems[m_iNumIPLItems].m_iActions & IPLACTION_UNDERWATER) &&
+                ppListIn[mp_caccIPLItems[m_iNumIPLItems].m_iLodIndex])
+                ppListIn[mp_caccIPLItems[m_iNumIPLItems].m_iLodIndex]->m_nFlags.bUnderwater = true;
+#else
             if (mp_caccIPLItems[m_iNumIPLItems].m_iActions & IPLACTION_UNDERWATER)
                 ppListIn[mp_caccIPLItems[m_iNumIPLItems].m_iLodIndex]->m_nFlags.bUnderwater = true;
+#endif
 
             if (mp_caccIPLItems[m_iNumIPLItems].m_iActions & IPLACTION_IS_LOD)
             {
@@ -214,6 +221,11 @@ void CColAccel::addIPLEntity(CEntity **ppListIn, int32 iListSize, int32 iEntityI
         return;
 
     CEntity *pEntity = ppListIn[iEntityIndex];
+#if defined(PLATFORM_LINUX)
+    // Phase 7H: a related IPL's building whose LOD a full pool left out has none
+    if (!pEntity || !pEntity->GetLod())
+        return;
+#endif
     CEntity *pLod = pEntity->GetLod();
 
     add.m_iIndex = iEntityIndex;

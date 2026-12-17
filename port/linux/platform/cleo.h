@@ -11,6 +11,10 @@
 // No PC .asi / .dll / CLEO plugin is executed: those are x86 Windows code.
 // Scripts that call one stop with a log line; the game and the other scripts
 // keep running.
+//
+// The game's own scripts (main.scm, a mission pack's scr.scm, such as DYOM's)
+// may use CLEO's commands too. They are run here with their own open files and
+// folder; a command that needs the PC's memory is skipped with a log line.
 #pragma once
 
 // Scans the game's modloader and CLEO folders once and logs what it found.
@@ -30,3 +34,25 @@ extern "C" signed char PortCleoProcessOpcode(CRunningScript *script, int command
 // the game's jump commands to the CLEO handler too, whose offsets are relative
 // to the script's own bytes rather than to main.scm's ScriptSpace.
 extern "C" int PortCleoIsScript(CRunningScript *script);
+
+// Every frame of CGame::Process, paused or not: holds the audio streams while
+// the game is paused, and moves the listener and the followed streams.
+extern "C" void PortCleoFrame();
+
+// Holds back (or lets go) streams and keys for one of cleo_audio.h's reasons:
+// the activity is in the background, or the window lost the focus.
+extern "C" void PortCleoHold(int reason, int held);
+
+// v1.0.0: Madara's high jump (salto.cs), off at each start; switched for the session from the overlay (JNI)
+extern "C" int PortMadaraJumpEnabled();
+extern "C" void PortSetMadaraJumpEnabled(int on);
+
+// v1.0.0 (v41): DYOM (a mission pack's script) is in its text input loop, or the Android keyboard dialog's text is
+// still being typed into it: the CLEO scripts' 0AB0 and 0ADC see no key and no word meanwhile (dyom_typing.h)
+extern "C" int PortIsDyomTyping(void);
+
+// CTheScripts::Init: a new or loaded game, so every script, stream and key goes.
+extern "C" void PortCleoReset();
+
+// CRunningScript::Init: the slot is taken by another script.
+extern "C" void PortCleoScriptReset(CRunningScript *script);

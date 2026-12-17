@@ -22,6 +22,7 @@
 #include "Core/Timer.h"
 #include "Core/Camera.h"
 #include "Core/dma.h"
+#include "Core/Game.h"
 #include "Control/gamelogic.h"
 #include "Control/script.h"
 #include "Peds/Ped.h"
@@ -30,6 +31,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 #if defined(__ANDROID__)
 #include <SDL_system.h>
@@ -277,6 +279,27 @@ void MissionStarted()
     s_state.promptPending = false;
 }
 
+// Whether a failed mission may offer the retry prompt. The launcher's "Mission retry popup" switch
+// ($GTASA_PORT_MISSION_RETRY, off unless "on"/"1") must be on: GTA IND plays as free roam with CLEO and DYOM, and
+// the prompt interrupted it. Slots 0-2 are the main script's start-up and intro (GTA IND ends 1 and 2 as "failed"
+// during the opening, port.log of the phone test), and a mission pack (DYOM) runs its own missions.
+// NULL when it may, else why not (for port.log).
+const char *PromptRefusal(int index)
+{
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *value = getenv("GTASA_PORT_MISSION_RETRY");
+        enabled = value && (strcmp(value, "on") == 0 || strcmp(value, "1") == 0) ? 1 : 0;
+    }
+    if (!enabled)
+        return "the launcher's mission retry popup is off";
+    if (index <= 2)
+        return "an intro slot";
+    if (CGame::bMissionPackGame)
+        return "a mission pack";
+    return NULL;
+}
+
 void MissionEnded()
 {
     bool passed = s_state.passed || CTheScripts::LastMissionPassedTime != s_state.lastPassTime;
@@ -298,6 +321,10 @@ void MissionEnded()
             s_state.failures[s_state.index] = 0;
         if (!s_state.skipActive)
             fprintf(stderr, "mission: %d passed\n", s_state.index);
+    }
+    else if (s_state.index >= 0 && s_state.index < NUM_MULTI_SCRIPTS && PromptRefusal(s_state.index))
+    {
+        fprintf(stderr, "mission: %d failed, no prompt (%s)\n", s_state.index, PromptRefusal(s_state.index));
     }
     else if (s_state.index >= 0 && s_state.index < NUM_MULTI_SCRIPTS)
     {

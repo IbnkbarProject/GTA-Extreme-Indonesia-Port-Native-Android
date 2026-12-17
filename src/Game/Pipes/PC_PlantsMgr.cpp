@@ -1,5 +1,8 @@
 #include "PC_PlantsMgr.h"
 #include "PC_GrassRenderer.h"
+#if defined(PLATFORM_LINUX)
+#include <stdio.h>  // Phase 7H: the [plants] log
+#endif
 #include "MBR/CustomBuildingDNPipeline.h"
 #include "../Collision/ColBox.h"
 #include "../Collision/ColModel.h"
@@ -237,6 +240,10 @@ static bool _IsLocTriVisible(CPlantLocTri *pLocTri)
 // colour's shr after the store of the second
 void CPlantMgr::Render()
 {
+#if defined(PLATFORM_LINUX)
+    extern void PortResetGrassCount();
+    PortResetGrassCount();
+#endif
     if (g_fx.GetFxQuality() == FX_QUALITY_LOW)
         return;
 
@@ -273,9 +280,18 @@ void CPlantMgr::Render()
 
         while (pLocTri)
         {
+#if defined(PLATFORM_LINUX)
+            // Phase 7H: a surface with no plants.dat entry has no properties (GetSurfProperties NULL); Add keeps such
+            // triangles out of the plant slots, and this skips any that got there
+            CPlantSurfProp *pSurfProp = pLocTri->m_createsPlants ?
+                CPlantSurfPropMgr::GetSurfProperties(pLocTri->m_nSurfaceType) : NULL;
+            if (pSurfProp)
+            {
+#else
             if (pLocTri->m_createsPlants)
             {
                 CPlantSurfProp *pSurfProp = CPlantSurfPropMgr::GetSurfProperties(pLocTri->m_nSurfaceType);
+#endif
 
                 for (int32 n = 0; n < PLANTSURFPROP_NUM_PLANTS; n++)
                 {
@@ -864,6 +880,28 @@ CPlantLocTri *CPlantLocTri::Add(const RwV3d &v1, const RwV3d &v2, const RwV3d &v
     else
     {
         CPlantSurfProp *pSurfProp = CPlantSurfPropMgr::GetSurfProperties(nSurfaceType);
+#if defined(PLATFORM_LINUX)
+        // Phase 7H: GTA IND's surfaces that make plants (surfinfo.dat) but have no plants.dat entry give no
+        // properties: the tester's crash (CPlantLocTri::Add, NULL + 0x70, driving onto a grassy hill). Such a
+        // triangle only makes objects, or nothing
+        if (!pSurfProp || pSurfProp->m_nPlantSlotID >= NUM_PLANT_SLOTS)
+        {
+            static int logged;
+            if (logged < 4)
+            {
+                logged++;
+                fprintf(stderr, "[plants] surface %d has no plant properties: no grass on it\n", (int)nSurfaceType);
+            }
+            if (m_createsObjects)
+            {
+                m_createsPlants = false;
+                CPlantMgr::MoveLocTriToList(&CPlantMgr::m_UnusedLocTriListHead,
+                                            &CPlantMgr::m_CloseLocTriListHead[PLANT_SLOT_OBJECTS_ONLY], this);
+                return this;
+            }
+            return NULL;
+        }
+#endif
         const float triArea = _CalcLocTriArea(this);
 
         const uint16 maxNumPlants0 = triArea * pSurfProp->m_PlantData[0].m_fDensity;
@@ -915,6 +953,17 @@ void CPlantLocTri::Release()
     else
     {
         CPlantSurfProp *pSurfProp = CPlantSurfPropMgr::GetSurfProperties(m_nSurfaceType);
+#if defined(PLATFORM_LINUX)
+        // Phase 7H: Add never puts a triangle without properties in a plant slot; if one is there anyway it is left
+        // in its list rather than dereferenced
+        if (!pSurfProp || pSurfProp->m_nPlantSlotID >= NUM_PLANT_SLOTS)
+        {
+            m_createsPlants = false;
+            m_createsObjects = false;
+            m_createdObjects = false;
+            return;
+        }
+#endif
         const uint32 slotID = pSurfProp->m_nPlantSlotID;
         CPlantMgr::MoveLocTriToList(&CPlantMgr::m_CloseLocTriListHead[slotID], &CPlantMgr::m_UnusedLocTriListHead,
                                     this);

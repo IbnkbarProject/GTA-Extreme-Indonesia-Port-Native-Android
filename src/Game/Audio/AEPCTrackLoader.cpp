@@ -156,6 +156,10 @@ CAEDataStream *CAETrackLoader::GetDataStream(unsigned int TrackID)
                lstrlenA(m_pDvdGamePath) + 21;
     else
         size = lstrlenA(m_pStreamPackTable[m_pTrackLookupTable[TrackID].PackFile].BaseFilename) + 21;
+#if defined(PLATFORM_LINUX)
+    if (!m_bStreamsOnDvd)
+        size += lstrlenA(CFileMgr::PortRootDirectory());
+#endif
 
     fileName = new char[size];
 
@@ -165,7 +169,14 @@ CAEDataStream *CAETrackLoader::GetDataStream(unsigned int TrackID)
         lstrcatA(fileName, "AUDIO\\STREAMS\\");
     }
     else
+#if defined(PLATFORM_LINUX)
+    {
+        lstrcpyA(fileName, CFileMgr::PortRootDirectory());
+        lstrcatA(fileName, "AUDIO\\STREAMS\\");
+    }
+#else
         lstrcpyA(fileName, "AUDIO\\STREAMS\\");
+#endif
 
     lstrcatA(fileName, m_pStreamPackTable[m_pTrackLookupTable[TrackID].PackFile].BaseFilename);
 
@@ -173,7 +184,11 @@ CAEDataStream *CAETrackLoader::GetDataStream(unsigned int TrackID)
         new CAEDataStream(TrackID, fileName, m_pTrackLookupTable[TrackID].FileOffset + sizeof(tTrackHeader),
                           m_pTrackLookupTable[TrackID].NumBytes, true);
 
+#if !defined(PLATFORM_LINUX)
+    // the ports' stream thread opens the full path above instead: the working directory is the whole process's, and
+    // this moved it under the main thread's feet (a mission pack's files "missing" at New Game)
     CFileMgr::SetDir("");
+#endif
 
     if (!stream->Initialise())
     {

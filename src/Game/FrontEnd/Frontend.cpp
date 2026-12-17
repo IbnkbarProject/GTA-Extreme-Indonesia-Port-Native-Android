@@ -9,6 +9,18 @@
 #if defined(GTA_PORT)
 extern "C" void PortNoteMapScreen(void);  // port/linux/platform/osw_linux.cpp
 #endif
+#if defined(PLATFORM_LINUX)
+// a tap on the map screen from the touch overlay, 0 to 1 across the screen (port/linux/platform/osw_linux.cpp)
+extern "C" int PortTakeMapTap(float *x, float *y);
+// the map screen's pan and pinch from the touch overlay (osw_linux.cpp): a pan in 0 to 1 view fractions, a zoom as
+// the pinch's span ratio around its centre
+extern "C" int PortTakeMapGesture(float *dx, float *dy, float *zoom, float *cx, float *cy);
+// a finger drives the menus (osw_linux.cpp's menu touch): the PC mouse pointer is not drawn for it
+extern "C" int PortMenuTouchActive(void);
+#if defined(PLATFORM_LINUX)
+extern "C" void PortMenuTouchClear();
+#endif
+#endif
 // ahead of what brings in handlingMgr.h, as the original's .bss has Camera.h's MIN_HORIZONTAL_ACCEL first
 #include "../Core/Camera.h"
 #include "Menus.h"
@@ -73,6 +85,9 @@ void EmptyFrontendFunction2() // real name unknown: an empty function nothing ca
 // original's files before AnimManager.cpp, its first direct reference, call (#3752)
 
 #include "../Audio/AEUserRadioTrackManager.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/mpack_port.h"
+#endif
 
 // The numbers left bare in this file (#4452) are the menus' layout: places and sizes on the DEFAULT_HUD_WIDTH x
 // DEFAULT_HUD_HEIGHT screen that StretchX/StretchY scale, font scales, CRGBA components and full alpha, and fade steps,
@@ -632,7 +647,12 @@ void CMenuManager::DrawBackground()
             }
         }
     }
+#if defined(PLATFORM_LINUX)
+    // a finger has no pointer: the PC's would stay where the last tap was
+    else if (DisplayTheMouse && !PortMenuTouchActive())
+#else
     else if (DisplayTheMouse)
+#endif
     {
         CFont::RenderFontBuffer();
         Int32 MouseTop = StretchY(MAP_WINDOW_TOP);
@@ -1181,6 +1201,12 @@ void CMenuManager::DrawStandardMenus(bool8 DrawingCurrentScreen)
                     break;
                 }
                 break;
+#if defined(PLATFORM_LINUX)
+            case MENUOPT_PORT_MOD_TOGGLE:
+                // the pack's staged state, as the other switches show theirs
+                pExtraString = TheText.Get(PortModsMenuRowOn(OptionLoop) ? "FEM_ON" : "FEM_OFF");
+                break;
+#endif
             }
 
             if (pMainString)
@@ -2353,6 +2379,35 @@ float CMenuManager::StretchY(float y)
 
 void CMenuManager::ProcessMenuOptions(int8 LeftRight, bool8 *GoBackOneMenu, bool8 EnterMenuOption)
 {
+#if defined(PLATFORM_LINUX)
+    switch (aScreens[CurrentScreen].m_aEntries[CurrentOption].m_nAction)
+    {
+    case MENUOPT_PORT_MOD_TOGGLE:
+        PortModsMenuToggle(CurrentOption);
+        return;
+    case MENUOPT_PORT_MOD_PAGE:
+        PortModsMenuNextPage();
+        return;
+    case MENUOPT_PORT_LAUNCHER_SETTINGS:
+        PortOpenLauncherSettings();
+        return;
+    case MENUOPT_PORT_MOD_APPLY:
+        // in the pause menu a game is in progress: its unsaved progress goes with the restart, so it asks twice
+        switch (PortModsMenuApply(!m_MainMenu))
+        {
+        case 0:
+            *GoBackOneMenu = true;
+            break;
+        case 2:
+            SwitchToNewScreen(SCR_QUITTING_TO_OS);
+            break;
+        case -1:
+            AudioEngine.ReportFrontendAudioEvent(AUDIO_EVENT_FRONTEND_ERROR, 0.0f, 1.0f);
+            break;
+        }
+        return;
+    }
+#endif
     if (ProcessPCMenuOptions(LeftRight, EnterMenuOption))
         return;
 
@@ -2370,6 +2425,10 @@ void CMenuManager::ProcessMenuOptions(int8 LeftRight, bool8 *GoBackOneMenu, bool
         break;
     case MENUOPT_ONOFF_WIDESCREEN:
         m_PrefsUseWideScreen = !m_PrefsUseWideScreen;
+#if defined(PLATFORM_LINUX)
+        // v1.0.0: LAYAR LEBAR acts at once (aspect, Hor+ FOV, HUD scale) and the launcher remembers it
+        PortWidescreenMenuToggled(m_PrefsUseWideScreen != 0);
+#endif
         SaveSettings();
         break;
     case MENUOPT_HUD_MODE:
@@ -2569,6 +2628,10 @@ void CMenuManager::CheckSliderMovement(int8 LeftRight)
 
 void CMenuManager::SwitchToNewScreen(int8 newCurrentScreen)
 {
+#if defined(PLATFORM_LINUX)
+    PortMenuTouchClear();
+    MouseInBounds = NO_SELECTION;
+#endif
     PreviousScreen = CurrentScreen;
     DisplayWarningScreenForUnboundControls = REDEFINE_ERROR_UNBOUND_OK;
     ResetHelperText();
@@ -2616,6 +2679,11 @@ void CMenuManager::SwitchToNewScreen(int8 newCurrentScreen)
 
     if (CurrentScreen == SCR_SAVEGAMELIST)
         CurrentOption = 9;
+#if defined(PLATFORM_LINUX)
+    // PENGATURAN MOD reads modloader/ and modloader.ini again each time it opens
+    if (CurrentScreen == SCR_PORT_MODS && PreviousScreen != SCR_PORT_MODS)
+        CurrentOption = PortModsMenuOpen();
+#endif
 
     if (PreviousScreen == SCR_AUDIO)
     {
@@ -2684,6 +2752,132 @@ void CMenuManager::ScrollRadioStations(Int8 direction)
     }
 }
 
+#if defined(PLATFORM_LINUX)
+// Within this many of the map's 640x448 units of the waypoint, a tap clears it instead of moving it: about a
+// fingertip on a phone (the blip sprite itself is about 8 units wide)
+#define PORT_MAP_WAYPOINT_TOUCH 12.0f
+
+static bool PortMapTapNearWaypoint(float x, float y, float blipX, float blipY)
+{
+    float dx = x - blipX, dy = y - blipY;
+    return dx * dx + dy * dy <= PORT_MAP_WAYPOINT_TOUCH * PORT_MAP_WAYPOINT_TOUCH;
+}
+
+// The map's pan and pinch from the touch overlay, in the map's 640x448 units. The map is the square
+// offset +- scale (CalculateMapLimits; CRadar draws a world point at offset + scale * radar). A pan moves the map
+// with the finger; a pinch scales by the span ratio, clamped to MAP_MIN_SCALE..MAP_MAX_SCALE, and keeps the map point
+// under the pinch's centre there: off' = c - (c - off) * s' / s. Then the map is kept over the whole window, as the
+// PC's scroll stops at its edges
+static void PortMapApplyGesture(float *offX, float *offY, float *scale, float panX, float panY, float zoom,
+                                float centreX, float centreY)
+{
+    *offX += panX * DEFAULT_HUD_WIDTH;
+    *offY += panY * DEFAULT_HUD_HEIGHT;
+    if (zoom > 0.0f && zoom != 1.0f)
+    {
+        float cx = centreX * DEFAULT_HUD_WIDTH, cy = centreY * DEFAULT_HUD_HEIGHT;
+        float s = *scale;
+        float next = s * zoom;
+        if (next < MAP_MIN_SCALE)
+            next = MAP_MIN_SCALE;
+        if (next > MAP_MAX_SCALE)
+            next = MAP_MAX_SCALE;
+        if (s > 0.0f)
+        {
+            *offX = cx - (cx - *offX) * next / s;
+            *offY = cy - (cy - *offY) * next / s;
+        }
+        *scale = next;
+    }
+    // the map's left edge (off - s) no further right than the window's left, its right edge (off + s) no further
+    // left than the window's right; the map is wider than the window at every scale (2 * 300 > 520)
+    float s = *scale;
+    float minX = MAP_WINDOW_RIGHT - s, maxX = MAP_WINDOW_LEFT + s;
+    float minY = MAP_WINDOW_BOTTOM - s, maxY = MAP_WINDOW_TOP + s;
+    if (*offX < minX)
+        *offX = minX;
+    if (*offX > maxX)
+        *offX = maxX;
+    if (*offY < minY)
+        *offY = minY;
+    if (*offY > maxY)
+        *offY = maxY;
+}
+
+// The map screen's tap (the touch overlay): the waypoint goes where the finger landed, or moves there, as a PC
+// player places it by moving the crosshair and pressing T. The map's 640x448 screen from the 0 to 1 tap, then the
+// world point that the map draws there: the map is a plain scale and offset of the world (no rotation in it), solved
+// from three points of CRadar's own forward transform so it follows the zoom and the pan as they are now. True when
+// it placed the waypoint
+static bool PortMapTapWaypoint(float tapX, float tapY)
+{
+    float x = tapX * DEFAULT_HUD_WIDTH, y = tapY * DEFAULT_HUD_HEIGHT;
+    if (x < MAP_WINDOW_LEFT || x > MAP_WINDOW_RIGHT || y < MAP_WINDOW_TOP || y > MAP_WINDOW_BOTTOM)
+        return false;  // the menu's own row or the borders
+    if (CTheScripts::HideAllFrontEndMapBlips || CTheScripts::bPlayerIsOffTheMap)
+        return false;
+
+    // a tap on (or next to) the waypoint there now clears it, as T on PC does with the crosshair on it
+    if (FrontEndMenuManager.m_field2c)
+    {
+        Int32 index = CRadar::GetActualBlipArrayIndex(FrontEndMenuManager.m_field2c);
+        if (index >= 0)
+        {
+            CVector2D blipRadar, blipScreen;
+            const CVector &blip = CRadar::ms_RadarTrace[index].position;
+            CRadar::TransformRealWorldPointToRadarSpace(blipRadar, CVector2D(blip.x, blip.y));
+            CRadar::TransformRadarPointToScreenSpace(blipScreen, blipRadar);
+            if (PortMapTapNearWaypoint(x, y, blipScreen.x, blipScreen.y))
+            {
+                CRadar::ClearBlip(FrontEndMenuManager.m_field2c);
+                FrontEndMenuManager.m_field2c = 0;
+                AudioEngine.ReportFrontendAudioEvent(AUDIO_EVENT_FRONTEND_BACK, 0.0f, 1.0f);
+                fprintf(stderr, "map: waypoint cleared (tap %.0f,%.0f of 640x448)\n", x, y);
+                return true;
+            }
+        }
+    }
+
+    CVector2D radarPt, origin, alongX, alongY;
+    const float step = 1000.0f;
+    CRadar::TransformRealWorldPointToRadarSpace(radarPt, CVector2D(0.0f, 0.0f));
+    CRadar::TransformRadarPointToScreenSpace(origin, radarPt);
+    CRadar::TransformRealWorldPointToRadarSpace(radarPt, CVector2D(step, 0.0f));
+    CRadar::TransformRadarPointToScreenSpace(alongX, radarPt);
+    CRadar::TransformRealWorldPointToRadarSpace(radarPt, CVector2D(0.0f, step));
+    CRadar::TransformRadarPointToScreenSpace(alongY, radarPt);
+    // screen = origin + A * world, A's columns the screen travel of a world unit along x and y
+    float a = (alongX.x - origin.x) / step, c = (alongX.y - origin.y) / step;
+    float b = (alongY.x - origin.x) / step, d = (alongY.y - origin.y) / step;
+    float det = a * d - b * c;
+    if (det > -1e-9f && det < 1e-9f)
+        return false;
+    float dx = x - origin.x, dy = y - origin.y;
+    float worldX = (d * dx - b * dy) / det;
+    float worldY = (a * dy - c * dx) / det;
+    if (worldX > RADAR_MAP_HALF_WIDTH)
+        worldX = RADAR_MAP_HALF_WIDTH;
+    if (worldX < -RADAR_MAP_HALF_WIDTH)
+        worldX = -RADAR_MAP_HALF_WIDTH;
+    if (worldY > RADAR_MAP_HALF_WIDTH)
+        worldY = RADAR_MAP_HALF_WIDTH;
+    if (worldY < -RADAR_MAP_HALF_WIDTH)
+        worldY = -RADAR_MAP_HALF_WIDTH;
+
+    // the crosshair follows, so TARGET (the pad's waypoint button) then clears this waypoint
+    FrontEndMenuManager.m_field70 = worldX;
+    FrontEndMenuManager.m_field74 = worldY;
+    if (FrontEndMenuManager.m_field2c)
+        CRadar::ClearBlip(FrontEndMenuManager.m_field2c);
+    AudioEngine.ReportFrontendAudioEvent(AUDIO_EVENT_FRONTEND_SELECT, 0.0f, 1.0f);
+    FrontEndMenuManager.m_field2c =
+        CRadar::SetCoordBlip(BLIPTYPE_COORDS, CVector(worldX, worldY, 0.0f), 0, BLIPDISPLAY_BLIPONLY, "CODEWAY");
+    CRadar::SetBlipSprite(FrontEndMenuManager.m_field2c, RADAR_SPRITE_WAYPOINT);
+    fprintf(stderr, "map: waypoint at %.1f %.1f (tap %.0f,%.0f of 640x448)\n", worldX, worldY, x, y);
+    return true;
+}
+#endif
+
 void CMenuManager::AdditionalOptionInput(bool8 *pGoUpMenu, bool8 *pGoDownMenu)
 {
     switch (CurrentScreen)
@@ -2715,6 +2909,29 @@ void CMenuManager::AdditionalOptionInput(bool8 *pGoUpMenu, bool8 *pGoDownMenu)
 
             if (m_field30 < 0)
             {
+#if defined(PLATFORM_LINUX)
+                {
+                    float tapX, tapY;
+                    if (PortTakeMapTap(&tapX, &tapY))
+                        PortMapTapWaypoint(tapX, tapY);
+                    float panX, panY, zoom, centreX, centreY;
+                    if (PortTakeMapGesture(&panX, &panY, &zoom, &centreX, &centreY))
+                    {
+                        PortMapApplyGesture(&MAP_OFFSET_X, &MAP_OFFSET_Y, &NEW_MAP_SCALE, panX, panY, zoom, centreX,
+                                            centreY);
+                        // the zoom code below works from these
+                        centre_pos_x = MAP_CENTRE_X - MAP_OFFSET_X;
+                        centre_pos_y = MAP_CENTRE_Y - MAP_OFFSET_Y;
+                        percentage_x = centre_pos_x / NEW_MAP_SCALE;
+                        percentage_y = centre_pos_y / NEW_MAP_SCALE;
+                        CalculateMapLimits(&map_limit_top, &map_limit_bottom, &map_limit_left, &map_limit_right);
+                    }
+                    // a finger moved the map, not the PC mouse: the cursor branch below would pull the crosshair to
+                    // the last place the menu was tapped
+                    if (PortMenuTouchActive())
+                        DisplayTheMouse = false;
+                }
+#endif
                 // the waypoint
                 if (CPad::GetPad(CurrentPadInUse)->ButtonCircleJustDown() ||
                     (CPad::GetPad(CurrentPadInUse)->GetRightMouseButtonJustDown() &&
@@ -3198,7 +3415,11 @@ void CMenuManager::ProcessFileActions()
             {
                 CFileMgr::SetDirMyDocuments();
                 sprintf(gString, "MPACK//MPACK%d//SCR.SCM", CGame::bMissionPackGame);
+#if defined(PLATFORM_LINUX)
+                s_native fid = CFileMgr::OpenFile(PortMissionPackPath(CGame::bMissionPackGame, "SCR.SCM"), "rb");
+#else
                 s_native fid = CFileMgr::OpenFile(gString, "rb");
+#endif
                 if (fid > 0)
                 {
                     CFileMgr::CloseFile(fid);

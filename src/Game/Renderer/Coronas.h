@@ -53,7 +53,11 @@ public:
 
 // libGTASA's DWARF name, from an anonymous enum inside CCoronas (a define here, as an enum constant would cost every
 // including unit a symbol)
+#if defined(PLATFORM_LINUX)
+#define MAX_NUM_CORONAS 256
+#else
 #define MAX_NUM_CORONAS 64
+#endif
 // The coronas' IDs are usually their owner's address; these two small ones are the sun's. The DWARF's names, from an
 // anonymous enum of Coronas.h (SPECIALCORONA_NONE to SPECIALCORONA_SUNMOON)
 #define SPECIALCORONA_SUNCORE 1

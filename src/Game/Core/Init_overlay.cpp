@@ -132,6 +132,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(GTA_PORT)
+extern "C" void PortLimitsApplyStreamingMemory(void);  // port/linux/platform/limits.cpp
+#endif
+
 // the HUD's sprites and their masks (Android's name and type). Defined ahead of the named constants below, which
 // libGTASA's DWARF has after it (WeaponFilenames at Init_overlay.cpp:1795, MIN_REAL_GROUND_DIST and
 // INIT_TARGET_ZM_CLOSE_IN at :3937 and :3939): cl 13 writes a unit's data in reverse definition order, so only then does
@@ -462,6 +466,11 @@ void ReadPlayerCoordsFile()
 
 bool CGame::Init2(const char *pDatFile)
 {
+#if defined(GTA_PORT)
+    // after the level load: its CStreaming::Init resets the streaming memory to the default
+    PortLimitsApplyStreamingMemory();
+#endif
+
     LoadingScreen("Loading the Game", "Add Particles", NULL);
 
     CTheZones::PostZoneCreation();
@@ -2267,6 +2276,9 @@ void CStreaming::ReadIniFile()
     }
 
     CFileMgr::CloseFile(fid);
+#if defined(PLATFORM_LINUX)
+    PortLimitsApplyStreamingMemory();
+#endif
 }
 
 // WeaponModelInfo.h here, ahead of the CWeaponInfo functions: the original's copy run has CWeaponModelInfo::SetWeaponInfo

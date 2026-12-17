@@ -1,3 +1,4 @@
+#include "play_policy.h"
 // Plugin loading, laid out as Ultimate ASI Loader lays out .asi loading (see
 // asi_loader.h): the game folder plus scripts/, plugins/ and update/, the
 // [GlobalSets] options of global.ini, and a plugin's InitializeASI export.
@@ -156,26 +157,27 @@ void CollectFolder(const std::string &folder, bool recursive, std::vector<std::s
 
 // Whether the file is an ELF shared library. A Windows .asi is a PE file: its
 // first two bytes are "MZ".
-bool IsElf(const std::string &path)
+const char *PluginError(const std::string &path)
 {
     FILE *file = fopen(path.c_str(), "rb");
-    if (!file)
-        return false;
-    unsigned char magic[4] = {0, 0, 0, 0};
-    size_t got = fread(magic, 1, sizeof(magic), file);
+    if (!file) return "cannot read plugin";
+    unsigned char header[20];
+    size_t size = fread(header, 1, sizeof(header), file);
     fclose(file);
-    return got == sizeof(magic) && magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F';
+#if defined(__arm__) || defined(__aarch64__)
+    const bool arm = true;
+#else
+    const bool arm = false;
+#endif
+    return PortPluginError(header, size, sizeof(void *) == 8, arm);
 }
 
-// Loads one plugin and calls its InitializeASI, as Ultimate ASI Loader does.
-// The handle stays open: the plugin's code is live for the whole session.
 bool LoadPlugin(const std::string &path, bool verbose)
 {
-    if (!IsElf(path)) {
-        fprintf(stderr, "asi: %s: a Windows (x86) plugin, skipped: arm64 cannot run it\n", path.c_str());
+    if (const char *why = PluginError(path)) {
+        fprintf(stderr, "asi: %s skipped: %s\n", path.c_str(), why);
         return false;
     }
-
     void *handle = dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
         fprintf(stderr, "asi: %s: %s\n", path.c_str(), dlerror());
@@ -192,7 +194,7 @@ bool LoadPlugin(const std::string &path, bool verbose)
     if (verbose)
         fprintf(stderr, "asi: %s: InitializeASI\n", path.c_str());
     initialize();
-    fprintf(stderr, "asi: %s loaded\n", path.c_str());
+    fprintf(stderr, "asi: %s loaded (native ELF%u)\n", path.c_str(), (unsigned)sizeof(void *) * 8);
     return true;
 }
 

@@ -95,7 +95,12 @@ class CEvent
 public:
     CEvent();
     virtual ~CEvent();  // vtable 0
+#if defined(PLATFORM_LINUX)
+    // v1.0.0: throw(), as CTask's: a full event pool gives NULL, not a constructor on NULL
+    static void *operator new(size_t nSize) throw();
+#else
     static void *operator new(size_t nSize);
+#endif
     static void operator delete(void *pVoid);
     void ForcePersistence(const bool b) { m_bIsPersistent = b; }
     virtual int GetEventType() const = 0;  // vtable 1

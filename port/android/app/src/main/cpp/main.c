@@ -6,7 +6,7 @@
  * game's stdout/stderr to logcat, and runs the Linux port's entry point
  * (port/linux/platform/osw_linux.cpp, gtasa_main).
  *
- * The game files are the player's own: /storage/emulated/0/GTA-SA must hold
+ * The game files are the player's own: /storage/emulated/0/gtaind (by default) must hold
  * models/, data/, audio/ ... (models/gta3.img and data/gta.dat are checked by
  * PortSelectDataDirectory). Nothing of the game ships in the APK.
  */
@@ -34,7 +34,7 @@
 #endif
 
 /* The folder the player copies the PC game into (GateActivity checks it too). */
-#define GAME_DIR "/storage/emulated/0/GTA-SA"
+#define GAME_DIR "/storage/emulated/0/gtaind"
 
 extern int gtasa_main(int argc, char **argv);
 
@@ -53,6 +53,18 @@ extern int PortFrameRate(void);
 
 /* A tap on the minimap, 0 to 1 across the screen (platform/osw_linux.cpp). */
 extern void PortRadarTap(float x, float y);
+
+/* The map screen and cutscenes (platform/osw_linux.cpp). The overlay is told of both through the
+ * pushed state bits (4 and 32); these answer the same question when asked. A tap on the map screen,
+ * 0 to 1 across the screen, places the waypoint there. */
+extern int PortIsMapScreenNow(void);
+extern int PortIsCutscene(void);
+extern void PortMapTap(float x, float y);
+
+/* A finger on the game's own menus (platform/menu_touch.h actions: 0 hover, 1 drag begin, 2 click, 3 release,
+ * 4 cancel), and the map screen's pan / pinch (platform/osw_linux.cpp), 0 to 1 across the screen. */
+extern void PortMenuPointer(int action, float x, float y);
+extern void PortMapGesture(float dx, float dy, float zoom, float cx, float cy);
 
 /* Mission retry/skip (platform/mission_tools.cpp). The failure dialog calls these. */
 extern void PortMissionRetry(void);
@@ -114,6 +126,45 @@ JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeRadarTap(
     PortRadarTap((float)x, (float)y);
 }
 
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeMapTap(JNIEnv *env, jclass clazz, jfloat x,
+                                                                              jfloat y)
+{
+    (void)env;
+    (void)clazz;
+    PortMapTap((float)x, (float)y);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeMenuPointer(JNIEnv *env, jclass clazz,
+                                                                                  jint action, jfloat x, jfloat y)
+{
+    (void)env;
+    (void)clazz;
+    PortMenuPointer((int)action, (float)x, (float)y);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeMapGesture(JNIEnv *env, jclass clazz,
+                                                                                 jfloat dx, jfloat dy, jfloat zoom,
+                                                                                 jfloat cx, jfloat cy)
+{
+    (void)env;
+    (void)clazz;
+    PortMapGesture((float)dx, (float)dy, (float)zoom, (float)cx, (float)cy);
+}
+
+JNIEXPORT jint JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeIsMapScreen(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortIsMapScreenNow();
+}
+
+JNIEXPORT jint JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeIsCutscene(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortIsCutscene();
+}
+
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativePadAxis(JNIEnv *env, jclass clazz, jint axis,
                                                                                jint value)
 {
@@ -128,6 +179,22 @@ JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativePadButton
     (void)env;
     (void)clazz;
     PortVirtualPadButton((int)button, down ? 1 : 0);
+}
+
+/* The overlay's shoulder buttons straight into the pad state the scripts read (src/Game/Core/Pad.cpp),
+   by the scripts' numbers: 4 L1, 5 L2, 6 R1, 7 R2; -1 lets every one go */
+extern void PortScriptPadSet(int button, int down);
+extern void PortScriptPadReleaseAll(void);
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeScriptPad(JNIEnv *env, jclass clazz, jint button,
+                                                                                 jboolean down)
+{
+    (void)env;
+    (void)clazz;
+    if (button < 0)
+        PortScriptPadReleaseAll();
+    else
+        PortScriptPadSet((int)button, down ? 1 : 0);
 }
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeCheat(JNIEnv *env, jclass clazz, jstring code)
@@ -175,6 +242,151 @@ JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeCoopTyping(JNI
     PortWindowLockFocus(typing ? 1 : 0);
 }
 
+/* v1.0.0 (platform/osw_linux.cpp, platform/cleo.cpp): the display cutout's safe insets (fractions of the surface), the
+ * in-game settings' LAYAR LEBAR and Auto Aim, and Madara's high jump (salto.cs, off at each start). */
+extern void PortJniSetSafeInsets(float left, float right, float top, float bottom);
+extern void PortJniRequestWidescreen(int on);
+extern void PortJniSetAutoAim(int on);
+extern int PortJniAutoAim(void);
+extern int PortMadaraJumpEnabled(void);
+extern void PortSetMadaraJumpEnabled(int on);
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetSafeInsets(JNIEnv *env, jclass clazz, jfloat left,
+                                                                               jfloat right, jfloat top, jfloat bottom)
+{
+    (void)env;
+    (void)clazz;
+    PortJniSetSafeInsets(left, right, top, bottom);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetWidescreen(JNIEnv *env, jclass clazz, jboolean on)
+{
+    (void)env;
+    (void)clazz;
+    PortJniRequestWidescreen(on ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetAutoAim(JNIEnv *env, jclass clazz, jboolean on)
+{
+    (void)env;
+    (void)clazz;
+    PortJniSetAutoAim(on ? 1 : 0);
+}
+
+JNIEXPORT jboolean JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeGetAutoAim(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortJniAutoAim() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetMadaraJump(JNIEnv *env, jclass clazz, jboolean on)
+{
+    (void)env;
+    (void)clazz;
+    PortSetMadaraJumpEnabled(on ? 1 : 0);
+}
+
+JNIEXPORT jboolean JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeGetMadaraJump(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortMadaraJumpEnabled() ? JNI_TRUE : JNI_FALSE;
+}
+
+/* v1.0.0 (v43): the in-game PENGATURAN LAUNCHER's Bayangan, Lalu Lintas and Gaya HUD, live (no restart):
+ * platform/shadow_quality.cpp, platform/perf_tuning.cpp (taken by the game's thread in osw_linux.cpp) and
+ * platform/gtaind_mods.cpp */
+extern void PortSetShadowQuality(int quality);
+extern void PortSetLowTraffic(int low);
+extern void PortSetHudAndroidStyle(int android);
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetShadowQuality(JNIEnv *env, jclass clazz,
+                                                                                  jint quality)
+{
+    (void)env;
+    (void)clazz;
+    PortSetShadowQuality((int)quality); /* 0 off, 1 low, 2 high */
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetLowTraffic(JNIEnv *env, jclass clazz, jboolean low)
+{
+    (void)env;
+    (void)clazz;
+    PortSetLowTraffic(low ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetHudStyle(JNIEnv *env, jclass clazz,
+                                                                             jboolean androidHud)
+{
+    (void)env;
+    (void)clazz;
+    PortSetHudAndroidStyle(androidHud ? 1 : 0);
+}
+
+/* Windows virtual keys for CLEO's 0AB0 (platform/cleo_input.cpp): held, tapped for some
+ * frames, or text typed key by key. */
+extern void PortCleoSetVirtualKey(int vk, int down);
+extern void PortCleoPulseVirtualKey(int vk, int frames);
+extern void PortCleoTypeVirtualText(const char *text);
+extern void PortCleoPulseKeys(const int *keys, int count, int frames);
+/* The mission pack that is running, 0 for the game itself (platform/cleo.cpp). */
+extern int PortMissionPackId(void);
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativePulseKeyCombo(JNIEnv *env, jclass clazz,
+                                                                                jintArray vks, jint frames)
+{
+    jint keys[8];
+    jsize count;
+
+    (void)clazz;
+    if (!vks)
+        return;
+    count = (*env)->GetArrayLength(env, vks);
+    if (count > 8)
+        count = 8;
+    (*env)->GetIntArrayRegion(env, vks, 0, count, keys);
+    PortCleoPulseKeys((const int *)keys, (int)count, (int)frames);
+}
+
+JNIEXPORT jint JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeMissionPackId(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortMissionPackId();
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetVirtualKey(JNIEnv *env, jclass clazz, jint vk,
+                                                                                jboolean down)
+{
+    (void)env;
+    (void)clazz;
+    PortCleoSetVirtualKey((int)vk, down ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativePulseVirtualKey(JNIEnv *env, jclass clazz, jint vk,
+                                                                                  jint frames)
+{
+    (void)env;
+    (void)clazz;
+    PortCleoPulseVirtualKey((int)vk, (int)frames);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeTypeVirtualText(JNIEnv *env, jclass clazz,
+                                                                                  jstring text)
+{
+    const char *chars;
+
+    (void)clazz;
+    if (!text)
+        return;
+    chars = (*env)->GetStringUTFChars(env, text, NULL);
+    if (chars) {
+        PortCleoTypeVirtualText(chars);
+        (*env)->ReleaseStringUTFChars(env, text, chars);
+    }
+}
+
 /* ---- the game's stdout/stderr into logcat and a file --------------------- */
 
 /* The same output, in the player's game folder: the launcher's Copy log action
@@ -212,7 +424,18 @@ void PortLogDirect(const char *text, int length)
         }
         fsync(fileno(port_log));
     }
-    if (write(STDERR_FILENO, text, (size_t)length) < 0) {
+    /* not stderr: its pipe's reader writes port.log too, which doubled every line there */
+    __android_log_write(ANDROID_LOG_ERROR, LOG_TAG, text);
+}
+
+/* A line of the port's own logs (port_log.h), written by the calling thread: it is in the file before the caller goes
+ * on, where a line in the pipe dies with a crashing process. No fsync: the kernel keeps what was written. */
+void PortLogLine(const char *text, int length)
+{
+    __android_log_write(ANDROID_LOG_INFO, LOG_TAG, text);
+    if (port_log) {
+        if (write(fileno(port_log), text, (size_t)length) < 0) {
+        }
     }
 }
 
@@ -336,7 +559,7 @@ static void choose_user_folder(const char *game_dir, const char *internal, char 
     if (internal && *internal)
         snprintf(user, size, "%s/user", internal);
     else
-        snprintf(user, size, "/data/data/mu.alma.gtasa.port/files/user");
+        snprintf(user, size, "/data/data/mu.alma.gtasa.gtaind/files/user");
 }
 
 /* The launcher's settings (GateActivity writes launcher.conf into the app's files
@@ -361,6 +584,33 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
     unsetenv("GTASA_PORT_COOP_PORT");
     unsetenv("GTASA_PORT_COOP_ONLINE");
     unsetenv("GTASA_PORT_COOP_ROOM");
+    unsetenv("GTASA_PORT_IMFX");
+    unsetenv("GTASA_PORT_RADARRECT");
+    unsetenv("GTASA_PORT_DRIVERVIEW");
+    unsetenv("GTASA_PORT_WIDESCREEN");
+    unsetenv("GTASA_PORT_MISSION_RETRY");
+    unsetenv("GTASA_PORT_DEVICE_TIER_MB");
+    /* Phase 7D: the GRAPHICS performance knobs (port/linux/platform/perf_tuning.cpp) */
+    unsetenv("GTASA_PORT_GFX_PRESET");
+    unsetenv("GTASA_PORT_POSTFX");
+    unsetenv("GTASA_PORT_PLANTS");
+    unsetenv("GTASA_PORT_REFLECTIONS");
+    unsetenv("GTASA_PORT_DRAW_DIST");
+    unsetenv("GTASA_PORT_TRAFFIC");
+    unsetenv("GTASA_PORT_TEX_CAP");
+    unsetenv("GTASA_PORT_ATC");
+    unsetenv("GTASA_PORT_FADE_RESYNC");
+    /* Phase 7E: the streaming budget when limit_adjuster.ini can't be written (limits.cpp), the HUD style (gtaind_mods.cpp)
+       and the cheap colour filter with Post-FX off (perf_tuning.cpp) */
+    unsetenv("GTASA_PORT_STREAMING_MB");
+    unsetenv("GTASA_PORT_STREAMING_OVERRIDE");
+    unsetenv("GTASA_PORT_HUD_STYLE");
+    unsetenv("GTASA_PORT_COLORFILTER");
+    /* Phase 7H: SpeedFX, off unless speedfx=1 (perf_tuning.cpp) */
+    unsetenv("GTASA_PORT_SPEEDFX");
+    unsetenv("GTASA_PORT_OCCLUSION");
+    /* v1.0.0: Auto Aim, on unless auto_aim=0 (osw_linux.cpp's PortAutoAimEnabled) */
+    unsetenv("GTASA_PORT_AUTO_AIM");
 
     snprintf(path, sizeof(path), "%s/launcher.conf", internal);
     file = fopen(path, "r");
@@ -409,8 +659,79 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
             setenv("GTASA_PORT_COOP_ONLINE", value, 1);
         else if (!strcmp(key, "coop_room") && *value)
             setenv("GTASA_PORT_COOP_ROOM", value, 1);
+        else if (!strcmp(key, "imfx"))
+            setenv("GTASA_PORT_IMFX", value, 1);
+        else if (!strcmp(key, "radarrect"))
+            setenv("GTASA_PORT_RADARRECT", value, 1);
+        else if (!strcmp(key, "driverview"))
+            setenv("GTASA_PORT_DRIVERVIEW", value, 1);
+        else if (!strcmp(key, "widescreen"))
+            setenv("GTASA_PORT_WIDESCREEN", value, 1);
+        else if (!strcmp(key, "mission_retry"))
+            setenv("GTASA_PORT_MISSION_RETRY", value, 1);
+        else if (!strcmp(key, "device_tier"))
+            setenv("GTASA_PORT_DEVICE_TIER_MB", value, 1);
+        else if (!strcmp(key, "gfx_preset") && *value)
+            setenv("GTASA_PORT_GFX_PRESET", value, 1);
+        else if (!strcmp(key, "postfx") && *value)
+            setenv("GTASA_PORT_POSTFX", value, 1);
+        else if (!strcmp(key, "plants") && *value)
+            setenv("GTASA_PORT_PLANTS", value, 1);
+        else if (!strcmp(key, "reflections") && *value)
+            setenv("GTASA_PORT_REFLECTIONS", value, 1);
+        else if (!strcmp(key, "draw_dist") && *value)
+            setenv("GTASA_PORT_DRAW_DIST", value, 1);
+        else if (!strcmp(key, "speedfx") && *value)
+            setenv("GTASA_PORT_SPEEDFX", value, 1);
+        else if (!strcmp(key, "occlusion") && *value)
+            setenv("GTASA_PORT_OCCLUSION", value, 1);
+        else if (!strcmp(key, "traffic") && *value)
+            setenv("GTASA_PORT_TRAFFIC", value, 1);
+        else if (!strcmp(key, "tex_cap") && *value)
+            setenv("GTASA_PORT_TEX_CAP", value, 1);
+        else if (!strcmp(key, "atc") && *value)
+            setenv("GTASA_PORT_ATC", value, 1);
+        else if (!strcmp(key, "fade_resync") && *value)
+            setenv("GTASA_PORT_FADE_RESYNC", value, 1);
+        else if (!strcmp(key, "streaming_mb") && *value)
+            setenv("GTASA_PORT_STREAMING_MB", value, 1);
+        else if (!strcmp(key, "streaming_override") && *value)
+            setenv("GTASA_PORT_STREAMING_OVERRIDE", value, 1);
+        else if (!strcmp(key, "hud_style") && *value)
+            setenv("GTASA_PORT_HUD_STYLE", value, 1);
+        else if (!strcmp(key, "colorfilter") && *value)
+            setenv("GTASA_PORT_COLORFILTER", value, 1);
+        else if (!strcmp(key, "auto_aim") && *value)
+            setenv("GTASA_PORT_AUTO_AIM", value, 1);
     }
     fclose(file);
+
+    /* Phase 7H: the launcher writes launcher.conf afresh at every PLAY, so the two debug switches it has no control
+       for are also read from port_debug.conf in the game folder (speedfx=1, occlusion=0), which the player writes */
+    if (game_dir[0]) {
+        snprintf(path, sizeof(path), "%s/port_debug.conf", game_dir);
+        file = fopen(path, "r");
+        if (file) {
+            while (fgets(line, sizeof(line), file)) {
+                char *equals = strchr(line, '=');
+                char *value;
+                size_t length;
+                if (!equals)
+                    continue;
+                *equals = 0;
+                value = equals + 1;
+                length = strlen(value);
+                while (length > 0 && (value[length - 1] == '\n' || value[length - 1] == '\r' ||
+                                      value[length - 1] == ' '))
+                    value[--length] = 0;
+                if (!strcmp(line, "speedfx") && *value)
+                    setenv("GTASA_PORT_SPEEDFX", value, 1);
+                else if (!strcmp(line, "occlusion") && *value)
+                    setenv("GTASA_PORT_OCCLUSION", value, 1);
+            }
+            fclose(file);
+        }
+    }
 }
 
 int main(int argc, char **argv)
@@ -437,7 +758,7 @@ int main(int argc, char **argv)
         read_launcher_conf(internal, game, sizeof(game));
         snprintf(user, sizeof(user), "%s/user", internal);
     } else {
-        snprintf(user, sizeof(user), "/data/data/mu.alma.gtasa.port/files/user");
+        snprintf(user, sizeof(user), "/data/data/mu.alma.gtasa.gtaind/files/user");
     }
     mkdir(user, 0770);
 
@@ -493,4 +814,44 @@ int main(int argc, char **argv)
 
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "gtasa_main returned %d", result);
     return result;
+}
+
+extern void PortTrimMemory(int level);
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeTrimMemory(JNIEnv *env, jclass cls, jint level)
+{
+    (void)env;
+    (void)cls;
+    PortTrimMemory(level);
+}
+
+extern void PortExternalMouseMotion(int dx, int dy);
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeExternalMouseMotion(JNIEnv *env, jclass cls, jint dx, jint dy)
+{
+    (void)env;
+    (void)cls;
+    PortExternalMouseMotion(dx, dy);
+}
+
+extern void PortExternalMouseButton(int mask);
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeExternalMouseButton(JNIEnv *env, jclass cls, jint mask)
+{
+    (void)env;
+    (void)cls;
+    PortExternalMouseButton(mask);
+}
+
+extern void PortExternalMouseWheel(int wheel);
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeExternalMouseWheel(JNIEnv *env, jclass cls, jint wheel)
+{
+    (void)env;
+    (void)cls;
+    PortExternalMouseWheel(wheel);
+}
+
+extern void PortPhysicalLook(int percent, int flags);
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativePhysicalLook(JNIEnv *env, jclass cls, jint percent, jint flags)
+{
+    (void)env;
+    (void)cls;
+    PortPhysicalLook(percent, flags);
 }

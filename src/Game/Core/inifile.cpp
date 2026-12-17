@@ -4,6 +4,10 @@
 #include "../Control/carctrl.h"
 #include "../Peds/population.h"
 #include <stdio.h>
+#if defined(PLATFORM_LINUX)
+extern "C" int PortPerfMaxCars(int wanted);  // port/linux/platform/perf_tuning.cpp
+extern "C" int PortPerfMaxPeds(int wanted);
+#endif
 
 float CIniFile::PedNumberMultiplier = 1.0f;
 float CIniFile::CarNumberMultiplier = 1.0f;
@@ -38,7 +42,14 @@ void CIniFile::LoadIniFile()
         CFileMgr::CloseFile(fid);
     }
 
+#if defined(PLATFORM_LINUX)
+    // Phase 7D: the launcher's Traffic LOW (perf_tuning.cpp) caps them at 12 and 8
+    CPopulation::MaxNumberOfPedsInUse = PortPerfMaxPeds(25);
+
+    CCarCtrl::MaxNumberOfCarsInUse = PortPerfMaxCars(12);
+#else
     CPopulation::MaxNumberOfPedsInUse = 25;
 
     CCarCtrl::MaxNumberOfCarsInUse = 12;
+#endif
 }

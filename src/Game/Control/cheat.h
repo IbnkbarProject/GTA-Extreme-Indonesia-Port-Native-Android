@@ -66,6 +66,11 @@ protected:
     static CheatFunction m_aCheatFunctions[92];
 
 public:
+#if defined(PLATFORM_LINUX)
+    // CLEO scripts read and write these at the PC's 0x969130 and 0x969110 (port/linux/platform/pc_compat_game.cpp)
+    static bool8 *PortCheatsActive() { return m_aCheatsActive; }
+    static char *PortCheatString() { return m_CheatString; }
+#endif
     static bool8 IsCheatActive(uint32 ch) { return m_aCheatsActive[ch]; }
     static bool IsPopulationCheatActive();
     static bool8 IsRecruitCheatActive();

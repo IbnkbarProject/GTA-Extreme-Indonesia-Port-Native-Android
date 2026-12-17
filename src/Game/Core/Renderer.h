@@ -13,10 +13,24 @@ struct EntityInfo;
 
 // the render lists' sizes (ms_aVisibleEntityPtrs, ms_aVisibleLodPtrs, ms_aVisibleSuperLodPtrs and
 // ms_aInVisibleEntityPtrs, the off-screen entities whose pre-render effects still run)
+#if defined(PLATFORM_LINUX)
+// GTA IND's dense modded areas (BSOR trees, Jefferson, Downtown) on a wide screen: twice PC's, and
+// AddEntityToRenderList checks the bounds, which PC's never did
+#define MAX_VISIBLE_ENTITY_PTRS 3000
+#define MAX_VISIBLE_LOD_PTRS 3000
+// the two LOD lists' own storage on the port (Renderer.cpp's GetLodRenderListBase)
+#define PORT_LOD_LIST_SIZE 4096
+#else
 #define MAX_VISIBLE_ENTITY_PTRS 1000  // real name unknown
 #define MAX_VISIBLE_LOD_PTRS 1000  // real name unknown
+#endif
+#if defined(PLATFORM_LINUX)
+#define MAX_VISIBLE_SUPERLOD_PTRS 100
+#define MAX_INVISIBLE_ENTITY_PTRS 300
+#else
 #define MAX_VISIBLE_SUPERLOD_PTRS 50  // real name unknown
 #define MAX_INVISIBLE_ENTITY_PTRS 150  // real name unknown
+#endif
 
 class CRenderer
 {
@@ -92,6 +106,21 @@ protected:
     static void ScanSectorList_ListModelsVisible(Int32 BlockX, Int32 BlockY);
     static void ScanBigBuildingList(Int32 BlockX, Int32 BlockY);
     static EntityInfo *GetLodRenderListBase();
+#if defined(PLATFORM_LINUX)
+public:
+    // for the port's [perf] line: the peaks a frame since the last call, and what a full list dropped
+    struct PortRenderStats
+    {
+        int32 peakEntities;
+        int32 peakLods;
+        int32 peakLodList;
+        uint32 dropped;
+        uint32 occludedBuildings;  // occlusion tests that hid a building
+    };
+    static void PortTakeRenderStats(PortRenderStats *out);
+
+protected:
+#endif
     static EntityInfo *GetLodDontRenderListBase();
     static void ResetLodRenderLists();
     static void AddToLodRenderList(CEntity *pEntity, float dist);

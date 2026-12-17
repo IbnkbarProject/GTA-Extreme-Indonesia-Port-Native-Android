@@ -1,7 +1,10 @@
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "RQES2.h"
 #include "../../../../OSWrapper/OS_BASE/OS/OSSystem.h"
+
+extern "C" void PortPerfSetGpuCompressedDxt(bool has);  // port/linux/platform/perf_tuning.cpp
 
 const char *rqVendor;
 const char *rqRenderer;
@@ -34,6 +37,21 @@ void RQ_Command_rqInit(char *&qData)
 
     if (strstr(extensions, "GL_AMD_compressed_ATC_texture"))
         RQCaps[RQC_ATC] = true;
+
+    // Phase 7D: GTASA_PORT_ATC=0 takes the DXT textures through the CPU's decode to RGBA (wrapped_glCompressedTexImage2D)
+    // instead of the DXT-to-ATC conversion, Adreno's only texture path that MuMu and desktop GPUs don't run: an A/B for
+    // the phone's see-through cars (more memory and a slower load; RGBA is what the GPU then samples)
+    {
+        const char *atc = getenv("GTASA_PORT_ATC");
+        if (atc && strcmp(atc, "0") == 0 && !RQCaps[RQC_DXT])
+            RQCaps[RQC_ATC] = false;
+    }
+    fputs(RQCaps[RQC_DXT] ? "[render] textures: DXT uploaded as they are\n"
+                : RQCaps[RQC_ATC] ? "[render] textures: DXT converted to ATC (GTASA_PORT_ATC=0 decodes them instead)\n"
+                                  : "[render] textures: DXT decoded on the CPU to 16-bit 565 / 5551 / 4444 (DXT1 / "
+                                    "DXT1 with alpha / DXT3 and DXT5)\n", stderr);
+    // Phase 7E: balanced's automatic 512 cap on such a GPU (Mali, PowerVR; perf_tuning.cpp)
+    PortPerfSetGpuCompressedDxt(RQCaps[RQC_DXT] || RQCaps[RQC_ATC]);
 
     if (strstr(extensions, "GL_IMG_texture_compression_pvrtc"))
         RQCaps[RQC_PVR] = true;

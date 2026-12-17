@@ -35,7 +35,11 @@ CBuilding::CBuilding()
     SetUsesCollision(true);
 }
 
+#if defined(PLATFORM_LINUX)
+void *CBuilding::operator new(size_t nSize) throw()
+#else
 void *CBuilding::operator new(size_t nSize)
+#endif
 {
     return CPools::GetBuildingPool().New();
 }

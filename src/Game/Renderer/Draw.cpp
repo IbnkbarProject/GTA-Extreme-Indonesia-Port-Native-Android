@@ -2,6 +2,10 @@
 // the original's file works out Camera.h's constants at startup (8546d0, #383)
 #include "../Core/Camera.h"
 #include "../FrontEnd/Frontend.h"
+#if defined(PLATFORM_LINUX)
+#include "../skeleton/skeleton.h"
+#include "../../../port/linux/platform/gtaind_mods.h"
+#endif
 
 int32 CDraw::Drawn;
 int32 CDraw::NotDrawn;
@@ -44,6 +48,13 @@ float CDraw::CalculateAspectRatio()
         else
             ms_fAspectRatio = DEFAULT_ASPECTRATIO;
     }
+
+#if defined(PLATFORM_LINUX)
+    // the screen's own shape (or the ini's ForceAspectRatio): a phone's is wider than 16:9. v1.0.0: only with the
+    // Display menu's LAYAR LEBAR on too, so switching it off gives the game's own 4:3 (5:4 in a cutscene) again
+    if (PortWidescreenActive(FrontEndMenuManager.m_PrefsUseWideScreen != 0) && RsGlobal.screenHeight > 0)
+        ms_fAspectRatio = PortAspectRatio((float)RsGlobal.screenWidth, (float)RsGlobal.screenHeight);
+#endif
 
     return ms_fAspectRatio;
 }

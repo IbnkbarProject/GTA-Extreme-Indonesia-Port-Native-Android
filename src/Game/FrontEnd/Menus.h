@@ -52,6 +52,10 @@ enum
     SCR_PAUSEMENU,
     SCR_MAIN,
     SCR_QUITTING_TO_OS,
+#if defined(PLATFORM_LINUX)
+    // the port's PENGATURAN MOD (port/linux/platform/port_mods_menu.cpp), reached from SCR_OPTIONS
+    SCR_PORT_MODS,
+#endif
 };
 
 // a menu screen's entries, and the length of a screen's title and an entry's GXT key (JumpToGenericMessageScreen
@@ -155,6 +159,14 @@ enum
     MENUOPT_PLAY_MODE,
     MENUOPT_ONOFF_MP3_MEDIA_SCAN,
     MENUOPT_ONOFF_GALLERY,
+#if defined(PLATFORM_LINUX)
+    // PENGATURAN MOD's rows: a pack on or off, the next page of packs, and apply (write modloader.ini, restart)
+    MENUOPT_PORT_MOD_TOGGLE,
+    MENUOPT_PORT_MOD_PAGE,
+    MENUOPT_PORT_MOD_APPLY,
+    // v1.0.0: PENGATURAN LAUNCHER, the launcher's settings over the game (GameActivity, message 0x8004)
+    MENUOPT_PORT_LAUNCHER_SETTINGS,
+#endif
 };
 
 // what a menu entry shows (sMenuEntry's m_nTextType): Android's up to the slots. PC has no SLOTAUTO and CP slots,
@@ -177,3 +189,19 @@ enum
 };
 
 extern "C" sMenuScreen aScreens[];
+
+#if defined(PLATFORM_LINUX)
+// PENGATURAN MOD (port/linux/platform/port_mods_menu.cpp). Rows 0-7 are a page of packs, then the next-page row,
+// apply and back. Open fills the screen from the disk and returns the entry to select; Apply returns 0 when nothing
+// changed (go back), 1 when it now asks for a second press (a game is in progress), 2 when modloader.ini is written
+// and the launcher asked to start the game again (quit), -1 when writing failed
+#define PORT_MODS_ROWS 8
+int PortModsMenuOpen();
+bool PortModsMenuRowOn(int entry);
+void PortModsMenuToggle(int entry);
+void PortModsMenuNextPage();
+int PortModsMenuApply(bool gameInProgress);
+void PortModsMenuTexts();
+// v1.0.0: PENGATURAN LAUNCHER asks the Android overlay for its settings dialog (port_mods_menu.cpp)
+void PortOpenLauncherSettings();
+#endif

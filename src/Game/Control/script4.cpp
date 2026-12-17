@@ -10,6 +10,12 @@
 #include "../Animation/AnimBlendAssociation.h"
 #include "../Animation/RpAnimBlend.h"
 #include "../Audio/AudioEngine.h"
+#if defined(PLATFORM_LINUX)
+// Phase 7G (port/linux/platform/osw_linux.cpp): a script's mission audio, for the touch overlay's phone button (the
+// cellphone's ring is mission audio 23000, loaded 7 times by GTA IND v7.1's main.scm)
+extern "C" void PortNoteMissionAudioLoad(int slot, int sound);
+extern "C" void PortNoteMissionAudioPlay(int slot);
+#endif
 #include "../Buildings/Building.h"
 #include "../Collision/ColModel.h"
 #include "../Core/Entity.h"
@@ -1818,6 +1824,9 @@ Int8 CRunningScript::ProcessCommands900To999(Int32 CurrCommand)
     case COMMAND_LOAD_MISSION_AUDIO:
         CollectParameters(2);
         AudioEngine.PreloadMissionAudio(ScriptParams[0] - 1, ScriptParams[1]);
+#if defined(PLATFORM_LINUX)
+        PortNoteMissionAudioLoad(ScriptParams[0] - 1, ScriptParams[1]);
+#endif
         return 0;
     case COMMAND_HAS_MISSION_AUDIO_LOADED:
         CollectParameters(1);
@@ -1830,6 +1839,9 @@ Int8 CRunningScript::ProcessCommands900To999(Int32 CurrCommand)
     case COMMAND_PLAY_MISSION_AUDIO:
         CollectParameters(1);
         AudioEngine.PlayLoadedMissionAudio(ScriptParams[0] - 1);
+#if defined(PLATFORM_LINUX)
+        PortNoteMissionAudioPlay(ScriptParams[0] - 1);
+#endif
         return 0;
     case COMMAND_HAS_MISSION_AUDIO_FINISHED:
         CollectParameters(1);

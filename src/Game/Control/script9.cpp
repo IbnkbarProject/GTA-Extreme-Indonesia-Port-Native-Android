@@ -1154,6 +1154,9 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         ActualIndex = CTheScripts::GetActualScriptThingIndex(FXSystemIndex, SCRIPT_THING_EFFECT_SYSTEM);
 
         pPed = CPools::GetPedPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        if (!pPed) { ScriptParams[0] = -1; StoreParameters(1); return 0; }
+#endif
 
         NewX = *(float *)&ScriptParams[1];
         NewY = *(float *)&ScriptParams[2];
@@ -1173,7 +1176,11 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         {
             pPed->CreateRwObject();
         }
+#if defined(PLATFORM_LINUX)
+        RwMatrix *pParentMat = pPed->GetRwObject() ? pPed->GetRwMatrix() : NULL;
+#else
         RwMatrix *pParentMat = pPed->GetRwMatrix();
+#endif
 
         if (pParentMat)
         {
@@ -1212,6 +1219,9 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         ActualIndex = CTheScripts::GetActualScriptThingIndex(FXSystemIndex, SCRIPT_THING_EFFECT_SYSTEM);
 
         pPed = CPools::GetPedPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        if (!pPed) { ScriptParams[0] = -1; StoreParameters(1); return 0; }
+#endif
 
         NewX = *(float *)&ScriptParams[1];
         NewY = *(float *)&ScriptParams[2];
@@ -1235,7 +1245,11 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         {
             pPed->CreateRwObject();
         }
+#if defined(PLATFORM_LINUX)
+        RwMatrix *pParentMat = pPed->GetRwObject() ? pPed->GetRwMatrix() : NULL;
+#else
         RwMatrix *pParentMat = pPed->GetRwMatrix();
+#endif
 
         if (pParentMat)
         {
@@ -1273,6 +1287,9 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         ActualIndex = CTheScripts::GetActualScriptThingIndex(FXSystemIndex, SCRIPT_THING_EFFECT_SYSTEM);
 
         pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        if (!pVehicle) { ScriptParams[0] = -1; StoreParameters(1); return 0; }
+#endif
 
         NewX = *(float *)&ScriptParams[1];
         NewY = *(float *)&ScriptParams[2];
@@ -1292,7 +1309,11 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         {
             pVehicle->CreateRwObject();
         }
+#if defined(PLATFORM_LINUX)
+        RwMatrix *pParentMat = pVehicle->GetRwObject() ? pVehicle->GetRwMatrix() : NULL;
+#else
         RwMatrix *pParentMat = pVehicle->GetRwMatrix();
+#endif
 
         if (pParentMat)
         {
@@ -1331,6 +1352,9 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         ActualIndex = CTheScripts::GetActualScriptThingIndex(FXSystemIndex, SCRIPT_THING_EFFECT_SYSTEM);
 
         pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        if (!pVehicle) { ScriptParams[0] = -1; StoreParameters(1); return 0; }
+#endif
 
         NewX = *(float *)&ScriptParams[1];
         NewY = *(float *)&ScriptParams[2];
@@ -1354,7 +1378,11 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         {
             pVehicle->CreateRwObject();
         }
+#if defined(PLATFORM_LINUX)
+        RwMatrix *pParentMat = pVehicle->GetRwObject() ? pVehicle->GetRwMatrix() : NULL;
+#else
         RwMatrix *pParentMat = pVehicle->GetRwMatrix();
+#endif
 
         if (pParentMat)
         {
@@ -1392,6 +1420,9 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         ActualIndex = CTheScripts::GetActualScriptThingIndex(FXSystemIndex, SCRIPT_THING_EFFECT_SYSTEM);
 
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        if (!pObj) { ScriptParams[0] = -1; StoreParameters(1); return 0; }
+#endif
 
         NewX = *(float *)&ScriptParams[1];
         NewY = *(float *)&ScriptParams[2];
@@ -1411,7 +1442,11 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         {
             pObj->CreateRwObject();
         }
+#if defined(PLATFORM_LINUX)
+        RwMatrix *pParentMat = pObj->GetRwObject() ? pObj->GetRwMatrix() : NULL;
+#else
         RwMatrix *pParentMat = pObj->GetRwMatrix();
+#endif
 
         if (pParentMat)
         {
@@ -1450,6 +1485,9 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         ActualIndex = CTheScripts::GetActualScriptThingIndex(FXSystemIndex, SCRIPT_THING_EFFECT_SYSTEM);
 
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+        if (!pObj) { ScriptParams[0] = -1; StoreParameters(1); return 0; }
+#endif
 
         NewX = *(float *)&ScriptParams[1];
         NewY = *(float *)&ScriptParams[2];
@@ -1473,7 +1511,11 @@ Int8 CRunningScript::ProcessCommands1600To1699(Int32 CurrCommand)
         {
             pObj->CreateRwObject();
         }
+#if defined(PLATFORM_LINUX)
+        RwMatrix *pParentMat = pObj->GetRwObject() ? pObj->GetRwMatrix() : NULL;
+#else
         RwMatrix *pParentMat = pObj->GetRwMatrix();
+#endif
 
         if (pParentMat)
         {

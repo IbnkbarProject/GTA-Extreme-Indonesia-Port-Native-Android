@@ -1,0 +1,887 @@
+// What the PC 1.0 bridge (pc_compat_bridge.cpp) reaches in the game: the PC
+// globals, struct fields and functions that GTA Extreme Indonesia v7.1's CLEO
+// scripts and DYOM's scr.scm use. Every address and offset below was checked
+// against the original gta_sa.exe 1.0 US (xrefs, bytes) and src/'s headers
+// (HANDOFF.md, Phase 4); nothing else is mapped, and an access anywhere else
+// is logged as unmapped.
+#include "pc_compat_game.h"
+
+#include "limits.h"
+#include "pc_compat_bridge.h"
+
+#include "Animation/AnimBlendClumpData.h"
+#include "Control/cheat.h"
+#include "Control/script.h"
+#include "Core/Physical.h"
+#include "Core/Pools.h"
+#include "Vehicles/Heli.h"  // the vehicle pool's slot size on 32-bit targets (Pools.h: CPool<CVehicle, CHeli>)
+#include "Core/Timer.h"
+#include "Core/World.h"
+#include "Core/player.h"
+#include "FrontEnd/Frontend.h"
+#include "FrontEnd/hud.h"
+#include "ModelInfo/VehicleModelInfo.h"
+#include "Objects/CutsceneObject.h"
+#include "Objects/Object.h"
+#include "Peds/Ped.h"
+#include "Peds/copped.h"
+#include "Renderer/font.h"
+#include "Renderer/Streaming.h"
+#include "RwStuff/handy.h"
+#include "Text/text.h"
+#include "Vehicles/Automobile.h"
+#include "Vehicles/Vehicle.h"
+
+#include <rphanim.h>
+
+#include <stdio.h>
+#include <string.h>
+
+#include <map>
+#include <string>
+
+extern "C" int PortCleoScriptAlive(CRunningScript *script);
+extern "C" int PortCleoScriptCode(CRunningScript *script, UInt8 **base, UInt32 *size);
+Int32 *PortTrainConfigs(Int32 *pCount);  // Train.cpp
+
+namespace {
+
+// ---- the PC's sizes (CPools::Initialise and the pools' constructors) --------
+
+const uint32_t kPcPedSize = 0x7C4;      // 5503F0: imul 0x7c4, 140 slots
+const uint32_t kPcVehicleSize = 0xA18;  // 5504C0: imul 0xa18, 110 slots
+const uint32_t kPcObjectSize = 0x19C;   // 550640: imul 0x19c, 350 slots
+const uint32_t kPcPoolSize = 0x14;      // operator new(0x14) for each CPool
+const uint32_t kPcScriptSize = 0xE0;    // CRunningScript (Arch64Serialize.h static_assert)
+const uint32_t kPcFrameDataSize = 0x18; // AnimBlendFrameData: flags, RwV3d, a pointer, the bone tag
+
+int kPed = -1, kVehicle = -1, kObject = -1;
+int kScript = -1, kPool = -1, kPoolFlags = -1;
+int kClump = -1, kHierarchy = -1, kMatrices = -1, kFrame = -1;
+
+bool InPool(const CEntity *entity)
+{
+    if (!entity)
+        return false;
+    if (entity->GetIsTypePed())
+        return CPools::GetPedPool().IsValidPtr((CPed *)entity);
+    if (entity->GetIsTypeVehicle())
+        return CPools::GetVehiclePool().IsValidPtr((CVehicle *)entity);
+    if (entity->GetIsTypeObject())
+        return CPools::GetObjectPool().IsValidPtr((CObject *)entity);
+    return false;
+}
+
+// a CEntity * as a script sees it: its pool slot's address
+uint32_t EntityAddress(CEntity *entity)
+{
+    if (!entity)
+        return 0;
+    if (entity->GetIsTypePed())
+        return PcBridgePoolAddress(PCB_POOL_PED, entity);
+    if (entity->GetIsTypeVehicle())
+        return PcBridgePoolAddress(PCB_POOL_VEHICLE, entity);
+    if (entity->GetIsTypeObject())
+        return PcBridgePoolAddress(PCB_POOL_OBJECT, entity);
+    return 0;
+}
+
+RpClump *ClumpOf(const CEntity *entity)
+{
+    RwObject *object = entity ? entity->m_pRwObject : NULL;
+    return object && RwObjectGetType(object) == rpCLUMP ? (RpClump *)object : NULL;
+}
+
+RpHAnimHierarchy *HierarchyOf(const CEntity *entity)
+{
+    RpClump *clump = ClumpOf(entity);
+    return clump ? GetAnimHierarchyFromSkinClump(clump) : NULL;
+}
+
+void StoreFloat(uint32_t *value, float f)
+{
+    memcpy(value, &f, 4);
+}
+
+float LoadFloat(uint32_t value)
+{
+    float f;
+    memcpy(&f, &value, 4);
+    return f;
+}
+
+// copies size bytes of a host field at a byte offset into it
+bool ReadBytes(const void *field, uint32_t fieldSize, uint32_t offset, int size, uint32_t *value)
+{
+    if (offset + (uint32_t)size > fieldSize)
+        return false;
+    const UInt8 *bytes = (const UInt8 *)field + offset;
+    uint32_t out = 0;
+    for (int i = size - 1; i >= 0; i--)
+        out = (out << 8) | bytes[i];
+    *value = out;
+    return true;
+}
+
+bool WriteBytes(void *field, uint32_t fieldSize, uint32_t offset, int size, uint32_t value)
+{
+    if (offset + (uint32_t)size > fieldSize)
+        return false;
+    UInt8 *bytes = (UInt8 *)field + offset;
+    for (int i = 0; i < size; i++)
+        bytes[i] = (UInt8)(value >> (8 * i));
+    return true;
+}
+
+// ---- entities: the fields the scripts use ----------------------------------
+
+// CEntity / CPhysical, at the same PC offsets in a ped, a vehicle and an object
+bool ReadPhysical(CPhysical *physical, uint32_t offset, int size, uint32_t *value)
+{
+    if (offset == 0x18 && size == 4)  // CEntity::m_pRwObject (Entity.h:68)
+    {
+        *value = PcBridgeProxy(kClump, ClumpOf(physical), physical);
+        return true;
+    }
+    if (offset >= 0x40 && offset < 0x44)  // m_nPhysicalFlags (Physical.h:71): 32 bits, LSB first on both
+        return ReadBytes(&physical->m_nPhysicalFlags, 4, offset - 0x40, size, value);
+    if (offset == 0x98 && size == 4)  // m_fAirResistance (Physical.h:83)
+    {
+        StoreFloat(value, physical->m_fAirResistance);
+        return true;
+    }
+    return false;
+}
+
+bool WritePhysical(CPhysical *physical, uint32_t offset, int size, uint32_t value)
+{
+    if (offset == 0x98 && size == 4)  // cannon.cs: 1.0
+    {
+        physical->m_fAirResistance = LoadFloat(value);
+        return true;
+    }
+    return false;
+}
+
+bool PedRead(void *host, const void *, uint32_t offset, int size, uint32_t *value)
+{
+    CPed *ped = (CPed *)host;
+    if (offset >= 0x488 && offset < 0x488 + 19 * 4 && (offset - 0x488) % 4 == 0 && size == 4)  // m_aPedFrames
+    {
+        *value = PcBridgeProxy(kFrame, ped->m_aPedFrames[(offset - 0x488) / 4], ped);
+        return true;
+    }
+    if (offset == 0x71C && size == 4)  // m_pEntLockOnTarget (Ped.h:344)
+    {
+        *value = EntityAddress(ped->m_pEntLockOnTarget);
+        return true;
+    }
+    return ReadPhysical(ped, offset, size, value);
+}
+
+bool PedWrite(void *host, const void *, uint32_t offset, int size, uint32_t value)
+{
+    return WritePhysical((CPed *)host, offset, size, value);
+}
+
+bool VehicleRead(void *host, const void *, uint32_t offset, int size, uint32_t *value)
+{
+    CVehicle *vehicle = (CVehicle *)host;
+    if (offset == 0x280 && size == 2)  // m_VehicleAudioEntity (0x138) . m_ACPlayPositionThisFrame (0x148)
+    {
+        *value = (uint32_t)(UInt16)vehicle->m_VehicleAudioEntity.PortACPlayPositionThisFrame();
+        return true;
+    }
+    if (offset >= 0x428 && offset < 0x430)  // m_nVehicleFlags (Vehicle.h:299), 8 bytes of bits
+        return ReadBytes(&vehicle->m_nVehicleFlags, 8, offset - 0x428, size, value);
+    if (offset == 0x49C && size == 4)  // m_fGasPedal (Vehicle.h:325)
+    {
+        StoreFloat(value, vehicle->m_fGasPedal);
+        return true;
+    }
+    if ((offset == 0x94C || offset == 0x950) && size == 4 && vehicle->GetBaseVehicleType() == VEHICLE_TYPE_CAR)
+    {
+        // CAutomobile::GunOrientation, GunElevation (Automobile.h:120-121; the Rhino's turret)
+        CAutomobile *car = (CAutomobile *)vehicle;
+        StoreFloat(value, offset == 0x94C ? car->GunOrientation : car->GunElevation);
+        return true;
+    }
+    return ReadPhysical(vehicle, offset, size, value);
+}
+
+bool VehicleWrite(void *host, const void *, uint32_t offset, int size, uint32_t value)
+{
+    return WritePhysical((CVehicle *)host, offset, size, value);
+}
+
+bool ObjectRead(void *host, const void *, uint32_t offset, int size, uint32_t *value)
+{
+    return ReadPhysical((CObject *)host, offset, size, value);
+}
+
+bool ObjectWrite(void *host, const void *, uint32_t offset, int size, uint32_t value)
+{
+    return WritePhysical((CObject *)host, offset, size, value);
+}
+
+const PcbKind kPedKind = {"CPed", kPcPedSize, NULL, PedRead, PedWrite, NULL};
+const PcbKind kVehicleKind = {"CVehicle", kPcVehicleSize, NULL, VehicleRead, VehicleWrite, NULL};
+const PcbKind kObjectKind = {"CObject", kPcObjectSize, NULL, ObjectRead, ObjectWrite, NULL};
+
+// ---- pools -----------------------------------------------------------------
+
+int PedCount() { return CPools::ms_pPedPool ? CPools::GetPedPool().GetSize() : 0; }
+int VehicleCount() { return CPools::ms_pVehiclePool ? CPools::GetVehiclePool().GetSize() : 0; }
+int ObjectCount() { return CPools::ms_pObjectPool ? CPools::GetObjectPool().GetSize() : 0; }
+void *PedAt(int slot) { return CPools::GetPedPool().GetSlot(slot); }
+void *VehicleAt(int slot) { return CPools::GetVehiclePool().GetSlot(slot); }
+void *ObjectAt(int slot) { return CPools::GetObjectPool().GetSlot(slot); }
+
+int PedSlot(const void *host)
+{
+    CPed *ped = (CPed *)host;
+    return CPools::ms_pPedPool && CPools::GetPedPool().IsValidPtr(ped) ? CPools::GetPedPool().GetJustIndex(ped) : -1;
+}
+
+int VehicleSlot(const void *host)
+{
+    CVehicle *vehicle = (CVehicle *)host;
+    return CPools::ms_pVehiclePool && CPools::GetVehiclePool().IsValidPtr(vehicle)
+               ? CPools::GetVehiclePool().GetJustIndex(vehicle)
+               : -1;
+}
+
+int ObjectSlot(const void *host)
+{
+    CObject *object = (CObject *)host;
+    return CPools::ms_pObjectPool && CPools::GetObjectPool().IsValidPtr(object)
+               ? CPools::GetObjectPool().GetJustIndex(object)
+               : -1;
+}
+
+PcbPool gPedPool = {"peds", kPcPedSize, -1, PedCount, PedAt, PedSlot};
+PcbPool gVehiclePool = {"vehicles", kPcVehicleSize, -1, VehicleCount, VehicleAt, VehicleSlot};
+PcbPool gObjectPool = {"objects", kPcObjectSize, -1, ObjectCount, ObjectAt, ObjectSlot};
+
+int PoolCount(int pool)
+{
+    return pool == PCB_POOL_PED ? PedCount() : pool == PCB_POOL_VEHICLE ? VehicleCount() : ObjectCount();
+}
+
+// a slot's flag byte: the free bit and the reuse count (Pool.h)
+bool PoolFlag(int pool, int slot, UInt8 *flag)
+{
+    if (slot < 0 || slot >= PoolCount(pool))
+        return false;
+    bool free;
+    int reference;
+    if (pool == PCB_POOL_PED)
+    {
+        free = CPools::GetPedPool().GetIsFree(slot);
+        reference = CPools::GetPedPool().GetReference(slot);
+    }
+    else if (pool == PCB_POOL_VEHICLE)
+    {
+        free = CPools::GetVehiclePool().GetIsFree(slot);
+        reference = CPools::GetVehiclePool().GetReference(slot);
+    }
+    else
+    {
+        free = CPools::GetObjectPool().GetIsFree(slot);
+        reference = CPools::GetObjectPool().GetReference(slot);
+    }
+    *flag = (UInt8)((free ? POOL_FLAG_IS_FREE : 0) | (reference & POOL_FLAG_REFERENCE_MASK));
+    return true;
+}
+
+// a CPool (host: the pool's number + 1): +0 the slots, +4 the flags, +8 the size (CPool ctor 5503F0)
+bool PoolRead(void *host, const void *, uint32_t offset, int size, uint32_t *value)
+{
+    int pool = (int)(intptr_t)host - 1;
+    if (size != 4)
+        return false;
+    if (offset == 0)
+        *value = PcBridgePoolBase(pool);
+    else if (offset == 4)
+        *value = PcBridgeProxy(kPoolFlags, host, NULL);
+    else if (offset == 8)
+        *value = (uint32_t)PoolCount(pool);
+    else
+        return false;
+    return true;
+}
+
+bool PoolFlagsRead(void *host, const void *, uint32_t offset, int size, uint32_t *value)
+{
+    int pool = (int)(intptr_t)host - 1;
+    uint32_t out = 0;
+    for (int i = size - 1; i >= 0; i--)
+    {
+        UInt8 flag;
+        if (!PoolFlag(pool, (int)offset + i, &flag))
+            return false;
+        out = (out << 8) | flag;
+    }
+    *value = out;
+    return true;
+}
+
+const PcbKind kPoolKind = {"CPool", kPcPoolSize, NULL, PoolRead, NULL, NULL};
+const PcbKind kPoolFlagsKind = {"CPool flags", 0, NULL, PoolFlagsRead, NULL, NULL};
+
+uint32_t PoolAddress(int pool)
+{
+    return PcBridgeProxy(kPool, (void *)(intptr_t)(pool + 1), NULL);
+}
+
+// ---- RenderWare: clump, hierarchy, matrices, a ped's frame data ------------
+
+bool ClumpValid(void *host, const void *owner)
+{
+    return InPool((const CEntity *)owner) && ClumpOf((const CEntity *)owner) == host;
+}
+
+bool HierarchyValid(void *host, const void *owner)
+{
+    return InPool((const CEntity *)owner) && HierarchyOf((const CEntity *)owner) == host;
+}
+
+bool MatricesValid(void *host, const void *owner)
+{
+    if (!InPool((const CEntity *)owner))
+        return false;
+    RpHAnimHierarchy *hierarchy = HierarchyOf((const CEntity *)owner);
+    return hierarchy && RpHAnimHierarchyGetMatrixArray(hierarchy) == host;
+}
+
+// RwMatrix is 0x40 bytes with no pointers, the PC's layout
+void *MatricesResolve(void *host, const void *owner, uint32_t offset, uint32_t *length, bool write)
+{
+    RpHAnimHierarchy *hierarchy = HierarchyOf((const CEntity *)owner);
+    if (write || !hierarchy || hierarchy->numNodes <= 0)
+        return NULL;
+    uint32_t size = (uint32_t)hierarchy->numNodes * (uint32_t)sizeof(RwMatrix);
+    if (offset >= size)
+        return NULL;
+    if (*length > size - offset)
+        *length = size - offset;
+    return (UInt8 *)host + offset;
+}
+
+bool FrameValid(void *host, const void *owner)
+{
+    const CPed *ped = (const CPed *)owner;
+    if (!CPools::GetPedPool().IsValidPtr((CPed *)ped))
+        return false;
+    for (int i = 0; i < 19; i++)
+        if (ped->m_aPedFrames[i] == host)
+            return true;
+    return false;
+}
+
+// AnimBlendFrameData (AnimBlendClumpData.h:28): Flags 0, posn 4-0xF, the frame pointer 0x10, boneTag 0x14
+bool FrameRead(void *host, const void *, uint32_t offset, int size, uint32_t *value)
+{
+    AnimBlendFrameData *frame = (AnimBlendFrameData *)host;
+    if (offset == 0x14 && size == 4)
+    {
+        *value = (uint32_t)frame->boneTag;
+        return true;
+    }
+    if (offset < 1)
+        return ReadBytes(&frame->Flags, 1, offset, size, value);
+    if (offset >= 4 && offset < 0x10)
+        return ReadBytes(&frame->posn, 12, offset - 4, size, value);
+    return false;
+}
+
+const PcbKind kClumpKind = {"RpClump", 0, ClumpValid, NULL, NULL, NULL};
+const PcbKind kHierarchyKind = {"RpHAnimHierarchy", 0, HierarchyValid, NULL, NULL, NULL};
+const PcbKind kMatricesKind = {"RwMatrix[]", 0, MatricesValid, NULL, NULL, MatricesResolve};
+const PcbKind kFrameKind = {"AnimBlendFrameData", kPcFrameDataSize, FrameValid, FrameRead, NULL, NULL};
+
+// ---- scripts (0A9F) ----------------------------------------------------------
+
+bool ScriptValid(void *host, const void *)
+{
+    return PortCleoScriptAlive((CRunningScript *)host) != 0;
+}
+
+// a pointer into a script's code: its own buffer for a .cs script, ScriptSpace for the game's
+uint32_t CodeAddress(CRunningScript *script, UInt8 *at)
+{
+    UInt8 *base = NULL;
+    UInt32 size = 0;
+    if (PortCleoScriptCode(script, &base, &size))
+    {
+        if (at < base || at > base + size)
+            return 0;
+        uint32_t start = PcBridgeMap(base, size, true, script);
+        return start ? start + (uint32_t)(at - base) : 0;
+    }
+    return PcBridgeHostToAddress(at);
+}
+
+// CRunningScript (script.h:328): name 0x8, base 0x10, PC 0x14, locals 0x3C-0xC3
+bool ScriptRead(void *host, const void *, uint32_t offset, int size, uint32_t *value)
+{
+    CRunningScript *script = (CRunningScript *)host;
+    if (offset == 0x10 && size == 4)
+    {
+        *value = CodeAddress(script, script->BaseAddressOfThisScript);
+        return true;
+    }
+    if (offset == 0x14 && size == 4)
+    {
+        *value = CodeAddress(script, script->PCPointer);
+        return true;
+    }
+    return false;
+}
+
+void *ScriptResolve(void *host, const void *, uint32_t offset, uint32_t *length, bool write)
+{
+    CRunningScript *script = (CRunningScript *)host;
+    UInt8 *field;
+    uint32_t size;
+    if (offset >= 0x08 && offset < 0x10 && !write)
+    {
+        field = (UInt8 *)script->ScriptName + (offset - 0x08);
+        size = 0x10 - offset;
+    }
+    else if (offset >= 0x3C && offset < 0x3C + 4 * NUM_LOCAL_VARIABLES)
+    {
+        UInt8 *locals = script->IsThisAMissionScript ?
+            (UInt8 *)CTheScripts::LocalVariablesForCurrentMission : (UInt8 *)script->Locals;
+        field = locals + (offset - 0x3C);
+        size = 0x3C + 4 * NUM_LOCAL_VARIABLES - offset;
+    }
+    else
+        return NULL;
+    if (*length > size)
+        *length = size;
+    return field;
+}
+
+const PcbKind kScriptKind = {"CRunningScript", kPcScriptSize, ScriptValid, ScriptRead, NULL, ScriptResolve};
+
+// ---- text ------------------------------------------------------------------
+
+bool TextBlockValid(const void *host, uint32_t size)
+{
+    char *begin;
+    UInt32 blockSize;
+    return TheText.PortTextBlock((const char *)host, &begin, &blockSize) && begin == host && blockSize == size;
+}
+
+std::map<const char *, uint32_t> gCustomText;  // copies of the mods' text, by the pointer CText::Get gave
+
+// CText::Get's answer as a script's pointer: into the GXT block itself (DYOM writes its text there), the error
+// string, or a copy of a mod's text
+uint32_t TextAddress(char *text)
+{
+    if (!text)
+        return 0;
+    char *begin;
+    UInt32 size;
+    if (TheText.PortTextBlock(text, &begin, &size))
+    {
+        uint32_t start = PcBridgeMap(begin, size, true, NULL, TextBlockValid);
+        return start ? start + (uint32_t)(text - begin) : 0;
+    }
+    if (text == GxtErrorString)
+        return PcBridgeMap(GxtErrorString, sizeof(GxtErrorString), true, NULL);
+    uint32_t length = (uint32_t)strlen(text) + 1;
+    std::map<const char *, uint32_t>::iterator it = gCustomText.find(text);
+    uint32_t address = it != gCustomText.end() ? it->second : 0;
+    uint32_t room = length;
+    if (address && (!PcBridgeResolve(address, &room, true) || room < length))
+    {
+        PcBridgeFree(address);
+        address = 0;
+    }
+    if (!address)
+        address = PcBridgeAlloc(length < 256 ? 256 : length, NULL);
+    if (!address)
+        return 0;
+    gCustomText[text] = address;
+    room = length;
+    char *copy = (char *)PcBridgeResolve(address, &room, true);
+    if (copy)
+        memcpy(copy, text, room);
+    return address;
+}
+
+// ---- globals ---------------------------------------------------------------
+
+// 0x8A5A80 CStreaming::ms_memoryAvailable (xrefs: MakeSpaceFor, Init2, ReadIniFile). memory512.cs writes 512 MB:
+// the port keeps it at or under limit_adjuster.ini's StreamingMemory, or the game's own value without one
+uint32_t gStreamingCeiling;
+
+bool StreamingRead(uint32_t offset, int size, uint32_t *value)
+{
+    return ReadBytes(&CStreaming::ms_memoryAvailable, 4, offset, size, value);
+}
+
+bool StreamingWrite(uint32_t offset, int size, uint32_t value)
+{
+    if (offset != 0 || size != 4)
+        return false;
+    uint32_t ceiling = PortLimitStreamingMemory();
+    if (!ceiling)
+    {
+        if (!gStreamingCeiling)
+            gStreamingCeiling = CStreaming::ms_memoryAvailable;
+        ceiling = gStreamingCeiling;
+    }
+    uint32_t wanted = value;
+    if (wanted > ceiling)
+        wanted = ceiling;
+    if (wanted != value)
+    {
+        char line[160];
+        snprintf(line, sizeof(line), "[pcbridge] streaming memory: %u MB asked, %u MB kept", value / (1024u * 1024u),
+                 wanted / (1024u * 1024u));
+        PcBridgeLog(line);
+    }
+    CStreaming::ms_memoryAvailable = wanted;
+    return true;
+}
+
+// 0x969130 CCheat::m_aCheatsActive[92] (decompiling.md), 0x969110 m_CheatString[30] (AddToCheatString)
+const uint32_t kCheatCount = 92;  // cheat.h:63
+
+bool CheatsRead(uint32_t offset, int size, uint32_t *value)
+{
+    return ReadBytes(CCheat::PortCheatsActive(), kCheatCount, offset, size, value);
+}
+
+bool CheatsWrite(uint32_t offset, int size, uint32_t value)
+{
+    return WriteBytes(CCheat::PortCheatsActive(), kCheatCount, offset, size, value);
+}
+
+bool CheatStringRead(uint32_t offset, int size, uint32_t *value)
+{
+    return ReadBytes(CCheat::PortCheatString(), CHEAT_STRING_LEN, offset, size, value);
+}
+
+bool CheatStringWrite(uint32_t offset, int size, uint32_t value)
+{
+    return WriteBytes(CCheat::PortCheatString(), CHEAT_STRING_LEN, offset, size, value);
+}
+
+// 0x863984: the original's 0.008f, PHYSICAL_GRAVITY (Physical.h)
+bool GravityRead(uint32_t offset, int size, uint32_t *value)
+{
+    return ReadBytes(&gPortPhysicalGravity, 4, offset, size, value);
+}
+
+bool GravityWrite(uint32_t offset, int size, uint32_t value)
+{
+    return WriteBytes(&gPortPhysicalGravity, 4, offset, size, value);
+}
+
+// 0xB74490 / 0xB74494 / 0xB7449C CPools::ms_pPedPool / ms_pVehiclePool / ms_pObjectPool (CPools::Initialise)
+bool PedPoolRead(uint32_t offset, int size, uint32_t *value)
+{
+    if (offset != 0 || size != 4)
+        return false;
+    *value = PoolAddress(PCB_POOL_PED);
+    return true;
+}
+
+bool VehiclePoolRead(uint32_t offset, int size, uint32_t *value)
+{
+    if (offset != 0 || size != 4)
+        return false;
+    *value = PoolAddress(PCB_POOL_VEHICLE);
+    return true;
+}
+
+bool ObjectPoolRead(uint32_t offset, int size, uint32_t *value)
+{
+    if (offset != 0 || size != 4)
+        return false;
+    *value = PoolAddress(PCB_POOL_OBJECT);
+    return true;
+}
+
+// 0xB7CB64 CTimer::ms_fTimeScale (CTimer::Initialise, GetIsSlowMotionActive)
+bool TimeScaleRead(uint32_t offset, int size, uint32_t *value)
+{
+    return ReadBytes(&CTimer::ms_fTimeScale, 4, offset, size, value);
+}
+
+bool TimeScaleWrite(uint32_t offset, int size, uint32_t value)
+{
+    return WriteBytes(&CTimer::ms_fTimeScale, 4, offset, size, value);
+}
+
+// 0xB7CE84 CWorld::Players[0] (0xB7CD98) + 0xEC LastTimeBigGunFired (player.h:161; CAutomobile::TankControl)
+bool BigGunRead(uint32_t offset, int size, uint32_t *value)
+{
+    return ReadBytes(&CWorld::Players[0].LastTimeBigGunFired, 4, offset, size, value);
+}
+
+bool BigGunWrite(uint32_t offset, int size, uint32_t value)
+{
+    return WriteBytes(&CWorld::Players[0].LastTimeBigGunFired, 4, offset, size, value);
+}
+
+// 0xBA68A7 FrontEndMenuManager (0xBA6748) + 0x15F m_field15f, the save slot (Frontend.h:492)
+bool SaveSlotRead(uint32_t offset, int size, uint32_t *value)
+{
+    return ReadBytes(&FrontEndMenuManager.m_field15f, 1, offset, size, value);
+}
+
+// 0x8D44F8 TrainConfigs[16][16] (Train.cpp; CTrain::CreateMissionTrain)
+bool TrainsRead(uint32_t offset, int size, uint32_t *value)
+{
+    Int32 count;
+    Int32 *table = PortTrainConfigs(&count);
+    return ReadBytes(table, (uint32_t)count * 4, offset, size, value);
+}
+
+bool TrainsWrite(uint32_t offset, int size, uint32_t value)
+{
+    Int32 count;
+    Int32 *table = PortTrainConfigs(&count);
+    return WriteBytes(table, (uint32_t)count * 4, offset, size, value);
+}
+
+// 0xA49960 CTheScripts::ScriptSpace (PC_SCRIPT_SPACE)
+bool ScriptSpaceRead(uint32_t offset, int size, uint32_t *value)
+{
+    return ReadBytes(CTheScripts::ScriptSpace, sizeof(CTheScripts::ScriptSpace), offset, size, value);
+}
+
+bool ScriptSpaceWrite(uint32_t offset, int size, uint32_t value)
+{
+    return WriteBytes(CTheScripts::ScriptSpace, sizeof(CTheScripts::ScriptSpace), offset, size, value);
+}
+
+// CLEO's version probes: the 1.0 US exe's bytes there (0x82457C reads 0x94BF on 1.0 US)
+const UInt8 kVersionBytes[4][4] = {
+    {0xBF, 0x94, 0x00, 0x00},  // 0x82457C
+    {0xAC, 0xC9, 0x00, 0x83},  // 0x8245BC
+    {0x3D, 0xC0, 0x2E, 0x8E},  // 0x8252FC
+    {0x7D, 0x08, 0x68, 0x90},  // 0x82533C
+};
+
+bool Version0Read(uint32_t offset, int size, uint32_t *value) { return ReadBytes(kVersionBytes[0], 4, offset, size, value); }
+bool Version1Read(uint32_t offset, int size, uint32_t *value) { return ReadBytes(kVersionBytes[1], 4, offset, size, value); }
+bool Version2Read(uint32_t offset, int size, uint32_t *value) { return ReadBytes(kVersionBytes[2], 4, offset, size, value); }
+bool Version3Read(uint32_t offset, int size, uint32_t *value) { return ReadBytes(kVersionBytes[3], 4, offset, size, value); }
+
+// ---- functions -------------------------------------------------------------
+
+// 0x588BE0 CHud::SetHelpMessage(const char *, bool, bool, bool) (hud.h:249)
+bool CallSetHelpMessage(uint32_t, const uint32_t *args, int, uint32_t *)
+{
+    char text[400];
+    if (!PcBridgeReadString(args[0], text, sizeof(text)))
+        return false;
+    CHud::SetHelpMessage(text, args[1] != 0, args[2] != 0, args[3] != 0);
+    return true;
+}
+
+// 0x6A0050 CText::Get(const char *), this 0xC1B340 TheText (text.h:122)
+bool CallTextGet(uint32_t, const uint32_t *args, int, uint32_t *result)
+{
+    char key[16];
+    if (!PcBridgeReadString(args[0], key, sizeof(key)))
+        return false;
+    *result = TextAddress(TheText.Get(key));
+    return true;
+}
+
+// 0x718600 AsciiToGxtChar(const char *, char *) (font.h:242): writes strlen + 1 bytes, cut to the room there
+bool CallAsciiToGxtChar(uint32_t, const uint32_t *args, int, uint32_t *)
+{
+    char source[1024];
+    if (!PcBridgeReadString(args[0], source, sizeof(source)))
+        return false;
+    char converted[1024];
+    AsciiToGxtChar(source, converted);
+    uint32_t length = (uint32_t)strlen(converted) + 1;
+    uint32_t room = length;
+    char *destination = (char *)PcBridgeResolve(args[1], &room, true);
+    if (!destination || room == 0)
+        return false;
+    if (room < length)
+    {
+        char line[160];
+        snprintf(line, sizeof(line), "[pcbridge] AsciiToGxtChar: %u bytes cut to %u at 0x%08X", (unsigned)length,
+                 (unsigned)room, (unsigned)args[1]);
+        PcBridgeLog(line);
+        converted[room - 1] = 0;
+        length = room;
+    }
+    memcpy(destination, converted, length);
+    return true;
+}
+
+// 0x734A40 GetAnimHierarchyFromSkinClump(RpClump *) (handy.h:21)
+bool CallGetAnimHierarchy(uint32_t, const uint32_t *args, int, uint32_t *result)
+{
+    const void *owner = NULL;
+    RpClump *clump = (RpClump *)PcBridgeProxyObject(args[0], kClump, &owner);
+    if (!clump)
+        return false;
+    *result = PcBridgeProxy(kHierarchy, GetAnimHierarchyFromSkinClump(clump), owner);
+    return true;
+}
+
+// 0x7C51A0 RpHAnimIDGetIndex(RpHAnimHierarchy *, RwInt32)
+bool CallAnimIdIndex(uint32_t, const uint32_t *args, int, uint32_t *result)
+{
+    RpHAnimHierarchy *hierarchy = (RpHAnimHierarchy *)PcBridgeProxyObject(args[0], kHierarchy);
+    if (!hierarchy)
+        return false;
+    *result = (uint32_t)RpHAnimIDGetIndex(hierarchy, (RwInt32)args[1]);
+    return true;
+}
+
+// 0x7C5120 RpHAnimHierarchyGetMatrixArray(RpHAnimHierarchy *)
+bool CallMatrixArray(uint32_t, const uint32_t *args, int, uint32_t *result)
+{
+    const void *owner = NULL;
+    RpHAnimHierarchy *hierarchy = (RpHAnimHierarchy *)PcBridgeProxyObject(args[0], kHierarchy, &owner);
+    if (!hierarchy)
+        return false;
+    *result = PcBridgeProxy(kMatrices, RpHAnimHierarchyGetMatrixArray(hierarchy), owner);
+    return true;
+}
+
+PcbGlobal MakeGlobal(uint32_t address, uint32_t size, const char *name, bool (*read)(uint32_t, int, uint32_t *),
+                     bool (*write)(uint32_t, int, uint32_t))
+{
+    PcbGlobal global = {address, size, name, read, write};
+    return global;
+}
+
+void AddGlobal(uint32_t address, uint32_t size, const char *name, bool (*read)(uint32_t, int, uint32_t *),
+               bool (*write)(uint32_t, int, uint32_t))
+{
+    PcbGlobal global = MakeGlobal(address, size, name, read, write);
+    PcBridgeAddGlobal(&global);
+}
+
+bool gRegistered;
+
+}  // namespace
+
+void PortPcBridgeInitialise()
+{
+    if (gRegistered)
+        return;
+    gRegistered = true;
+
+    kPed = PcBridgeAddKind(&kPedKind);
+    kVehicle = PcBridgeAddKind(&kVehicleKind);
+    kObject = PcBridgeAddKind(&kObjectKind);
+    kScript = PcBridgeAddKind(&kScriptKind);
+    kPool = PcBridgeAddKind(&kPoolKind);
+    kPoolFlags = PcBridgeAddKind(&kPoolFlagsKind);
+    kClump = PcBridgeAddKind(&kClumpKind);
+    kHierarchy = PcBridgeAddKind(&kHierarchyKind);
+    kMatrices = PcBridgeAddKind(&kMatricesKind);
+    kFrame = PcBridgeAddKind(&kFrameKind);
+
+    gPedPool.kind = kPed;
+    gVehiclePool.kind = kVehicle;
+    gObjectPool.kind = kObject;
+    PcBridgeSetPool(PCB_POOL_PED, &gPedPool);
+    PcBridgeSetPool(PCB_POOL_VEHICLE, &gVehiclePool);
+    PcBridgeSetPool(PCB_POOL_OBJECT, &gObjectPool);
+
+    PcBridgeMapScriptSpace(CTheScripts::ScriptSpace, sizeof(CTheScripts::ScriptSpace));
+
+    AddGlobal(0x8A5A80, 4, "CStreaming::ms_memoryAvailable", StreamingRead, StreamingWrite);
+    AddGlobal(0x969110, CHEAT_STRING_LEN, "CCheat::m_CheatString", CheatStringRead, CheatStringWrite);
+    AddGlobal(0x969130, kCheatCount, "CCheat::m_aCheatsActive", CheatsRead, CheatsWrite);
+    AddGlobal(0x863984, 4, "PHYSICAL_GRAVITY", GravityRead, GravityWrite);
+    AddGlobal(0xB74490, 4, "CPools::ms_pPedPool", PedPoolRead, NULL);
+    AddGlobal(0xB74494, 4, "CPools::ms_pVehiclePool", VehiclePoolRead, NULL);
+    AddGlobal(0xB7449C, 4, "CPools::ms_pObjectPool", ObjectPoolRead, NULL);
+    AddGlobal(0xB7CB64, 4, "CTimer::ms_fTimeScale", TimeScaleRead, TimeScaleWrite);
+    AddGlobal(0xB7CE84, 4, "CWorld::Players[0].LastTimeBigGunFired", BigGunRead, BigGunWrite);
+    AddGlobal(0xBA68A7, 1, "FrontEndMenuManager.m_field15f", SaveSlotRead, NULL);
+    {
+        Int32 count;
+        PortTrainConfigs(&count);
+        AddGlobal(0x8D44F8, (uint32_t)count * 4, "TrainConfigs", TrainsRead, TrainsWrite);
+    }
+    AddGlobal(0xA49960, sizeof(CTheScripts::ScriptSpace), "CTheScripts::ScriptSpace", ScriptSpaceRead,
+              ScriptSpaceWrite);
+    AddGlobal(0x82457C, 4, "version probe (1.0 US)", Version0Read, NULL);
+    AddGlobal(0x8245BC, 4, "version probe", Version1Read, NULL);
+    AddGlobal(0x8252FC, 4, "version probe", Version2Read, NULL);
+    AddGlobal(0x82533C, 4, "version probe", Version3Read, NULL);
+
+    PcBridgeAddNative(0x588BE0, false, 0, 4, CallSetHelpMessage, "CHud::SetHelpMessage");
+    PcBridgeAddNative(0x6A0050, true, 0xC1B340, 1, CallTextGet, "CText::Get");
+    PcBridgeAddNative(0x718600, false, 0, 2, CallAsciiToGxtChar, "AsciiToGxtChar");
+    PcBridgeAddNative(0x734A40, false, 0, 1, CallGetAnimHierarchy, "GetAnimHierarchyFromSkinClump");
+    PcBridgeAddNative(0x7C51A0, false, 0, 2, CallAnimIdIndex, "RpHAnimIDGetIndex");
+    PcBridgeAddNative(0x7C5120, false, 0, 1, CallMatrixArray, "RpHAnimHierarchyGetMatrixArray");
+}
+
+uint32_t PortPcBridgePedAddress(int handle)
+{
+    return EntityAddress(CPools::GetPed(handle));
+}
+
+uint32_t PortPcBridgeVehicleAddress(int handle)
+{
+    return EntityAddress(CPools::GetVehicle(handle));
+}
+
+uint32_t PortPcBridgeObjectAddress(int handle)
+{
+    return EntityAddress(CPools::GetObject(handle));
+}
+
+uint32_t PortPcBridgeScriptAddress(CRunningScript *script)
+{
+    return PcBridgeProxy(kScript, script, NULL);
+}
+
+uint32_t PortPcBridgeCodeAddress(CRunningScript *script, UInt8 *at)
+{
+    return CodeAddress(script, at);
+}
+
+uint32_t PortPcBridgeVariableAddress(CRunningScript *script, void *variable)
+{
+    uint32_t address = PcBridgeHostToAddress(variable);
+    if (address)
+        return address;
+    UInt8 *at = (UInt8 *)variable;
+    // the mission's locals, or the script's own
+    UInt8 *mission = (UInt8 *)CTheScripts::LocalVariablesForCurrentMission;
+    if (at >= mission && at < mission + sizeof(CTheScripts::LocalVariablesForCurrentMission))
+    {
+        uint32_t start = PcBridgeMap(mission, sizeof(CTheScripts::LocalVariablesForCurrentMission), true, NULL);
+        return start ? start + (uint32_t)(at - mission) : 0;
+    }
+    UInt8 *locals = (UInt8 *)script->Locals;
+    if (at >= locals && at < locals + sizeof(script->Locals))
+    {
+        uint32_t start = PcBridgeMap(locals, sizeof(script->Locals), true, script);
+        return start ? start + (uint32_t)(at - locals) : 0;
+    }
+    return 0;
+}
+
+uint32_t PortPcBridgeTextAddress(char *text)
+{
+    return TextAddress(text);
+}
+
+void PortPcBridgeReset()
+{
+    gCustomText.clear();
+    PcBridgeResetAll();
+}

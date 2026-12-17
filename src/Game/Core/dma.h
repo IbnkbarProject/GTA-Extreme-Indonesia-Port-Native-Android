@@ -82,8 +82,16 @@ typedef intptr_t s_native;
 #define DEFAULT_SCREEN_HEIGHT 480
 #define DEFAULT_HUD_WIDTH 640.0f
 #define DEFAULT_HUD_HEIGHT 448.0f
+#if defined(PLATFORM_LINUX)
+// the widescreen fix's proportions while the in-game HUD draws (port/linux/platform/gtaind_mods.cpp); otherwise the same
+float PortHudMultX(float width, float height);
+float PortHudMultY(float width, float height);
+#define HUD_MULT_X (PortHudMultX((float)RsGlobal.screenWidth, (float)RsGlobal.screenHeight))
+#define HUD_MULT_Y (PortHudMultY((float)RsGlobal.screenWidth, (float)RsGlobal.screenHeight))
+#else
 #define HUD_MULT_X ((float)RsGlobal.screenWidth / DEFAULT_HUD_WIDTH)
 #define HUD_MULT_Y ((float)RsGlobal.screenHeight / DEFAULT_HUD_HEIGHT)
+#endif
 #define SCALE_HUD_X(x) ((x) * HUD_MULT_X)
 #define SCALE_HUD_Y(y) ((y) * HUD_MULT_Y)
 #define HUD_X(x) (SCALE_HUD_X(x))

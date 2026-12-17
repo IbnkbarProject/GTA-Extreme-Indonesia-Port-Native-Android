@@ -5,7 +5,14 @@
 #include "../../Core/dma.h"
 
 // names ours, not the original's (unconfirmed)
+#if defined(PLATFORM_LINUX)
+// v1.0.0 (v42): the streaming images share this table with the audio's nine SFX paks (CAEBankLoader opens them after
+// InitImageList and before gta.dat's IMG lines), so 32 left gta.dat 15 images where CStreaming has room for 29. An
+// image's index is a position's top 8 bits, and 64 << 24 still fits an int32
+#define MAX_CDIMAGES 64  // image files open at once
+#else
 #define MAX_CDIMAGES 32  // image files open at once
+#endif
 #define CDSTREAM_SECTOR_SIZE 2048  // the unit of a stream position and size
 // a stream position holds the image in its top 8 bits and the sector in the rest
 #define CDSTREAM_IMAGE_SHIFT 24

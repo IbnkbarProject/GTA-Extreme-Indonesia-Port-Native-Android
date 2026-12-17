@@ -43,7 +43,11 @@ bool8 CTask::IsGoToTask(const CTask *pTask)
     return false;
 }
 
+#if defined(PLATFORM_LINUX)
+void *CTask::operator new(size_t nSize) throw()
+#else
 void *CTask::operator new(size_t nSize)
+#endif
 {
     return CPools::GetTaskPool().New();
 }

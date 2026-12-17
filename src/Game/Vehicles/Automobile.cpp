@@ -30,6 +30,9 @@
 #include "../Core/SurfaceTable.h"
 #include "../Core/Stats.h"
 #include "../Core/TimeCycle.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/render_fixes_7i.h"  // Phase 7I: corona bytes
+#endif
 #include "../Core/Timer.h"
 #include "../Core/World.h"
 #include "../Core/player.h"
@@ -5121,12 +5124,22 @@ void CAutomobile::PreRender()
                                        CVector(0.0f, 0.0f, 0.0f), 10.0f, Red / 200.0f, Green / 200.0f, Blue / 200.0f,
                                        CPointLights::FOGEFF_OFF, true, NULL);
 
+#if defined(PLATFORM_LINUX)
+                // Phase 7I: v7.1's sprite brightness (up to 5.1) wrapped the bytes round; held at 255
+                Red1 = PortCoronaByte(Red1 * CTimeCycle::GetSpriteBrightness());
+                Green1 = PortCoronaByte(Green1 * CTimeCycle::GetSpriteBrightness());
+                Blue1 = PortCoronaByte(Blue1 * CTimeCycle::GetSpriteBrightness());
+                Red2 = PortCoronaByte(Red2 * CTimeCycle::GetSpriteBrightness());
+                Green2 = PortCoronaByte(Green2 * CTimeCycle::GetSpriteBrightness());
+                Blue2 = PortCoronaByte(Blue2 * CTimeCycle::GetSpriteBrightness());
+#else
                 Red1 = Red1 * CTimeCycle::GetSpriteBrightness();
                 Green1 = Green1 * CTimeCycle::GetSpriteBrightness();
                 Blue1 = Blue1 * CTimeCycle::GetSpriteBrightness();
                 Red2 = Red2 * CTimeCycle::GetSpriteBrightness();
                 Green2 = Green2 * CTimeCycle::GetSpriteBrightness();
                 Blue2 = Blue2 * CTimeCycle::GetSpriteBrightness();
+#endif
 
                 for (SirenNum = 0; SirenNum < 4; SirenNum++)
                 {
@@ -5163,6 +5176,17 @@ void CAutomobile::PreRender()
         {
             CVector offset(0.0f, -0.4f, 0.95f);
             CVector posWld = GetMatrix() * offset;
+#if defined(PLATFORM_LINUX)
+            // Phase 7I: vanilla's brightness range (v7.1's timecyc.dat goes to 5.1: 510 wrapped to a dark byte at noon,
+            // 245 at 08:41 a glaring ball on the roof)
+            CCoronas::RegisterCorona((u_native)this + AUTOMOBILE_TAXI_LIGHT_CORONA_ID_OFFSET, this,
+                                     PortTaxiLightByte(CTimeCycle::GetSpriteBrightness()),
+                                     PortTaxiLightByte(CTimeCycle::GetSpriteBrightness()), 0, 255, offset, 0.8f,
+                                     TheCamera.LODDistMultiplier * 150.0f, CCoronas::CORONATYPE_HEADLIGHT,
+                                     CCoronas::FLARETYPE_NONE, CCoronas::CORREFL_SIMPLE, CCoronas::LOSCHECK_OFF,
+                                     CCoronas::TRAIL_OFF, 0.0f, false, CORONA_DEFAULT_PULL_TOWARDS_CAM, false,
+                                     CORONA_DEFAULT_FADE_SPEED, false, true);
+#else
             CCoronas::RegisterCorona((u_native)this + AUTOMOBILE_TAXI_LIGHT_CORONA_ID_OFFSET, this,
                                      CTimeCycle::GetSpriteBrightness() * 100.0f,
                                      CTimeCycle::GetSpriteBrightness() * 100.0f, 0, 255, offset, 0.8f,
@@ -5170,6 +5194,7 @@ void CAutomobile::PreRender()
                                      CCoronas::FLARETYPE_NONE, CCoronas::CORREFL_SIMPLE, CCoronas::LOSCHECK_OFF,
                                      CCoronas::TRAIL_OFF, 0.0f, false, CORONA_DEFAULT_PULL_TOWARDS_CAM, false,
                                      CORONA_DEFAULT_FADE_SPEED, false, true);
+#endif
             CPointLights::AddLight(CPointLights::PLTYPE_POINTLIGHT, posWld, CVector(0.0f, 0.0f, 0.0f), 10.0f, 0.1f,
                                    0.1f, 0.05f, CPointLights::FOGEFF_OFF, true, NULL);
         }
@@ -5179,6 +5204,17 @@ void CAutomobile::PreRender()
         {
             CVector offset(0.0f, 0.0f, 0.85f);
             CVector posWld = GetMatrix() * offset;
+#if defined(PLATFORM_LINUX)
+            // Phase 7I: vanilla's brightness range (v7.1's timecyc.dat goes to 5.1: 510 wrapped to a dark byte at noon,
+            // 245 at 08:41 a glaring ball on the roof)
+            CCoronas::RegisterCorona((u_native)this + AUTOMOBILE_TAXI_LIGHT_CORONA_ID_OFFSET, this,
+                                     PortTaxiLightByte(CTimeCycle::GetSpriteBrightness()),
+                                     PortTaxiLightByte(CTimeCycle::GetSpriteBrightness()), 0, 255, offset, 0.8f,
+                                     TheCamera.LODDistMultiplier * 150.0f, CCoronas::CORONATYPE_HEADLIGHT,
+                                     CCoronas::FLARETYPE_NONE, CCoronas::CORREFL_SIMPLE, CCoronas::LOSCHECK_OFF,
+                                     CCoronas::TRAIL_OFF, 0.0f, false, CORONA_DEFAULT_PULL_TOWARDS_CAM, false,
+                                     CORONA_DEFAULT_FADE_SPEED, false, true);
+#else
             CCoronas::RegisterCorona((u_native)this + AUTOMOBILE_TAXI_LIGHT_CORONA_ID_OFFSET, this,
                                      CTimeCycle::GetSpriteBrightness() * 100.0f,
                                      CTimeCycle::GetSpriteBrightness() * 100.0f, 0, 255, offset, 0.8f,
@@ -5186,6 +5222,7 @@ void CAutomobile::PreRender()
                                      CCoronas::FLARETYPE_NONE, CCoronas::CORREFL_SIMPLE, CCoronas::LOSCHECK_OFF,
                                      CCoronas::TRAIL_OFF, 0.0f, false, CORONA_DEFAULT_PULL_TOWARDS_CAM, false,
                                      CORONA_DEFAULT_FADE_SPEED, false, true);
+#endif
             CPointLights::AddLight(CPointLights::PLTYPE_POINTLIGHT, posWld, CVector(0.0f, 0.0f, 0.0f), 10.0f, 0.1f,
                                    0.1f, 0.05f, CPointLights::FOGEFF_OFF, true, NULL);
         }

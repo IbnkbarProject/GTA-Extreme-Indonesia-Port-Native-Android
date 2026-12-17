@@ -130,7 +130,11 @@ CEvent::~CEvent()
 {
 }
 
+#if defined(PLATFORM_LINUX)
+void *CEvent::operator new(size_t nSize) throw()
+#else
 void *CEvent::operator new(size_t nSize)
+#endif
 {
     void *mem = CPools::GetEventPool().New();
     return mem;
@@ -1368,6 +1372,11 @@ CEventDamage::~CEventDamage()
 CEvent *CEventDamage::CloneEditable() const
 {
     CEventDamage *pEvent = new CEventDamage(*this);
+#if defined(PLATFORM_LINUX)
+    // v1.0.0: a full event pool gives NULL (CEvent::operator new is throw())
+    if (!pEvent)
+        return NULL;
+#endif
     pEvent->m_nAnimId = m_nAnimId;
     pEvent->m_bStealthMode = m_bStealthMode;
     return pEvent;

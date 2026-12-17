@@ -102,15 +102,15 @@ struct RenderQueue
     void Reset();
     void Flush();
     void Finish();
+    // Phase 7I: single producer, single consumer. Only this (main) thread moves mainPointer and only the queue's thread
+    // moves renderPointer while both run (Reset runs on the queue's thread while the main thread waits in Flush; Grow
+    // after a Flush), so the commands are published by one store, not a lock and an atomic add per command (thousands a
+    // frame). The store is seq_cst: with PortRenderQueueWake's seq_cst load of the sleep flag, and the queue's thread
+    // setting that flag before its last seq_cst look at mainPointer, a command queued as it goes to sleep is either
+    // seen by that look or signals it (no lost wake-up)
     void ApplyQueued()
     {
-        if (useMutex)
-            OS_MutexObtain(commandMutex);
-
-        __sync_fetch_and_add((u_native *)&mainPointer, mainWorkPointer - mainPointer);
-
-        if (useMutex)
-            OS_MutexRelease(commandMutex);
+        __atomic_store_n(&mainPointer, mainWorkPointer, __ATOMIC_SEQ_CST);
 
         if (!multiThread)
             Process();
@@ -143,11 +143,17 @@ struct RenderQueue
         memcpy(mainWorkPointer, data, bytes);
         mainWorkPointer += (bytes + sizeof(unsigned int) - 1) & ~(sizeof(unsigned int) - 1);
     }
+    // PC: a command bigger than the whole queue (the high-poly models of a total conversion) can't be made room for by
+    // a flush, which wrote it past the queue's end: the queue grows instead
     void PrepareFor(unsigned int size)
     {
-        if (!HasFree(size))
+        if ((size_t)size + 1024 + RQ_ALIGN_MASK > (size_t)(queueEnd - queueStart))
+            Grow(size);
+        else if (!HasFree(size))
             Flush();
     }
+    // flushes, then replaces the queue's memory with a block that takes `size` bytes
+    void Grow(unsigned int size);
     bool HasFree(unsigned int size) { return mainPointer + size + RQ_ALIGN_MASK <= queueEnd; }
     static void Initialize();
     static void Kill();

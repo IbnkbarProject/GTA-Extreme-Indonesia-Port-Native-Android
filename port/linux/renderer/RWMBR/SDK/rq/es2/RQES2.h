@@ -4,6 +4,8 @@
 // the ES2 units take OpenGL ES 2's types from the NDK's headers (the DWARF's GLenum is gl2.h's)
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
+// Phase 7H: GL ES 3.0's (the port needs a 3.0 context for glBlitFramebuffer); gl2.h does not have it
+#define PORT_GL_TEXTURE_MAX_LEVEL 0x813D
 #include <EGL/egl.h>
 #include "../RenderQueue.h"
 

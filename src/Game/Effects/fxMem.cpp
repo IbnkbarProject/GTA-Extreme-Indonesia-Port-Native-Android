@@ -14,7 +14,11 @@ FxMemoryPool_c::~FxMemoryPool_c()
 bool8 FxMemoryPool_c::Init()
 {
     // This build's pool is 1 MB, where Android's is 512 KB.
+#if defined(PLATFORM_LINUX)
+    m_size = 4 * 1024 * 1024;
+#else
     m_size = FX_MEM_POOL_SIZE;
+#endif
     m_currByte = 0;
 
     m_pMem = (uint8 *)CMemoryMgr::Malloc(m_size, 0);

@@ -62,6 +62,14 @@ int IsInRange10To15(int n) // real name unknown: named from what it does; nothin
 #include <string.h>
 #include "../Core/ModelIds.h"
 #include "../Control/replay.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/render_fixes_7i.h"
+// v1.0.0: the right of the HUD (the clock, the money, the bars, the weapon and its ammo, the wanted stars, the vehicle and
+// zone names, the mission timers, the subtitles' right margin) moved in by the display cutout's right safe inset, so a
+// notch or an OEM "hide notch" bar on the right no longer cuts it (gtaind_mods.cpp; 0 without a cutout)
+#undef HUD_RIGHT_X
+#define HUD_RIGHT_X(x) (SCREEN_WIDTH - PortHudSafeRightPx(SCREEN_WIDTH) - SCALE_HUD_X(x))
+#endif
 
 // Android has eight big-message rows where this build has seven (messages.h has BIG_MESSAGE_5 to 7): its BIG_MESSAGE_8
 // is a row of its own (drawn at the top of the screen), while this build's row 6 is its BIG_MESSAGE_7 (value 6 in
@@ -593,7 +601,11 @@ void CHud::DrawVitalStats()
 
     CFont::SetBackground(false, false);
     CFont::SetColor(CRGBA(225, 225, 225, 255));
+#if defined(PLATFORM_LINUX)
+    CFont::SetWrapx(SCREEN_WIDTH);
+#else
     CFont::SetWrapx(SCALE_HUD_X(DEFAULT_HUD_WIDTH));
+#endif
     CFont::SetRightJustifyWrap(0.0f);
     CFont::SetProportional(true);
 
@@ -698,6 +710,12 @@ void CHud::DrawVitalStats()
     CFont::PrintString(SCALE_HUD_X(HUD_STATS_DAY_X) + HUD_STATS_X, nY, TheText.Get(gString));
 }
 
+#if defined(PLATFORM_LINUX)
+// Phase 7E: placed by PC's radar on the other side of the screen, so kept where PC has it with HUD Android's radar
+#pragma push_macro("RADAR_TOP_FROM_BOTTOM")
+#undef RADAR_TOP_FROM_BOTTOM
+#define RADAR_TOP_FROM_BOTTOM RADAR_PC_TOP_FROM_BOTTOM
+#endif
 // the label's name: Android has no such function
 void drawTripSkipText()
 {
@@ -705,6 +723,9 @@ void drawTripSkipText()
                                             SCALE_HUD_X(HUD_TRIP_SKIP_X) + SCALE_HUD_X(HUD_TRIP_SKIP_SIZE),
                                             HUD_BOTTOM_Y(RADAR_TOP_FROM_BOTTOM) - SCALE_HUD_Y(HUD_TRIP_SKIP_ABOVE_RADAR) + SCALE_HUD_Y(HUD_TRIP_SKIP_SIZE)),
                                       CRGBA(255, 255, 255, 255));
+#if defined(PLATFORM_LINUX)
+#pragma pop_macro("RADAR_TOP_FROM_BOTTOM")
+#endif
 
     CFont::SetBackground(false, false);
     CFont::SetScale(SCALE_HUD_X(HUD_SMALL_TEXT_SCALE_X), SCALE_HUD_Y(HUD_SMALL_TEXT_SCALE_Y));
@@ -715,9 +736,18 @@ void drawTripSkipText()
     CFont::SetDropColor(CRGBA(0, 0, 0, 255));
     CFont::SetFontStyle(FO_FONT_STYLE_SPACEAGE);
     CFont::SetColor(HudColour.GetRGBA(HUD_COLOUR_WHITE));
+#if defined(PLATFORM_LINUX)
+// Phase 7E: placed by PC's radar on the other side of the screen, so kept where PC has it with HUD Android's radar
+#pragma push_macro("RADAR_TOP_FROM_BOTTOM")
+#undef RADAR_TOP_FROM_BOTTOM
+#define RADAR_TOP_FROM_BOTTOM RADAR_PC_TOP_FROM_BOTTOM
+#endif
     CFont::PrintString(SCALE_HUD_X(HUD_TRIP_SKIP_X) + SCALE_HUD_X(HUD_TRIP_SKIP_SIZE) * 0.5f,
                        HUD_BOTTOM_Y(RADAR_TOP_FROM_BOTTOM) - SCALE_HUD_Y(HUD_TRIP_SKIP_ABOVE_RADAR) + SCALE_HUD_Y(HUD_TRIP_SKIP_SIZE) - SCALE_HUD_Y(2.0f),
                        TheText.Get("FEC_TSK"));
+#if defined(PLATFORM_LINUX)
+#pragma pop_macro("RADAR_TOP_FROM_BOTTOM")
+#endif
 }
 
 // (f58, 2026-11-16) Matches with three invented forms, accepted below (#2776, #3296): the disc's brackets (region
@@ -981,8 +1011,22 @@ void CHud::DrawAreaName()
                 else
                     CFont::SetColor(HudColour.GetRGB(HUD_COLOUR_LIGHTBLUE, ZoneTextAlpha));
 
+#if defined(PLATFORM_LINUX)
+// Phase 7E: placed by PC's radar on the other side of the screen, so kept where PC has it with HUD Android's radar
+#pragma push_macro("RADAR_TOP_FROM_BOTTOM")
+#undef RADAR_TOP_FROM_BOTTOM
+#define RADAR_TOP_FROM_BOTTOM RADAR_PC_TOP_FROM_BOTTOM
+// Phase 7G: and PC's radar height, so the bigger radar leaves the zone name where PC has it
+#pragma push_macro("RADAR_HEIGHT")
+#undef RADAR_HEIGHT
+#define RADAR_HEIGHT RADAR_PC_HEIGHT
+#endif
                 CFont::PrintStringFromBottom(HUD_RIGHT_X(HUD_PLAYERINFO_RIGHT_MARGIN),
                                              HUD_BOTTOM_Y(RADAR_TOP_FROM_BOTTOM) + SCALE_HUD_Y(RADAR_HEIGHT), m_ZoneToPrint);
+#if defined(PLATFORM_LINUX)
+#pragma pop_macro("RADAR_HEIGHT")
+#pragma pop_macro("RADAR_TOP_FROM_BOTTOM")
+#endif
                 CFont::SetSlant(0.0f);
             }
             else
@@ -1094,9 +1138,18 @@ void CHud::DrawVehicleName()
                 CFont::SetColor(HudColour.GetRGB(HUD_COLOUR_GREEN, VehicleNameTextAlpha));
                 CFont::SetDropColor(CRGBA(0, 0, 0, VehicleNameTextAlpha));
 
+#if defined(PLATFORM_LINUX)
+// Phase 7E: placed by PC's radar on the other side of the screen, so kept where PC has it with HUD Android's radar
+#pragma push_macro("RADAR_TOP_FROM_BOTTOM")
+#undef RADAR_TOP_FROM_BOTTOM
+#define RADAR_TOP_FROM_BOTTOM RADAR_PC_TOP_FROM_BOTTOM
+#endif
                 if (CTheScripts::bDisplayHud)
                     CFont::PrintString(HUD_RIGHT_X(HUD_PLAYERINFO_RIGHT_MARGIN), HUD_BOTTOM_Y(RADAR_TOP_FROM_BOTTOM),
                                        m_pVehicleNameToPrint);
+#if defined(PLATFORM_LINUX)
+#pragma pop_macro("RADAR_TOP_FROM_BOTTOM")
+#endif
 
                 CFont::SetSlant(0.0f);
             }
@@ -1137,7 +1190,11 @@ void CHud::DrawMissionTimers()
     CFont::SetOrientation(FO_RIGHT);
     CFont::SetRightJustifyWrap(0.0f);
     CFont::SetFontStyle(FO_FONT_STYLE_SPACEAGE);
+#if defined(PLATFORM_LINUX)
+    CFont::SetWrapx(SCREEN_WIDTH);
+#else
     CFont::SetWrapx(SCALE_HUD_X(DEFAULT_HUD_WIDTH));
+#endif
     CFont::SetEdge(2);
     CFont::SetDropColor(CRGBA(0, 0, 0, 255));
 
@@ -1253,6 +1310,51 @@ void CHud::DrawMissionTimers()
 //   has them too, as one would write both alike). A (float) cast there does the same; brackets round the whole sum,
 //   round the difference or round SCALE_HUD_Y(28.0f), the product's or the sum's terms the other way round and a
 //   double 0.6 don't.
+#if defined(PLATFORM_LINUX)
+// Phase 7I: the help box's place on a phone (render_fixes_7i.h's PortHelpBoxOrigin), in HUD units so PC's
+// SCALE_HUD_X(HUD_HELP_BOX_X) and SCALE_HUD_Y(HUD_HELP_BOX_Y) below give it: clear of the left dock's buttons and the
+// FPS badge (PC HUD), right of the top left radar (Android HUD), inside the 16:9 frame between a cutscene's side bars
+static void PortHelpBoxUnits(float *xUnits, float *yUnits)
+{
+    PortHelpBoxInput in;
+    in.screenW = (float)RsGlobal.screenWidth;
+    in.screenH = (float)RsGlobal.screenHeight;
+    in.multX = HUD_MULT_X;
+    in.multY = HUD_MULT_Y;
+    in.wideScreen = TheCamera.m_WideScreenOn != 0;
+    in.smartBorders = PortSmartCutsceneBorders();
+    in.androidHud = PortHudAndroidStyle();
+    in.radarRightUnits = PORT_RADAR_ANDROID_LEFT + RADAR_WIDTH;
+    // v1.0.0: the Android radar sits that much further right with a notch on the left, and the box clears the notch
+    in.radarRightUnits += PortHudSafeLeftUnits(in.screenW, in.screenH);
+    in.safeLeftPx = PortHudSafeLeftPx(in.screenW);
+    float x, y;
+    PortHelpBoxOrigin(in, &x, &y);
+    *xUnits = in.multX > 0.0f ? x / in.multX : PORT_HELP_BOX_X;
+    *yUnits = in.multY > 0.0f ? y / in.multY : PORT_HELP_BOX_Y;
+}
+
+static float PortHelpBoxXUnits()
+{
+    float x, y;
+    PortHelpBoxUnits(&x, &y);
+    return x;
+}
+
+static float PortHelpBoxYUnits()
+{
+    float x, y;
+    PortHelpBoxUnits(&x, &y);
+    return y;
+}
+
+#pragma push_macro("HUD_HELP_BOX_X")
+#pragma push_macro("HUD_HELP_BOX_Y")
+#undef HUD_HELP_BOX_X
+#undef HUD_HELP_BOX_Y
+#define HUD_HELP_BOX_X (PortHelpBoxXUnits())
+#define HUD_HELP_BOX_Y (PortHelpBoxYUnits())
+#endif
 void CHud::DrawHelpText()
 {
     if (m_HelpMessage[0])
@@ -1384,7 +1486,11 @@ void CHud::DrawHelpText()
                 CFont::SetColor(HudColour.GetRGBA(HUD_COLOUR_WHITE));
 
                 uint8 nWideScreenOffset = 0;
+#if defined(PLATFORM_LINUX)
+                if (TheCamera.m_WideScreenOn && !PortWidescreenGamePref(FrontEndMenuManager.m_PrefsUseWideScreen != 0))
+#else
                 if (TheCamera.m_WideScreenOn && !FrontEndMenuManager.m_PrefsUseWideScreen)
+#endif
                     nWideScreenOffset = HUD_HELP_WIDESCREEN_DROP;
 
                 // 150 is HUD_HELP_BOX_Y_OFFSET, written as an int: the original adds it to the byte offset before the
@@ -1451,9 +1557,18 @@ void CHud::DrawHelpText()
         m_HelpMessageState = ZONE_OFF;
 }
 
+#if defined(PLATFORM_LINUX)
+#pragma pop_macro("HUD_HELP_BOX_Y")
+#pragma pop_macro("HUD_HELP_BOX_X")
+#endif
 void CHud::DrawScriptText(Bool8 bBeforeFade)
 {
     char TempString[MAX_MESSAGE_LENGTH];
+
+#if defined(PLATFORM_LINUX)
+    // the scripts' sprites and texts (DYOM's menus among them) keep the stretched 640 x 448 layout
+    int portHudDepth = PortHudSuspend();
+#endif
 
     CTheScripts::DrawScriptSpritesAndRectangles(bBeforeFade);
 
@@ -1512,6 +1627,9 @@ void CHud::DrawScriptText(Bool8 bBeforeFade)
             }
         }
     }
+#if defined(PLATFORM_LINUX)
+    PortHudResume(portHudDepth);
+#endif
 }
 
 // The message's width and centre are scaled as Android's source writes them, with no brackets round the product. The
@@ -2355,7 +2473,11 @@ void CHud::DrawCrossHairs()
             float f3rdPersonAimY = RsGlobal.screenHeight * CCamera::m_f3rdPersonCHairMultY;
             float fScopeSizeMult = pPlayerPed->GetWeaponRadiusOnScreen();
 
+#if defined(PLATFORM_LINUX)
+            if (fScopeSizeMult == PLAYER_MIN_WEAPON_RADIUS_ON_SCREEN && !PortHideCrosshairDot())
+#else
             if (fScopeSizeMult == PLAYER_MIN_WEAPON_RADIUS_ON_SCREEN)
+#endif
                 CSprite2d::DrawRect(
                     CRect(f3rdPersonAimX - 1.0f, f3rdPersonAimY - 1.0f, f3rdPersonAimX + 1.0f, f3rdPersonAimY + 1.0f),
                     CRGBA(255, 255, 255, 255));
@@ -2657,12 +2779,31 @@ void CHud::DrawPlayerInfo()
 
     if (m_WeaponState != ZONE_OFF)
     {
+#if defined(PLATFORM_LINUX)
+        // Phase 7E: the icon's offset is a share of the HUD's 640-unit width, scaled as the clock, health and money
+        // are. PC's screenWidth * part is the same while the HUD maps 640 units to the screen's width; with the
+        // widescreen fix's narrower units it pushed the fist far left of the clock and health bar on 20:9 phones
+        // v1.0.0: and inside the cutout's right safe inset, as HUD_RIGHT_X
+        DrawWeaponIcon(pPlayerPed, RsGlobal.screenWidth - PortHudSafeRightPx(SCREEN_WIDTH) - (SCALE_HUD_X(HUD_PLAYERINFO_RIGHT_MARGIN) + SCALE_HUD_X(DEFAULT_HUD_WIDTH * HUD_WEAPON_ICON_SCREEN_PART)),
+                       SCALE_HUD_Y(HUD_PLAYERINFO_WEAPON_Y), alpha);
+#else
         DrawWeaponIcon(pPlayerPed, RsGlobal.screenWidth - (SCALE_HUD_X(HUD_PLAYERINFO_RIGHT_MARGIN) + RsGlobal.screenWidth * HUD_WEAPON_ICON_SCREEN_PART),
                        SCALE_HUD_Y(HUD_PLAYERINFO_WEAPON_Y), alpha);
+#endif
         if (CWorld::Players[1].pPed)
             DrawWeaponIcon(CWorld::Players[1].pPed, RsGlobal.screenWidth - (SCALE_HUD_X(HUD_PLAYERINFO_RIGHT_MARGIN) + HUD_PLAYERINFO_PLAYER2_WEAPON_X_OFFSET),
                            GetYPosBasedOnHealth(CWorld::PlayerInFocus, SCALE_HUD_Y(HUD_PLAYERINFO_PLAYER2_WEAPON_Y), 12), alpha);
 
+#if defined(PLATFORM_LINUX)
+        // Phase 7E: the ammo under the icon, at the icon's scaled offset (above)
+        DrawWeaponAmmo(pPlayerPed,
+                       RsGlobal.screenWidth - PortHudSafeRightPx(SCREEN_WIDTH) - ((SCALE_HUD_X(DEFAULT_HUD_WIDTH * HUD_WEAPON_ICON_SCREEN_PART)) + SCALE_HUD_X(HUD_PLAYERINFO_RIGHT_MARGIN)) + (SCALE_HUD_X(HUD_PLAYERINFO_WEAPON_ICON_WIDTH) * 0.5f),
+                       SCALE_HUD_Y(HUD_PLAYERINFO_WEAPON_Y) + SCALE_HUD_Y(HUD_PLAYERINFO_AMMO_Y_OFFSET), alpha);
+        if (CWorld::Players[1].pPed)
+            DrawWeaponAmmo(CWorld::Players[1].pPed,
+                           RsGlobal.screenWidth - PortHudSafeRightPx(SCREEN_WIDTH) - ((SCALE_HUD_X(DEFAULT_HUD_WIDTH * HUD_WEAPON_ICON_SCREEN_PART)) + SCALE_HUD_X(HUD_PLAYERINFO_RIGHT_MARGIN)) + (SCALE_HUD_X(HUD_PLAYERINFO_WEAPON_ICON_WIDTH) * 0.5f),
+                           GetYPosBasedOnHealth(CWorld::PlayerInFocus, SCALE_HUD_Y(HUD_PLAYERINFO_PLAYER2_WEAPON_Y) + SCALE_HUD_Y(HUD_PLAYERINFO_AMMO_Y_OFFSET), 12), alpha);
+#else
         // Accepted as the original's (PC-only brackets, class B, #3296, maintainer 2026-11-20; was FAKEMATCH #1622).
         // Only the doubled parentheses give the original's order of the sum
         DrawWeaponAmmo(pPlayerPed,
@@ -2672,5 +2813,6 @@ void CHud::DrawPlayerInfo()
             DrawWeaponAmmo(CWorld::Players[1].pPed,
                            RsGlobal.screenWidth - (((RsGlobal.screenWidth * HUD_WEAPON_ICON_SCREEN_PART)) + SCALE_HUD_X(HUD_PLAYERINFO_RIGHT_MARGIN)) + (SCALE_HUD_X(HUD_PLAYERINFO_WEAPON_ICON_WIDTH) * 0.5f),
                            GetYPosBasedOnHealth(CWorld::PlayerInFocus, SCALE_HUD_Y(HUD_PLAYERINFO_PLAYER2_WEAPON_Y) + SCALE_HUD_Y(HUD_PLAYERINFO_AMMO_Y_OFFSET), 12), alpha);
+#endif
     }
 }

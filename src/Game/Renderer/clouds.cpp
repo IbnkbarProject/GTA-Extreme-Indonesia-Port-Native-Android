@@ -1,3 +1,7 @@
+#if defined(PLATFORM_LINUX)
+extern "C" int PortPerfCloudCount();
+extern "C" int PortPerfMovingFogCount();
+#endif
 #include "clouds.h"
 #include <rpworld.h>
 #include <string.h>
@@ -22,6 +26,10 @@
 #include "../RwStuff/lights.h"
 #include "../RwStuff/setup.h"
 #include "../Vehicles/Vehicle.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/imfx_port.h"
+#include "../../../port/linux/platform/render_fixes_7i.h"
+#endif
 
 // The file's .data is in the DWARF's line order, as the original's is (8d5370-8d579c): the rainbow's colours (86-88),
 // the volumetric clouds' values, the low clouds (113-115), the stars (160-162), RandomArray (1056) and
@@ -159,7 +167,11 @@ void CClouds::Render()
             CVector Coors(0.0f, -100.0f, 15.0f);
             Coors += TheCamera.GetPosition();
 
-            if (CSprite::CalcScreenCoors(Coors, &ScreenCoors, &ScaleX, &ScaleY, false, true))
+            if (CSprite::CalcScreenCoors(Coors, &ScreenCoors, &ScaleX, &ScaleY, false, true)
+#if defined(PLATFORM_LINUX)
+                && !PortImfxDrawMoon(ScreenCoors, MoonBrightNess)
+#endif
+            )
             {
                 const float RecipZ = 1.0f / CDraw::GetFarClipZ();
                 float LunarCycle = CClock::GetGameClockDays() / MOON_CYCLE_DAYS;
@@ -237,7 +249,12 @@ void CClouds::Render()
                     const float RecipZ = 1.0f / ScreenCoors.z;
                     ThisStarsBrightNess = StarsBrightNess * (1.0f - (CGeneral::GetRandomNumber() & 31) * 0.015f);
                     CSprite::RenderBufferedOneXLUSprite(ScreenCoors.x, ScreenCoors.y, ScreenCoors.z,
+#if defined(PLATFORM_LINUX)
+                                                        StarSizes[Stars % NUM_STAR_POSITIONS] * 0.8f *
+                                                            (PortImfxProportionalCoronas() ? ScaleY : ScaleX),
+#else
                                                         StarSizes[Stars % NUM_STAR_POSITIONS] * 0.8f * ScaleX,
+#endif
                                                         StarSizes[Stars % NUM_STAR_POSITIONS] * 0.8f * ScaleY,
                                                         ThisStarsBrightNess, ThisStarsBrightNess, ThisStarsBrightNess,
                                                         255, RecipZ, 255);
@@ -257,6 +274,10 @@ void CClouds::Render()
             if (CSprite::CalcScreenCoors(Coors, &ScreenCoors, &ScaleX, &ScaleY, false, true))
             {
                 const float RecipZ = 1.0f / ScreenCoors.z;
+#if defined(PLATFORM_LINUX)
+                if (PortImfxProportionalCoronas())
+                    ScaleX = ScaleY;
+#endif
                 CSprite::RenderOneXLUSprite(ScreenCoors.x, ScreenCoors.y, ScreenCoors.z, ScaleX * 5.0f, ScaleY * 5.0f,
                                             ThisStarsBrightNess, ThisStarsBrightNess, ThisStarsBrightNess, 255, RecipZ,
                                             255, 0, 0);
@@ -436,6 +457,13 @@ void CClouds::RenderSkyPolys()
     TempBufferIndicesStored = 0;
     TempBufferVerticesStored = 0;
 
+#if defined(PLATFORM_LINUX)
+    // Phase 7I: the quads' half width (PC's Right * 1.4f) from the camera's view window, so a 20:9 screen's FOV
+    // widened at speed (past 109 degrees) never sees past their sides; Right scaled here makes each Right * 1.4f the
+    // wider half width (no more triangles)
+    if (Scene.camera)
+        Right *= PortSkyHalfWidth(RwCameraGetViewWindow(Scene.camera)->x) / 1.4f;
+#endif
     SetUpOneSkyPoly(Center + (Forward - Right * 1.4f + CVector(0.0f, 0.0f, 0.5f)) * 30.0f,
                     Center + (Right * 1.4f + Forward + CVector(0.0f, 0.0f, 0.5f)) * 30.0f, Center + (Forward - Right * 1.4f) * 30.0f,
                     Center + (Right * 1.4f + Forward) * 30.0f, CTimeCycle::GetSkyTopRed(), CTimeCycle::GetSkyTopGreen(),
@@ -964,6 +992,10 @@ void CClouds::VolumetricCloudsRender()
         m_fVolumetricCloudDensity = 0.5f;
 
     m_VolumetricCloudsUsedNum = m_fVolumetricCloudDensity * NUM_VOLUMETRIC_CLOUDS;
+#if defined(PLATFORM_LINUX)
+    if (m_VolumetricCloudsUsedNum > PortPerfCloudCount())
+        m_VolumetricCloudsUsedNum = PortPerfCloudCount();
+#endif
     if (m_VolumetricCloudsUsedNum <= 0)
         return;
     if (m_VolumetricCloudsUsedNum > NUM_VOLUMETRIC_CLOUDS)
@@ -1134,6 +1166,11 @@ void CClouds::VolumetricCloudsRender()
             z = ms_vc.pos[c].z;
 
             CVector cloudPos(x, y, z);
+#if defined(PLATFORM_LINUX)
+            if (DotProduct(cloudPos - posCamera, TheCamera.m_cameraMatrix.GetForward()) <
+                -CMaths::Max(sx, CMaths::Max(sy, sz)))
+                continue;
+#endif
 
             Int32 colorIndex = 0;
             Int32 colorIndexCount = 0;
@@ -1231,7 +1268,11 @@ CVector CClouds::MovingFog_GetWind()
 
 Int32 CClouds::MovingFog_GetFirstFreeSlot()
 {
+#if defined(PLATFORM_LINUX)
+    for (Int32 i = 0; i < PortPerfMovingFogCount(); i++)
+#else
     for (Int32 i = 0; i < NUM_MOVING_FOG; i++)
+#endif
     {
         if (!ms_mf.bUsed[i])
             return i;
@@ -1282,7 +1323,11 @@ void CClouds::MovingFog_Update()
 
     CVector wind = MovingFog_GetWind();
 
+#if defined(PLATFORM_LINUX)
+    for (Int32 i = 0; i < PortPerfMovingFogCount(); i++)
+#else
     for (Int32 i = 0; i < NUM_MOVING_FOG; i++)
+#endif
     {
         float fDistance = (ms_mf.pos[i] - posCamera).Magnitude();
 
@@ -1313,6 +1358,9 @@ void CClouds::MovingFog_Update()
 
 void CClouds::MovingFogRender()
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortPerfMovingFogCount()) return;
+#endif
     if (MovingFog_GetFXIntensity() == 0.0f)
         return;
 
@@ -1378,11 +1426,19 @@ void CClouds::MovingFogRender()
     if (b > 255)
         b = 255;
 
+#if defined(PLATFORM_LINUX)
+    for (Int32 c = 0; c < PortPerfMovingFogCount(); c++)
+#else
     for (Int32 c = 0; c < NUM_MOVING_FOG; c++)
+#endif
     {
         if (ms_mf.bUsed[c])
         {
             s = ms_mf.fSize[c];
+#if defined(PLATFORM_LINUX)
+            if (DotProduct(ms_mf.pos[c] - posCamera, TheCamera.m_cameraMatrix.GetForward()) < -s)
+                continue;
+#endif
             x = ms_mf.pos[c].x;
             y = ms_mf.pos[c].y;
             z = ms_mf.pos[c].z;

@@ -20,6 +20,14 @@
 // the game creates its pools.
 void PortLimitsInitialise();
 
+// Sets the ini's StreamingMemory again. The level load's CStreaming::Init resets
+// the streaming memory after PortLimitsInitialise, so this is called after it.
+extern "C" void PortLimitsApplyStreamingMemory(void);
+
+// The ini's StreamingMemory in bytes, 0 when it keeps the game's value. CLEO's
+// writes to the PC address of the streaming memory stay at or under it.
+extern "C" unsigned int PortLimitStreamingMemory(void);
+
 // The pool sizes CPools::Initialise uses. They return the game's own defaults
 // until PortLimitsInitialise reads a config.
 extern "C" int PortLimitPedPool(void);

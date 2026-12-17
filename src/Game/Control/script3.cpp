@@ -7,6 +7,12 @@
 #if defined(GTA_PORT)
 extern "C" void PortMissionNotePassed(void);  // port/linux/platform/mission_tools.cpp
 #endif
+#if defined(PLATFORM_LINUX)
+#include <string.h>
+class CRunningScript;
+// LOAD_SPECIAL_CHARACTER's slot and name, for the [skin] log (port/linux/platform/cleo.cpp)
+extern "C" void PortScriptNoteSpecialChar(CRunningScript *script, int slot, int model, const char *name);
+#endif
 
 #include "darkel.h"
 #include "carctrl.h"
@@ -67,7 +73,12 @@ Int8 CRunningScript::ProcessCommands500To599(Int32 CurrCommand)
     Int32 PlayerSlot;
     Char *pString;
     Char TextLabel[10];
+#if defined(PLATFORM_LINUX)
+    // LOAD_SPECIAL_CHARACTER: a CLEO script passes an IMG entry's name of up to 24 characters (see the command)
+    Char ModelFilename[32];
+#else
     Char ModelFilename[15];
+#endif
     CVector vCarUp;
     CVector FirstPedCoors, SecondPedCoors;
     CVector Diff;
@@ -388,12 +399,27 @@ Int8 CRunningScript::ProcessCommands500To599(Int32 CurrCommand)
     case COMMAND_LOAD_SPECIAL_CHARACTER:
         CollectParameters(1);
         ScriptParams[0]--;
+#if defined(PLATFORM_LINUX)
+        // GTA IND's skin_o.cs passes a 20-byte long string (0x0E) it fills with a CLEO\SKIN.IMG name such as
+        // "Jeremy_Stone" or "sule prikitiw". PC's loop copied it whole; the port's bounded read (script.cpp) kept 7
+        // characters for this command's 8, the extra-objects directory had no "jeremy_" and the slot failed to load
+        // twice (model 299 broken). An IMG name is 24 bytes with its NUL; 8- and 16-character labels read as before
+        memset(ModelFilename, 0, sizeof(ModelFilename));
+        ReadTextLabelFromScript(ModelFilename, 24);
+        for (CharLoop = 0; CharLoop < 24 && ModelFilename[CharLoop]; CharLoop++)
+        {
+            if (ModelFilename[CharLoop] >= 'A' && ModelFilename[CharLoop] <= 'Z')
+                ModelFilename[CharLoop] += 'a' - 'A';
+        }
+        PortScriptNoteSpecialChar(this, ScriptParams[0] + 1, ScriptParams[0] + MODEL_SPECIAL01, ModelFilename);
+#else
         ReadTextLabelFromScript(ModelFilename, SCRIPT_TEXT_LABEL_LENGTH);
         for (CharLoop = 0; CharLoop < SCRIPT_TEXT_LABEL_LENGTH; CharLoop++)
         {
             if (ModelFilename[CharLoop] >= 'A' && ModelFilename[CharLoop] <= 'Z')
                 ModelFilename[CharLoop] += 'a' - 'A';
         }
+#endif
         CStreaming::RequestSpecialChar(ScriptParams[0], ModelFilename, STRFLAG_MISSION_REQUIRED | STRFLAG_FORCE_LOAD);
         CTheScripts::ScriptResourceManager.AddToResourceManager(ScriptParams[0] + MODEL_SPECIAL01, SCRIPT_RESOURCE_MODEL, this);
         return 0;
@@ -439,22 +465,34 @@ Int8 CRunningScript::ProcessCommands500To599(Int32 CurrCommand)
     case COMMAND_REQUEST_MODEL:
         CollectParameters(1);
         ModelIndex = ScriptParams[0];
+#if defined(PLATFORM_LINUX)
+        if (ModelIndex <= -NUM_USED_OBJECTS) { return 0; }
+#endif
         if (ModelIndex < 0)
         {
             ArrayIndex = -ModelIndex;
             ModelIndex = CTheScripts::UsedObjectArray[ArrayIndex].Index;
         }
+#if defined(PLATFORM_LINUX)
+        if (ModelIndex < 0 || ModelIndex >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(ModelIndex)) { return 0; }
+#endif
         CStreaming::RequestModel(ModelIndex, STRFLAG_MISSION_REQUIRED | STRFLAG_FORCE_LOAD);
         CTheScripts::ScriptResourceManager.AddToResourceManager(ModelIndex, SCRIPT_RESOURCE_MODEL, this);
         return 0;
     case COMMAND_HAS_MODEL_LOADED:
         CollectParameters(1);
         ModelIndex = ScriptParams[0];
+#if defined(PLATFORM_LINUX)
+        if (ModelIndex <= -NUM_USED_OBJECTS) { UpdateCompareFlag(FALSE); return 0; }
+#endif
         if (ModelIndex < 0)
         {
             ArrayIndex = -ModelIndex;
             ModelIndex = CTheScripts::UsedObjectArray[ArrayIndex].Index;
         }
+#if defined(PLATFORM_LINUX)
+        if (ModelIndex < 0 || ModelIndex >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(ModelIndex)) { UpdateCompareFlag(FALSE); return 0; }
+#endif
         LatestCmpFlagResult = FALSE;
         if (CStreaming::HasModelLoaded(ModelIndex))
             LatestCmpFlagResult = TRUE;
@@ -463,11 +501,17 @@ Int8 CRunningScript::ProcessCommands500To599(Int32 CurrCommand)
     case COMMAND_MARK_MODEL_AS_NO_LONGER_NEEDED:
         CollectParameters(1);
         ModelIndex = ScriptParams[0];
+#if defined(PLATFORM_LINUX)
+        if (ModelIndex <= -NUM_USED_OBJECTS) { return 0; }
+#endif
         if (ModelIndex < 0)
         {
             ArrayIndex = -ModelIndex;
             ModelIndex = CTheScripts::UsedObjectArray[ArrayIndex].Index;
         }
+#if defined(PLATFORM_LINUX)
+        if (ModelIndex < 0 || ModelIndex >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(ModelIndex)) { return 0; }
+#endif
         if (CTheScripts::ScriptResourceManager.RemoveFromResourceManager(ModelIndex, SCRIPT_RESOURCE_MODEL, this))
             CStreaming::SetMissionDoesntRequireModel(ModelIndex);
         return 0;

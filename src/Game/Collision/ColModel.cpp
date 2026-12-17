@@ -514,7 +514,11 @@ CColModel::CColModel()
     m_deleteUncompressed = true;
 }
 
+#if defined(PLATFORM_LINUX)
+void *CColModel::operator new(size_t nSize) throw()  // NULL when the pool is full (ColModel.h)
+#else
 void *CColModel::operator new(size_t nSize)
+#endif
 {
     return CPools::GetColModelPool().New();
 }

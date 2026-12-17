@@ -112,6 +112,9 @@ CVector CPopulation::RegenerationFront;
 // the file's .data (8d2530), Android's
 float CPopulation::PedDensityMultiplier = 1.0f;
 Int32 CPopulation::m_AllRandomPedsThisType = -1;
+#if defined(PLATFORM_LINUX)
+extern "C" int PortPerfMaxPeds(int wanted);  // port/linux/platform/perf_tuning.cpp
+#endif
 Int32 CPopulation::MaxNumberOfPedsInUse = POP_DEFAULT_MAX_PEDS;
 Int32 CPopulation::NumberOfPedsInUseInterior = POP_DEFAULT_MAX_PEDS_INTERIOR;
 UInt32 CPopulation::m_TranslationArray[NUM_POP_PED_GROUPS][POP_WORLD_ZONES] = {
@@ -151,7 +154,12 @@ void CPopulation::Initialise()
 
     PedDensityMultiplier = 1.0f;
     m_AllRandomPedsThisType = -1;
+#if defined(PLATFORM_LINUX)
+    // Phase 7D: the launcher's Traffic LOW (perf_tuning.cpp) caps it at 12
+    MaxNumberOfPedsInUse = PortPerfMaxPeds(POP_DEFAULT_MAX_PEDS);
+#else
     MaxNumberOfPedsInUse = POP_DEFAULT_MAX_PEDS;
+#endif
     NumberOfPedsInUseInterior = POP_DEFAULT_MAX_PEDS_INTERIOR;
     bInPoliceStation = false;
     m_bDontCreateRandomGangMembers = false;
@@ -1890,10 +1898,16 @@ void CPopulation::CreateWaitingCoppers(CVector SpawnCoors, float SpawnOrientatio
 
                         CPed *pTargetPed = FindPlayerPed();
                         CTaskComplexKillPedOnFoot *pTask = new CTaskComplexKillPedOnFoot(pTargetPed, -1, 0, 0, 0, 2);
+#if defined(PLATFORM_LINUX)
+                        if (pTask) {  // v1.0.0: a full pool gives NULL (operator new is throw())
+#endif
                         pTask->SetAimImmediate(true);
                         pTask->SetWaitForPlayerToBeSafe(true);
                         CEventScriptCommand event(TASK_PRIORITY_PRIMARY, pTask, false);
                         pPed->GetPedIntelligence()->AddEvent(event, false);
+#if defined(PLATFORM_LINUX)
+                        }
+#endif
                         pPed->GetPedIntelligence()->Process();
                         NumberCopPeds--;
                     }

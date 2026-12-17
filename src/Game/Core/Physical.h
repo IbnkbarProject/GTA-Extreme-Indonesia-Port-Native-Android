@@ -16,7 +16,14 @@ class CRepeatSector;
 
 // gravity: the speed it takes off an entity each 50 fps step (and, times the mass, its force on hanging physics and
 // the soft collisions' push). Real name unknown: Android and libGTASA have the literal
+#if defined(PLATFORM_LINUX)
+// the original reads its 0.008f from 0x863984 wherever it uses this, and CLEO scripts write it there; the port keeps it
+// in a variable that port/linux/platform/pc_compat_game.cpp writes for them (defined in Physical.cpp)
+extern float gPortPhysicalGravity;
+#define PHYSICAL_GRAVITY gPortPhysicalGravity
+#else
 #define PHYSICAL_GRAVITY 0.008f  // real name unknown
+#endif
 // the frames an object or a bike has to stay still before it goes static (m_nNoOfStaticFrames' cap)
 #define PHYSICAL_MAX_STATIC_FRAMES 10  // real name unknown
 // the entities an entity that uses collision records remembers hitting (m_aCollisionRecordPtrs)

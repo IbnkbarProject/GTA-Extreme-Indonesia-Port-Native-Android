@@ -131,12 +131,23 @@ char version_name[64];
 // the movie tool's table, so they're Main.cpp's or LoadMonitor.cpp's; nothing says which
 uint8 MainUnusedData[2] = {1, 1};
 #include "../SaveLoad/GenericGameStorage.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/gtaind_mods.h"
+#endif
 
 bool DoRWStuffStartOfFrame_Horizon(Int16 TopRed, Int16 TopGreen, Int16 TopBlue, Int16 BottomRed, Int16 BottomGreen,
                                    Int16 BottomBlue, Int16 alpha);
 
 // the launcher's Shadows setting (platform/shadow_quality.cpp): 0 off, 1 low, 2 PC's full path
 extern "C" int PortShadowQuality();
+#if defined(PLATFORM_LINUX)
+// the launcher's GRAPHICS performance knobs (port/linux/platform/perf_tuning.cpp)
+extern "C" bool PortPerfPlants();
+extern "C" bool PortPerfReflections();
+// the [perf] line's frame split (perf_tuning.cpp): 0 the frame starts, 1 the game's logic is done, 2 the frame is
+// drawn (queued for the render thread), 3 it is shown
+extern "C" void PortFrameMark(int stage);
+#endif
 
 // PC-only stubs with no name or use in any source (was FAKEMATCH #2912; closed as unimprovable, maintainer 2026-11-19)
 // EmptyMainFunction2 and EmptyMainFunction3 are written as free functions with
@@ -445,10 +456,20 @@ gColourBottom.alpha = 255;
     CMovingThings::Render_BeforeClouds();
 
     CClouds::Render();
+#if defined(PLATFORM_LINUX)
+    // Phase 7I: whatever the sky's 2D effects (the moon, the IMFX flare) left, the world after them wraps
+    RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void *)rwTEXTUREADDRESSWRAP);
+#endif
 
     CRenderer::RenderRoads();
 
+#if defined(PLATFORM_LINUX)
+    // Phase 7D: the launcher's Reflections switch (the wet roads' light reflections)
+    if (PortPerfReflections())
+        CCoronas::RenderReflections();
+#else
     CCoronas::RenderReflections();
+#endif
 
     DefinedState();
 
@@ -579,6 +600,10 @@ void RenderScene()
         CMovingThings::Render_BeforeClouds();
         CClouds::Render();
     }
+#if defined(PLATFORM_LINUX)
+    // Phase 7I: whatever the sky's 2D effects (the moon, the IMFX flare) left, the world after them wraps
+    RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void *)rwTEXTUREADDRESSWRAP);
+#endif
 
     RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
     RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
@@ -588,7 +613,13 @@ void RenderScene()
 
     CRenderer::RenderRoads();
 
+#if defined(PLATFORM_LINUX)
+    // Phase 7D: the launcher's Reflections switch (the wet roads' light reflections)
+    if (PortPerfReflections())
+        CCoronas::RenderReflections();
+#else
     CCoronas::RenderReflections();
+#endif
 
     CRenderer::RenderEverythingBarRoads();
 
@@ -623,7 +654,12 @@ void RenderScene()
         // leaves it on, and the shadow functions set its reference to 0, so a pixel needs some alpha: the light patches
         // the fires and the pickups store (SHAD_TYPE_ADDITIVE) carry their light in the colour, with a brightness, the
         // vertices' alpha, of 0, so every pixel of them was thrown away and the glow on the ground never showed
+#if defined(PLATFORM_LINUX)
+        // Phase 7D: RenderWare writes the state's 32 bits; the pointer's other half was the stack's
+        void *alphaTestFunction = NULL;
+#else
         void *alphaTestFunction;
+#endif
         RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTION, &alphaTestFunction);
         RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, (void *)rwALPHATESTFUNCTIONALWAYS);
         int shadowQuality2 = PortShadowQuality();
@@ -647,7 +683,13 @@ void RenderScene()
 
     g_breakMan.Render(true);
 
+#if defined(PLATFORM_LINUX)
+    // Phase 7D: the launcher's Grass switch
+    if (PortPerfPlants())
+        CPlantMgr::Render();
+#else
     CPlantMgr::Render();
+#endif
 
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
 
@@ -665,7 +707,13 @@ void RenderScene()
         RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
     }
 
+#if defined(PLATFORM_LINUX)
+    // Phase 7G: no stencil pass unless the launcher's Shadows is High
+    if (PortShadowQuality() >= 2)
+        RenderStencilShadows();
+#else
     RenderStencilShadows();
+#endif
 }
 
 void RenderDebugShit()
@@ -720,6 +768,12 @@ void RenderEffects()
     CPostEffects::Render();
 }
 
+#if defined(PLATFORM_LINUX)
+// port/linux/platform/perf_tuning.cpp: the renderer's depth, blend and stencil states sent to GL again as RenderWare's
+// cache has them
+extern "C" void PortRenderResyncState();
+
+#endif
 // the scaled sizes go through SCALE_HUD_X and SCALE_HUD_Y: written out as `h / 2 + 170.0f * (h / 448.0f)`, cl does each sum's fiadd
 // after the first argument's push, and the macro's brackets round the product put it where the original has it
 void Render2dStuff()
@@ -732,6 +786,11 @@ void Render2dStuff()
     RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)FALSE);
 
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
+#if defined(PLATFORM_LINUX)
+    // Phase v44: the HUD drawn with GL as these states say, whatever the effects and post effects before it queued
+    // past the cache (a blit's depth writes, blending): a cached value the calls above repeat would be a no-op
+    PortRenderResyncState();
+#endif
 
     CReplay::Display();
 
@@ -739,7 +798,12 @@ void Render2dStuff()
 
     CPickups::RenderPickUpText();
 
+#if defined(PLATFORM_LINUX)
+    // v1.0.0: LAYAR LEBAR is on with the widescreen fix: its smart borders still come from DrawBordersForWideScreen
+    if (TheCamera.m_WideScreenOn && !PortWidescreenGamePref(FrontEndMenuManager.m_PrefsUseWideScreen != 0))
+#else
     if (TheCamera.m_WideScreenOn && !FrontEndMenuManager.m_PrefsUseWideScreen)
+#endif
     {
         TheCamera.DrawBordersForWideScreen();
     }
@@ -786,6 +850,9 @@ void Render2dStuff()
                             black);
     }
 
+#if defined(PLATFORM_LINUX)
+    PortHudBegin();
+#endif
     AudioEngine.DisplayRadioStationName();
 
     CHud::Draw();
@@ -796,6 +863,9 @@ void Render2dStuff()
     CDarkel::DrawMessages();
     CGarages::PrintMessages();
     RenderFontBuffer();
+#if defined(PLATFORM_LINUX)
+    PortHudEnd();
+#endif
 }
 
 void drawMenu()
@@ -806,10 +876,16 @@ void drawMenu()
 
 void Render2dStuffAfterFade()
 {
+#if defined(PLATFORM_LINUX)
+    PortHudBegin();
+#endif
     CHud::DrawAfterFade();
 
     CMessages::Display(false);
     RenderFontBuffer();
+#if defined(PLATFORM_LINUX)
+    PortHudEnd();
+#endif
     CCredits::Render();
 }
 
@@ -955,6 +1031,9 @@ void Idle(void *param)
 #endif
 
     CTimer::Update();
+#if defined(PLATFORM_LINUX)
+    PortFrameMark(0);
+#endif
 
     CSprite2d::InitPerFrame();
     CFont::InitPerFrame();
@@ -966,6 +1045,9 @@ void Idle(void *param)
     AudioEngine.Service();
 
     SetLightsWithTimeOfDayColour(Scene.world);
+#if defined(PLATFORM_LINUX)
+    PortFrameMark(1);
+#endif
 
     if (param == NULL)
         return;
@@ -1042,7 +1124,13 @@ void Idle(void *param)
     Render2dStuffAfterFade();
     CCredits::Render();
 
+#if defined(PLATFORM_LINUX)
+    PortFrameMark(2);
     DoRWStuffEndOfFrame();
+    PortFrameMark(3);
+#else
+    DoRWStuffEndOfFrame();
+#endif
 }
 
 RsEventStatus AppEventHandler(RsEvent event, void *param)

@@ -18,6 +18,9 @@
 #include "../Task/Task.h"
 #include <stdlib.h>
 #include <string.h>
+#if defined(PLATFORM_LINUX)
+#include <stdio.h>
+#endif
 // the original's file works out Camera.h and handlingMgr.h's constants at startup (84fe70-84ff10, #383)
 #include "../Vehicles/handlingMgr.h"
 
@@ -379,8 +382,23 @@ void CClothes::ConstructPedModel(uint32 modelId, CPedClothesDesc &clothesDesc, c
 
     CPedModelInfo *pPedModelInfo = (CPedModelInfo *)CModelInfo::GetModelInfo(modelId);
     CClumpModelInfo *pBonesModelInfo = pPedModelInfo;
+#if defined(PLATFORM_LINUX)
+    RpClump *pBonesClump = pBonesModelInfo ? pBonesModelInfo->GetClump() : NULL;
+    RwTexDictionary *pTxd = pBonesModelInfo ? CTxdStore::GetTxd(pBonesModelInfo->GetTexDictionary()) : NULL;
+#else
     RpClump *pBonesClump = pBonesModelInfo->GetClump();
     RwTexDictionary *pTxd = CTxdStore::GetTxd(pBonesModelInfo->GetTexDictionary());
+#endif
+#if defined(PLATFORM_LINUX)
+    // v1.0.0: no model, bones or TXD (a skin that never loaded): nothing to build, and building would crash
+    if (!pPedModelInfo || !pBonesClump || !pTxd)
+    {
+        fprintf(stderr, "[skin] ConstructPedModel(%u): no %s, model left as it is\n", (unsigned)modelId,
+                !pPedModelInfo ? "model info" : !pBonesClump ? "clump" : "TXD");
+        CTimer::Resume();
+        return;
+    }
+#endif
 
     RpClump *pPedClump =
         CClothesBuilder::CreateSkinnedClump(pBonesClump, pTxd, clothesDesc, pOldClothesDesc, bCutsceneVersion);
@@ -406,6 +424,22 @@ void CClothes::RebuildCutscenePlayer(CPlayerPed *pPlayer, int32 modelId)
 
 void CClothes::RebuildPlayer(CPlayerPed *pPlayer, bool bForReplay)
 {
+#if defined(PLATFORM_LINUX)
+    // v1.0.0: a special skin (skin_o.cs's model 299 cjsan and the like) has no modular clothes in player.img: rebuilding
+    // it deleted its clump and then found no TXD for ConstructPedModel (port_(2).log: SIGSEGV 0x10 in
+    // CreateSkinnedClump). Only CJ (model 0) is rebuilt; another skin keeps its clump and only the stats follow
+    if (!pPlayer)
+        return;
+    if (pPlayer->GetModelIndex() != 0)
+    {
+        if (!bForReplay && pPlayer->GetPlayerData() && pPlayer->GetPlayerData()->m_pClothes)
+        {
+            pPlayer->GetPlayerData()->m_pClothes->SetFatStat(CStats::GetStatValue(STAT_FAT));
+            pPlayer->GetPlayerData()->m_pClothes->SetStrengthStat(CStats::GetStatValue(STAT_MUSCLE));
+        }
+        return;
+    }
+#endif
     CAnimBlendAssociation *pAnims = RpAnimBlendClumpExtractAssociations((RpClump *)pPlayer->GetRwObject());
 
     CTask *pTask = pPlayer->GetPedIntelligence()->GetTaskSecondaryIK();

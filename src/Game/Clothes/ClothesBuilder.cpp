@@ -99,11 +99,32 @@ RwTexture *CClothesBuilder::PutOnClothes(RwTexture *pDest, int32 txd, uint32 nex
         else
             *pNextTxd = -1;
 
+#if defined(PLATFORM_LINUX)
+        // v1.0.0 (v42): a clothes txd that failed to stream ("refused 20000 (txd file failed)") has no dictionary:
+        // GetFirstTexture(NULL) was the SIGSEGV 0x10 in RwTexDictionaryForAllTextures (port_23021RAA2Y_v40.log). The
+        // layer is left out instead
+        RwTexDictionary *pDict = CTxdStore::GetTxd(txd);
+        if (pDict == NULL)
+        {
+            fprintf(stderr, "[clothes] txd slot %d has no dictionary, layer skipped\n", txd);
+            CStreaming::RemoveModel(txd + RESOURCE_ID_TXD);
+            return pDest;
+        }
+        RwTexture *pTexture = GetFirstTexture(pDict);
+        if (pTexture != NULL)
+        {
+            if (pDest)
+                PlaceTextureOnTopOfTexture(pDest, pTexture);
+            else
+                pDest = CopyTexture(pTexture);
+        }
+#else
         RwTexture *pTexture = GetFirstTexture(CTxdStore::GetTxd(txd));
         if (pDest)
             PlaceTextureOnTopOfTexture(pDest, pTexture);
         else
             pDest = CopyTexture(pTexture);
+#endif
         CStreaming::RemoveModel(txd + RESOURCE_ID_TXD);
         return pDest;
     }
@@ -217,15 +238,40 @@ void CClothesBuilder::ConstructTextures(RwTexDictionary *pTargetTxd, uint32 *pTe
                           fatness / (normal + fatness + strength), CLOTHES_BLEND_NUM_COLOURS);
     }
     else
+#if defined(PLATFORM_LINUX)
+    {
+        // v1.0.0 (v42): no face txd (it failed to stream) is no face texture, not GetFirstTexture(NULL)
+        RwTexture *pFirst = pTxd ? GetFirstTexture(pTxd) : NULL;
+        pTexture = pFirst ? CopyTexture(pFirst) : NULL;
+    }
+#else
         pTexture = CopyTexture(GetFirstTexture(pTxd));
+#endif
     CStreaming::RemoveModel(faceTxdIndex + RESOURCE_ID_TXD);
+#if defined(PLATFORM_LINUX)
+    if (pTexture)
+    {
+        RwTextureSetName(pTexture, clothesTextureNames[CLOTHES_HEAD]);
+        RwTexDictionaryAddTexture(pTargetTxd, pTexture);
+    }
+#else
     RwTextureSetName(pTexture, clothesTextureNames[CLOTHES_HEAD]);
     RwTexDictionaryAddTexture(pTargetTxd, pTexture);
+#endif
 
     // feet
     pTexture = PutOnClothes(NULL, feetTxdIndex, pTextureKeys[CLOTHES_TEX_NECKLACE], &txd10);
+#if defined(PLATFORM_LINUX)
+    // v1.0.0 (v42): PutOnClothes gives NULL for a shoes txd that failed to stream
+    if (pTexture)
+    {
+        RwTextureSetName(pTexture, clothesTextureNames[CLOTHES_SHOES]);
+        RwTexDictionaryAddTexture(pTargetTxd, pTexture);
+    }
+#else
     RwTextureSetName(pTexture, clothesTextureNames[CLOTHES_SHOES]);
     RwTexDictionaryAddTexture(pTargetTxd, pTexture);
+#endif
 
     // accessories
     pTexture = PutOnClothes(NULL, txd10, pTextureKeys[CLOTHES_TEX_WATCH], &txd14);
@@ -258,8 +304,15 @@ void CClothesBuilder::ConstructTextures(RwTexDictionary *pTargetTxd, uint32 *pTe
         CStreaming::LoadAllRequestedModels(true);
         // two statements (#795): in the allocator's log only a named variable gives the first texture a range of its
         // own, which takes esi and leaves txd edi, as the original has them (one statement gives txd esi)
+#if defined(PLATFORM_LINUX)
+        // v1.0.0 (v42): no dictionary (the txd failed to stream) or no texture in it: CopyTexture is skipped
+        RwTexDictionary *pDict = CTxdStore::GetTxd(txd);
+        pTexture = pDict ? GetFirstTexture(pDict) : NULL;
+        pTexture = pTexture ? CopyTexture(pTexture) : NULL;
+#else
         pTexture = GetFirstTexture(CTxdStore::GetTxd(txd));
         pTexture = CopyTexture(pTexture);
+#endif
         CStreaming::RemoveModel(txd + RESOURCE_ID_TXD);
         if (pTexture)
         {
@@ -564,6 +617,11 @@ RpClump *CClothesBuilder::CreateSkinnedClump(RpClump *pBones, RwTexDictionary *p
     float normal, fatness, strength;
     CPedClothesDesc clothesDescCopy;
 
+#if defined(PLATFORM_LINUX)
+    // v1.0.0: RwTexDictionaryForAllTextures(NULL, ...) was the SIGSEGV 0x10 of port_(2).log
+    if (!pBones || !pTxd)
+        return NULL;
+#endif
     LoadCdDirectory();
 
     if (clothesDesc.GetModel(CLOTHES_SHIRT) == 0)

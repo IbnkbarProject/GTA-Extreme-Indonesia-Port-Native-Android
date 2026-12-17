@@ -1331,6 +1331,10 @@ CTask *CTaskComplexTrackEntity::Clone() const
     }
     CTaskComplexTrackEntity *pTask = new CTaskComplexTrackEntity(m_pEntity, m_offsetPos, m_useSprint, time,
                                                                  m_nodeRouteDist, m_giveUpDist, m_localOffset);
+#if defined(PLATFORM_LINUX)
+    if (!pTask)  // v1.0.0: a full pool gives NULL (operator new is throw())
+        return NULL;
+#endif
     pTask->m_moveBlendRatio = m_moveBlendRatio;
     return pTask;
 }
@@ -2143,6 +2147,10 @@ CTaskSimpleDoHandSignal::~CTaskSimpleDoHandSignal()
 CTask *CTaskSimpleDoHandSignal::Clone() const
 {
     CTaskSimpleDoHandSignal *pTask = new CTaskSimpleDoHandSignal();
+#if defined(PLATFORM_LINUX)
+    if (!pTask)  // v1.0.0: a full pool gives NULL (operator new is throw())
+        return NULL;
+#endif
     pTask->m_initialised = m_initialised;
     return pTask;
 }

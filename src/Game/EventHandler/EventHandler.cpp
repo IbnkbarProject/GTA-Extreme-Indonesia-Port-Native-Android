@@ -1004,6 +1004,14 @@ void CEventHandler::ComputeDraggedOutCarResponse(CEvent *pEvent, CTask *pTaskAct
     if (pLeaveCar)
     {
         CTaskComplexSequence *pSequence = new CTaskComplexSequence();
+#if defined(PLATFORM_LINUX)
+        // v1.0.0: a full task pool gives NULL (CTask::operator new is throw()): the response stays as it is
+        if (!pSequence)
+        {
+            delete pLeaveCar;
+            return;
+        }
+#endif
         pSequence->AddTask(pLeaveCar);
         pSequence->AddTask(m_pTaskEventResponse);
         m_pTaskEventResponse = pSequence;
@@ -1686,9 +1694,17 @@ void CEventHandler::ComputePedCollisionWithPlayerResponse(CEvent *pEvent, CTask 
     if (pPersonalityResponse)
     {
         CTaskComplexSequence *pSequence = new CTaskComplexSequence();
+#if defined(PLATFORM_LINUX)
+        // v1.0.0: a full task pool gives NULL: the physical response alone
+        if (pSequence) {
+#endif
         pSequence->AddTask(pPhysicalResponse);
         pSequence->AddTask(pPersonalityResponse);
         pPhysicalResponse = pSequence;
+#if defined(PLATFORM_LINUX)
+        } else
+            delete pPersonalityResponse;
+#endif
     }
 
     m_pTaskEventResponse = pPhysicalResponse;
@@ -3403,9 +3419,16 @@ void CEventHandler::ComputePedThreatResponse(CEvent *pEvent, CTask *pTaskActive,
         if (m_pPed->m_pMyVehicle)
         {
             CTaskComplexSequence *pSequence = new CTaskComplexSequence();
+#if defined(PLATFORM_LINUX)
+            // v1.0.0: a full task pool gives NULL: no response then
+            if (pSequence) {
+#endif
             pSequence->AddTask(new CTaskComplexKillPedOnFoot(pAcquaintancePed, -1, 0, 0, 0, true));
             pSequence->AddTask(
                 new CTaskComplexCarDriveWander(m_pPed->m_pMyVehicle, CAutoPilot::DRIVINGMODE_STOPFORCARS, 10.0f));
+#if defined(PLATFORM_LINUX)
+            }
+#endif
             m_pTaskEventResponse = pSequence;
         }
         else
@@ -3747,9 +3770,16 @@ void CEventHandler::ComputeKnockOffBikeResponse(CEvent *pEvent, CTask *pTaskActi
                         pLeader->GetPedIntelligence()->GetEventOfType(CEventTypes::EVENT_KNOCK_OFF_BIKE) == NULL)
                     {
                         CTaskComplexSequence *pSeq = new CTaskComplexSequence();
+#if defined(PLATFORM_LINUX)
+                        // v1.0.0: a full task pool gives NULL: the response stays as it is
+                        if (pSeq) {
+#endif
                         pSeq->AddTask(m_pTaskEventResponse);
                         pSeq->AddTask(new CTaskComplexEnterCarAsPassenger(pVehicle, 0, true));
                         m_pTaskEventResponse = pSeq;
+#if defined(PLATFORM_LINUX)
+                        }
+#endif
                     }
                 }
                 else if (pPedGroup->GetGroupMembership()->IsLeader(m_pPed))
@@ -4234,17 +4264,28 @@ void CEventHandler::ComputeVehicleOnFireResponse(CEvent *pEvent, CTask *pTaskAct
             case CTaskTypes::TASK_COMPLEX_LEAVE_CAR_AND_FLEE:
             {
                 CTaskComplexSequence *pSequence = new CTaskComplexSequence();
+#if defined(PLATFORM_LINUX)
+                // v1.0.0: a full task pool gives NULL: no response then
+                if (pSequence) {
+#endif
                 pSequence->AddTask(new CTaskComplexLeaveAnyCar(0, false, true));
                 pSequence->AddTask(new CTaskComplexSmartFleeEntity(
                     pVehicleOnFire, false, 15.0f, CTaskComplexSmartFleeEntity::ms_iFleeTime,
                     CTaskComplexSmartFleeEntity::ms_iEntityPosCheckPeriod,
                     CTaskComplexSmartFleeEntity::ms_fEntityPosChangeThreshold));
+#if defined(PLATFORM_LINUX)
+                }
+#endif
                 m_pTaskEventResponse = pSequence;
                 return;  // a return, not a break: the null-task path is then shared with the next case's
             }
             case CTaskTypes::TASK_COMPLEX_LEAVE_CAR_AND_WANDER:
             {
                 CTaskComplexSequence *pSequence = new CTaskComplexSequence();
+#if defined(PLATFORM_LINUX)
+                // v1.0.0: a full task pool gives NULL: no response then
+                if (pSequence)
+#endif
                 pSequence->AddTask(new CTaskComplexLeaveAnyCar(0, false, true));
                 m_pTaskEventResponse = pSequence;
                 break;

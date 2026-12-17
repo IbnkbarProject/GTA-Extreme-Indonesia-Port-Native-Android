@@ -518,11 +518,50 @@ typedef struct
     (size) += 4 - ((size) & 3)
 
 
+#if defined(PLATFORM_LINUX)
+// LoadAnimFile is about to take a block (a new one when pAnimBlock is NULL) and numAnims places from ms_numAnimations
+// on: false when either is out of room, with a log, and the file is not loaded (PC wrote past the arrays)
+static bool PortAnimFileFits(CAnimBlock *pAnimBlock, const char *pName, int32 numAnims, int32 numBlocks,
+                             int32 numAnimations)
+{
+    if (pAnimBlock == NULL && numBlocks >= NUM_ANIM_BLOCKS)
+    {
+        fprintf(stderr, "[anim] %s: all %d animation blocks are in use, the file is not loaded\n", pName,
+                NUM_ANIM_BLOCKS);
+        return false;
+    }
+    bool takesPlaces = pAnimBlock == NULL || pAnimBlock->m_numAnims == 0;
+    if (takesPlaces && (numAnims < 0 || numAnimations + numAnims > NUM_ANIMATIONS))
+    {
+        fprintf(stderr, "[anim] %s: %d animations do not fit (%d of %d in use), the file is not loaded\n", pName,
+                (int)numAnims, (int)numAnimations, NUM_ANIMATIONS);
+        return false;
+    }
+    // a block that has its places already (loaded before) must fit them
+    if (!takesPlaces && pAnimBlock->m_animIndex + numAnims > NUM_ANIMATIONS)
+    {
+        fprintf(stderr, "[anim] %s: %d animations do not fit its places, the file is not loaded\n", pName,
+                (int)numAnims);
+        return false;
+    }
+    return true;
+}
+#endif
+
 int32 CAnimManager::RegisterAnimBlock(const char *pName)
 {
     CAnimBlock *pAnimBlock = GetAnimationBlock(pName);
     if (pAnimBlock == NULL)
     {
+#if defined(PLATFORM_LINUX)
+        // all blocks in use: the file is left out (LoadCdDirectory skips a -1), as PC wrote past the array
+        if (ms_numAnimBlocks >= NUM_ANIM_BLOCKS)
+        {
+            fprintf(stderr, "[anim] no free animation block for \"%s\" (all %d in use): it is left out\n", pName,
+                    NUM_ANIM_BLOCKS);
+            return -1;
+        }
+#endif
         pAnimBlock = &ms_aAnimBlocks[ms_numAnimBlocks++];
         pAnimBlock->SetName(pName);
         pAnimBlock->m_numAnims = 0;
@@ -575,6 +614,10 @@ void CAnimManager::LoadAnimFile(RwStream *pStream, bool bLoadCompressed,
         RwStreamRead(pStream, &iNumAnims, sizeof(int32));
 
         pAnimBlock = GetAnimationBlock(cNameBuffer);
+#if defined(PLATFORM_LINUX)
+        if (!PortAnimFileFits(pAnimBlock, cNameBuffer, iNumAnims, ms_numAnimBlocks, ms_numAnimations))
+            return;
+#endif
         if (!pAnimBlock)
         {
             pAnimBlock = &ms_aAnimBlocks[ms_numAnimBlocks++];
@@ -718,6 +761,11 @@ void CAnimManager::LoadAnimFile(RwStream *pStream, bool bLoadCompressed,
     size += RwStreamRead(pStream, blockData, block.size);
 
     CAnimBlock *pAnimBlock = GetAnimationBlock(blockData + sizeof(int32));
+#if defined(PLATFORM_LINUX)
+    if (!PortAnimFileFits(pAnimBlock, blockData + sizeof(int32), *(int32 *)blockData, ms_numAnimBlocks,
+                          ms_numAnimations))
+        return;
+#endif
     if (!pAnimBlock)
     {
         pAnimBlock = &ms_aAnimBlocks[ms_numAnimBlocks++];

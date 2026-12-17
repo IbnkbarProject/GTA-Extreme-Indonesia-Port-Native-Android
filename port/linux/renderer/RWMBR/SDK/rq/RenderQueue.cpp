@@ -7,9 +7,8 @@
 #include "RQBackend.h"
 #include "../../../OSWrapper/OS_BASE/OS/OSSemaphore.h"
 #include "../../../OSWrapper/OS_BASE/OS/OSThread.h"
+#include "../../../../platform/port_log.h"
 
-// defined in src/texdb/batexdb_runtime.cpp
-bool IsLowSpecDevice();
 // defined in OS_AND/ANDMain.cpp
 extern "C" int IsAndroidPaused;
 // set by the queue's thread once it has released the GL context for a pause
@@ -26,6 +25,12 @@ bool PortWindowGLSurfaceReady();
 // PC: the commands are the selected backend's (RQBackend.h, #4685), but for rqFree and rqCopy, this file's
 void RQ_Command_rqFree(char *&qData);
 void RQ_Command_rqCopy(char *&qData);
+
+// PC: the queue's size (Android's: 512 KB on low-spec devices, else 1 MB). GTA Extreme Indonesia's biggest mesh
+// uploads 1.7 MB of vertices in one command; Grow takes anything bigger, up to the limit
+// Phase v44: 8 MB (was 4): a heavy frame fills it less often, and each time it fills the main thread waits for a flush
+static const size_t RQ_QUEUE_INITIAL_SIZE = 8 * 1024 * 1024;
+static const size_t RQ_QUEUE_MAX_SIZE = 64 * 1024 * 1024;
 
 bool commandLog;
 OSThreadHandle GraphicsThreadHandle;
@@ -48,6 +53,8 @@ unsigned long long rqRateSwap;
 // PC: platform/platform.h's, for the rate trace's long frames: totals the main thread waited
 extern unsigned long long portRateQueueWait;
 extern unsigned portRateQueueFlushes, portRateQueueFinishes;
+// Phase v44: platform/perf_tuning.cpp's, the flushes counted always, for [perf] frame split's rqFlushes
+extern "C" unsigned gPortQueueFlushes;
 
 #if defined(_WIN32)
 extern "C" __declspec(dllimport) int __stdcall QueryPerformanceCounter(long long *count);
@@ -97,9 +104,8 @@ RenderQueue::RenderQueue()
       useMutex(true)
 {
     commandMutex = OS_MutexCreate("RenderCommand");
-    // 512 KB of commands on low-spec devices, else 1 MB
-    queueStart = (char *)malloc(IsLowSpecDevice() ? 0x80000 : 0x100000);
-    queueEnd = queueStart + (IsLowSpecDevice() ? 0x80000 : 0x100000);
+    queueStart = (char *)malloc(RQ_QUEUE_INITIAL_SIZE);
+    queueEnd = queueStart + RQ_QUEUE_INITIAL_SIZE;
     renderPointer = queueStart;
     mainPointer = queueStart;
     mainWorkPointer = queueStart;
@@ -118,6 +124,41 @@ RenderQueue::~RenderQueue()
 {
     free(queueStart);
     queueStart = queueEnd = NULL;
+}
+
+void RenderQueue::Grow(unsigned int size)
+{
+    // the queue's thread runs everything queued, copies the CPU buffers it still points at out of the queue (SetSafe)
+    // and puts the three pointers back at queueStart: nothing refers to the old block after this
+    Flush();
+
+    size_t needed = (size_t)size + 1024 + RQ_ALIGN_MASK;
+    size_t capacity = (size_t)(queueEnd - queueStart);
+    while (capacity < needed && capacity < RQ_QUEUE_MAX_SIZE)
+        capacity *= 2;
+
+    char *grown = capacity >= needed ? (char *)malloc(capacity) : NULL;
+    if (!grown)
+    {
+        // writing the command anyway would corrupt the heap: stop here, where the cause is known
+        PortLogf("[rq] ", "can't grow the render queue for a %u byte command (limit %u)", size,
+                 (unsigned)RQ_QUEUE_MAX_SIZE);
+        abort();
+    }
+
+    if (useMutex)
+        OS_MutexObtain(commandMutex);
+    free(queueStart);
+    queueStart = grown;
+    queueEnd = grown + capacity;
+    // the queue's thread reads these without the mutex before it sleeps (GraphicsThreadHasWork)
+    __atomic_store_n(&renderPointer, grown, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&mainPointer, grown, __ATOMIC_SEQ_CST);
+    mainWorkPointer = grown;
+    if (useMutex)
+        OS_MutexRelease(commandMutex);
+
+    PortLogf("[rq] ", "grew render queue to %u bytes", (unsigned)capacity);
 }
 
 char *RenderQueue::ProcessCommand(char *curPointer)
@@ -141,22 +182,21 @@ void RenderQueue::Reset()
         OS_MutexRelease(commandMutex);
 }
 
+// Phase 7I: drains what the main thread has published, a batch at a time, with no lock: the acquire load of
+// mainPointer makes every command written before ApplyQueued's store visible here; renderPointer is stored once per
+// batch (GraphicsThreadHasWork compares the two before the thread sleeps). Android's took the mutex twice per command
 bool RenderQueue::Process()
 {
     bool ret = false;
+    char *cur = renderPointer;
     while (true)
     {
-        if (useMutex)
-            OS_MutexObtain(commandMutex);
-        if (renderPointer >= mainPointer)
-        {
-            if (useMutex)
-                OS_MutexRelease(commandMutex);
+        char *limit = __atomic_load_n(&mainPointer, __ATOMIC_ACQUIRE);
+        if (cur >= limit)
             break;
-        }
-        if (useMutex)
-            OS_MutexRelease(commandMutex);
-        renderPointer = ProcessCommand(renderPointer);
+        while (cur < limit)
+            cur = ProcessCommand(cur);
+        __atomic_store_n(&renderPointer, cur, __ATOMIC_RELEASE);
         ret = true;
     }
     return ret;
@@ -167,6 +207,7 @@ void RenderQueue::Flush()
     if (multiThread)
     {
         unsigned long long start = rateTrace ? RQ_Nanoseconds() : 0;
+        gPortQueueFlushes++;  // the main thread's only
         // PC: seen by the queue's thread before it sleeps, or it's woken (#4654)
         __atomic_store_n(&flushQueue, true, __ATOMIC_SEQ_CST);
         PortRenderQueueWake();
@@ -267,19 +308,21 @@ unsigned int GraphicsThread(void *data)
             __atomic_store_n(&AndroidPausedAck, 0, __ATOMIC_SEQ_CST);
         }
         bool processed = renderQueue->Process();
-        if (renderQueue->flushQueue)
+        // Phase 7I: the flags read and cleared atomically (Process no longer takes the mutex that ordered them); the
+        // main thread stored them after publishing its commands, so the Process after each sees them all
+        if (__atomic_load_n(&renderQueue->flushQueue, __ATOMIC_SEQ_CST))
         {
             renderQueue->Process();
             RQIndexBuffer::SetSafe();
             RQVertexBuffer::SetSafe();
             renderQueue->Reset();
-            renderQueue->flushQueue = false;
+            __atomic_store_n(&renderQueue->flushQueue, false, __ATOMIC_SEQ_CST);
             OS_SemaphorePost(GraphicsFlushSemaphore);
         }
-        if (renderQueue->finishQueue)
+        if (__atomic_load_n(&renderQueue->finishQueue, __ATOMIC_SEQ_CST))
         {
             renderQueue->Process();
-            renderQueue->finishQueue = false;
+            __atomic_store_n(&renderQueue->finishQueue, false, __ATOMIC_SEQ_CST);
             OS_SemaphorePost(GraphicsFinishSemaphore);
         }
         if (!processed)

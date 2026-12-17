@@ -27,6 +27,45 @@ bool8 CMenuSystem::MenuInUse[MAX_NUM_MENUS];
 uint8 CMenuSystem::num_menus_in_use;
 
 CSelectableMenu *MenuNumber[MAX_NUM_MENUS];
+#if defined(PLATFORM_LINUX)
+#include <stdio.h>
+static bool PortValidMenu(int id)
+{
+    return id >= 0 && id < MAX_NUM_MENUS && CMenuSystem::MenuInUse[id] && MenuNumber[id];
+}
+
+static int PortFreeMenu()
+{
+    for (int i = 0; i < MAX_NUM_MENUS; ++i)
+        if (!CMenuSystem::MenuInUse[i]) return i;
+    return -1;
+}
+
+static void PortMenuLabel(char *out, const char *label)
+{
+    strncpy(out, label ? label : "", MENU_ITEM_TEXT_LENGTH - 1);
+    out[MENU_ITEM_TEXT_LENGTH - 1] = 0;
+}
+
+static void PortSelectRow(CSelectableMenu *menu, int direction)
+{
+    int count = menu->TotalItemsInThisMenu;
+    int row = menu->CurrentSelectedItem;
+    menu->CurrentSelectedItem = 0;
+    if (count <= 0 || count > MAX_MENU_ITEMS) return;
+    if (row < 0 || row >= count) row = 0;
+    if (!direction) { direction = 1; --row; }
+    for (int n = 0; n < count; ++n)
+    {
+        row = (row + direction + count) % count;
+        if (menu->ItemActive[row] && menu->Item[0][row][0])
+        {
+            menu->CurrentSelectedItem = row;
+            break;
+        }
+    }
+}
+#endif
 
 void CMenuSystem::Initialise()
 {
@@ -43,10 +82,25 @@ uint8 CMenuSystem::CreateNewMenu(uint8 type, char *Header, float x, float y, flo
                                  bool8 input, bool8 border, uint8 orientation)
 {
     uint8 this_menu_id;
+#if defined(PLATFORM_LINUX)
+    int slot = PortFreeMenu();
+    if (slot < 0)
+    {
+        slot = MAX_NUM_MENUS - 1;
+        fprintf(stderr, "[mpack] menu slots full, replacing %d\n", slot);
+        SwitchOffMenu(slot);
+    }
+    this_menu_id = slot;
+#else
     this_menu_id = NumMenusInUse();
+#endif
     uint8 count;
 
+#if defined(PLATFORM_LINUX)
+    MenuNumber[this_menu_id] = new CSelectableMenu();
+#else
     MenuNumber[this_menu_id] = new CSelectableMenu;
+#endif
 
     MenuInUse[this_menu_id] = true;
     MenuNumber[this_menu_id]->type = type;
@@ -64,7 +118,11 @@ uint8 CMenuSystem::CreateNewMenu(uint8 type, char *Header, float x, float y, flo
         MenuNumber[this_menu_id]->border = border;
 
         if (Header)
+#if defined(PLATFORM_LINUX)
+            PortMenuLabel(MenuNumber[this_menu_id]->MainHeader, Header);
+#else
             strcpy(MenuNumber[this_menu_id]->MainHeader, Header);
+#endif
         else
             MenuNumber[this_menu_id]->MainHeader[0] = 0;
 
@@ -110,14 +168,24 @@ uint8 CMenuSystem::CreateNewMenu(uint8 type, char *Header, float x, float y, flo
 
 void CMenuSystem::SwitchOffMenu(uint8 id)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return;
+#endif
     if (MenuInUse[id])
     {
         delete MenuNumber[id];
+#if defined(PLATFORM_LINUX)
+        MenuNumber[id] = NULL;
+#endif
         num_menus_in_use--;
         MenuInUse[id] = false;
 
         CurrentMenuInUse = 0;
+#if defined(PLATFORM_LINUX)
+        while (CurrentMenuInUse < MAX_NUM_MENUS && !MenuInUse[CurrentMenuInUse])
+#else
         while (!MenuInUse[CurrentMenuInUse] && CurrentMenuInUse < MAX_NUM_MENUS)
+#endif
             CurrentMenuInUse++;
 
         if (CurrentMenuInUse == MAX_NUM_MENUS)
@@ -138,7 +206,11 @@ void CMenuSystem::Process(int8 menu_num)
             }
         }
 
+#if defined(PLATFORM_LINUX)
+        if (PortValidMenu(CurrentMenuInUse))
+#else
         if (MenuInUse[CurrentMenuInUse])
+#endif
         {
             Display(CurrentMenuInUse, true);
 
@@ -148,7 +220,11 @@ void CMenuSystem::Process(int8 menu_num)
     }
     else
     {
+#if defined(PLATFORM_LINUX)
+        if (PortValidMenu(menu_num))
+#else
         if (MenuInUse[menu_num])
+#endif
         {
             Display(menu_num, true);
 
@@ -160,6 +236,9 @@ void CMenuSystem::Process(int8 menu_num)
 
 int8 CMenuSystem::CheckForAccept(uint8 id)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return MENU_NONE;
+#endif
     if (MenuInUse[id])
         return MenuNumber[id]->CurrentOptionInUse;
 
@@ -168,6 +247,9 @@ int8 CMenuSystem::CheckForAccept(uint8 id)
 
 int8 CMenuSystem::CheckForSelected(uint8 id)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return MENU_NONE;
+#endif
     if (MenuInUse[id])
         return MenuNumber[id]->CurrentSelectedItem;
 
@@ -176,6 +258,9 @@ int8 CMenuSystem::CheckForSelected(uint8 id)
 
 void CMenuSystem::Input(uint8 id)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return;
+#endif
     switch (MenuNumber[id]->type)
     {
     case MENU_TYPE_STANDARD:
@@ -191,6 +276,14 @@ void CMenuSystem::Input(uint8 id)
 // loop and keeps the item's address in edi, where the original reloads the menu each time
 void CMenuSystem::InputStandardMenu(uint8 id)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return;
+#endif
+#if defined(PLATFORM_LINUX)
+    if (!MenuNumber[id]->TotalItemsInThisMenu) return;
+    CurrentMenuInUse = id;
+    PortSelectRow(MenuNumber[id], 0);
+#else
     if (CurrentMenuInUse < 0)
         CurrentMenuInUse = MAX_NUM_MENUS - 1;
     while (!MenuInUse[CurrentMenuInUse] && CurrentMenuInUse > 0)
@@ -200,6 +293,7 @@ void CMenuSystem::InputStandardMenu(uint8 id)
         CurrentMenuInUse = 0;
     while (!MenuInUse[CurrentMenuInUse] && CurrentMenuInUse < MAX_NUM_MENUS)
         CurrentMenuInUse++;
+#endif
 
     if (CPad::GetPad(0)->ButtonTriangleJustDown())
     {
@@ -229,11 +323,15 @@ void CMenuSystem::InputStandardMenu(uint8 id)
         (TIMER_PAUSED && CPad::GetPad(0)->NewKeyState.kUP && !CPad::GetPad(0)->OldKeyState.kUP))
     {
         AudioEngine.ReportFrontendAudioEvent(AUDIO_EVENT_FRONTEND_HIGHLIGHT, 0.0f, 1.0f);
+#if defined(PLATFORM_LINUX)
+        PortSelectRow(MenuNumber[id], -1);
+#else
         MenuNumber[id]->CurrentSelectedItem--;
         while ((!MenuNumber[id]->ItemActive[MenuNumber[id]->CurrentSelectedItem] ||
                 !MenuNumber[id]->Item[0][MenuNumber[id]->CurrentSelectedItem][0]) &&
                MenuNumber[id]->CurrentSelectedItem >= 0)
             MenuNumber[id]->CurrentSelectedItem--;
+#endif
     }
 
     if (CPad::GetPad(0)->GetAnaloguePadDown() ||
@@ -241,6 +339,9 @@ void CMenuSystem::InputStandardMenu(uint8 id)
         (TIMER_PAUSED && CPad::GetPad(0)->NewKeyState.kDOWN && !CPad::GetPad(0)->OldKeyState.kDOWN))
     {
         AudioEngine.ReportFrontendAudioEvent(AUDIO_EVENT_FRONTEND_HIGHLIGHT, 0.0f, 1.0f);
+#if defined(PLATFORM_LINUX)
+        PortSelectRow(MenuNumber[id], 1);
+#else
         MenuNumber[id]->CurrentSelectedItem++;
         while ((!MenuNumber[id]->ItemActive[MenuNumber[id]->CurrentSelectedItem] ||
                 !MenuNumber[id]->Item[0][MenuNumber[id]->CurrentSelectedItem][0]) &&
@@ -264,16 +365,25 @@ void CMenuSystem::InputStandardMenu(uint8 id)
                 !MenuNumber[id]->Item[0][MenuNumber[id]->CurrentSelectedItem][0]) &&
                MenuNumber[id]->CurrentSelectedItem < MenuNumber[id]->TotalItemsInThisMenu)
             MenuNumber[id]->CurrentSelectedItem++;
+#endif
     }
 }
 
 void CMenuSystem::InputGridMenu(uint8 id)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id) || !MenuNumber[id]->TotalItemsInThisMenu) return;
+#endif
     if (CPad::GetPad(0)->ButtonCrossJustDown() ||
         (TIMER_PAUSED && CPad::GetPad(0)->NewKeyState.kENTER &&
          !CPad::GetPad(0)->OldKeyState.kENTER))
     {
+#if defined(PLATFORM_LINUX)
+        if (MenuNumber[id]->CurrentSelectedItem >= 0 &&
+            MenuNumber[id]->CurrentSelectedItem < MenuNumber[id]->TotalItemsInThisMenu)
+#else
         if (MenuNumber[id]->ItemActive[MenuNumber[id]->CurrentSelectedItem])
+#endif
             MenuNumber[id]->CurrentOptionInUse = MenuNumber[id]->CurrentSelectedItem;
     }
 
@@ -312,6 +422,9 @@ void CMenuSystem::InputGridMenu(uint8 id)
 
 void CMenuSystem::Display(uint8 id, bool8 selected)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return;
+#endif
     switch (MenuNumber[id]->type)
     {
     case MENU_TYPE_STANDARD:
@@ -327,6 +440,9 @@ void CMenuSystem::Display(uint8 id, bool8 selected)
 // call; the HudColour indexes are PC's (no NEWBLUE).
 void CMenuSystem::DisplayStandardMenu(uint8 id, bool8 selected)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return;
+#endif
     uint8 colour_fade = 0;
     uint16 y = MENU_FIRST_ROW_Y * (RsGlobal.screenHeight * (1.0f / DEFAULT_HUD_HEIGHT));
 
@@ -521,6 +637,9 @@ void CMenuSystem::DisplayStandardMenu(uint8 id, bool8 selected)
 
 void CMenuSystem::DisplayGridMenu(uint8 id, bool8 selected)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return;
+#endif
     uint8 colour_fade = 0;
     uint16 y;
 
@@ -579,6 +698,9 @@ void CMenuSystem::ActivateItems(uint8 id, bool8 active1, bool8 active2, bool8 ac
                                 bool8 active6, bool8 active7, bool8 active8, bool8 active9, bool8 active10,
                                 bool8 active11, bool8 active12)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return;
+#endif
     MenuNumber[id]->ItemActive[0] = active1;
     MenuNumber[id]->ItemActive[1] = active2;
     MenuNumber[id]->ItemActive[2] = active3;
@@ -592,6 +714,9 @@ void CMenuSystem::ActivateItems(uint8 id, bool8 active1, bool8 active2, bool8 ac
     MenuNumber[id]->ItemActive[10] = active11;
     MenuNumber[id]->ItemActive[11] = active12;
 
+#if defined(PLATFORM_LINUX)
+    PortSelectRow(MenuNumber[id], 0);
+#else
     while ((!MenuNumber[id]->ItemActive[MenuNumber[id]->CurrentSelectedItem] ||
             !MenuNumber[id]->Item[0][MenuNumber[id]->CurrentSelectedItem][0]) &&
            MenuNumber[id]->CurrentSelectedItem < MenuNumber[id]->TotalItemsInThisMenu)
@@ -609,12 +734,19 @@ void CMenuSystem::ActivateItems(uint8 id, bool8 active1, bool8 active2, bool8 ac
 
     if (MenuNumber[id]->CurrentSelectedItem >= MenuNumber[id]->TotalItemsInThisMenu)
         MenuNumber[id]->CurrentSelectedItem = 0;
+#endif
 }
 
 void CMenuSystem::ActivateOneItem(uint8 id, uint8 item, bool8 active)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id) || item >= MAX_MENU_ITEMS) return;
+#endif
     MenuNumber[id]->ItemActive[item] = active;
 
+#if defined(PLATFORM_LINUX)
+    PortSelectRow(MenuNumber[id], 0);
+#else
     while ((!MenuNumber[id]->ItemActive[MenuNumber[id]->CurrentSelectedItem] ||
             !MenuNumber[id]->Item[0][MenuNumber[id]->CurrentSelectedItem][0]) &&
            MenuNumber[id]->CurrentSelectedItem < MenuNumber[id]->TotalItemsInThisMenu)
@@ -632,37 +764,61 @@ void CMenuSystem::ActivateOneItem(uint8 id, uint8 item, bool8 active)
 
     if (MenuNumber[id]->CurrentSelectedItem >= MenuNumber[id]->TotalItemsInThisMenu)
         MenuNumber[id]->CurrentSelectedItem = 0;
+#endif
 }
 
 void CMenuSystem::HighlightOneItem(uint8 id, uint8 item, bool8 highlight)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id) || item >= MAX_MENU_ITEMS) return;
+#endif
     MenuNumber[id]->ItemHighlight[item] = highlight;
     MenuNumber[id]->ItemActive[item] = true;
 }
 
 void CMenuSystem::SetColumnHeader(uint8 id, uint8 column, char *Item)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id) || column >= MAX_MENU_COLUMNS) return;
+#endif
     if (Item)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->ColumnHeader[column], Item);
+#else
         strcpy(MenuNumber[id]->ColumnHeader[column], Item);
+#endif
     else
         MenuNumber[id]->ColumnHeader[column][0] = 0;
 }
 
 void CMenuSystem::SetDPadInput(uint8 id, bool8 input)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return;
+#endif
     MenuNumber[id]->UseDPad = input;
 }
 
 void CMenuSystem::GetMenuPosition(uint8 id, float *x, float *y)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return;
+#endif
     *x = MenuNumber[id]->x_pos;
     *y = MenuNumber[id]->y_pos;
 }
 
 void CMenuSystem::InsertOneMenuItem(uint8 id, uint8 column, uint8 item, char *Item)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id) || column >= MAX_MENU_COLUMNS || item >= MAX_MENU_ITEMS) return;
+#endif
     if (Item)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][item], Item);
+#else
         strcpy(MenuNumber[id]->Item[column][item], Item);
+#endif
     else
         MenuNumber[id]->Item[column][item][0] = 0;
 
@@ -686,8 +842,15 @@ void CMenuSystem::InsertOneMenuItem(uint8 id, uint8 column, uint8 item, char *It
 void CMenuSystem::InsertOneMenuItemWithNumber(UInt8 MenuIndex, UInt8 ColumnIndex, UInt8 RowIndex, char *String,
                                               Int32 FirstNumber, Int32 SecondNumber)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(MenuIndex) || ColumnIndex >= MAX_MENU_COLUMNS || RowIndex >= MAX_MENU_ITEMS) return;
+#endif
     if (String)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[MenuIndex]->Item[ColumnIndex][RowIndex], String);
+#else
         strcpy(MenuNumber[MenuIndex]->Item[ColumnIndex][RowIndex], String);
+#endif
     else
         MenuNumber[MenuIndex]->Item[ColumnIndex][RowIndex][0] = 0;
 
@@ -712,59 +875,114 @@ void CMenuSystem::InsertMenu(uint8 id, uint8 column, char *Header, char *Item1, 
                              char *Item5, char *Item6, char *Item7, char *Item8, char *Item9, char *Item10,
                              char *Item11, char *Item12)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id) || column >= MAX_MENU_COLUMNS) return;
+#endif
     UInt8 row_loop;
 
     if (Header)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->ColumnHeader[column], Header);
+#else
         strcpy(MenuNumber[id]->ColumnHeader[column], Header);
+#endif
     else
         MenuNumber[id]->ColumnHeader[column][0] = 0;
 
     if (Item1)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][0], Item1);
+#else
         strcpy(MenuNumber[id]->Item[column][0], Item1);
+#endif
     else
         MenuNumber[id]->Item[column][0][0] = 0;
     if (Item2)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][1], Item2);
+#else
         strcpy(MenuNumber[id]->Item[column][1], Item2);
+#endif
     else
         MenuNumber[id]->Item[column][1][0] = 0;
     if (Item3)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][2], Item3);
+#else
         strcpy(MenuNumber[id]->Item[column][2], Item3);
+#endif
     else
         MenuNumber[id]->Item[column][2][0] = 0;
     if (Item4)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][3], Item4);
+#else
         strcpy(MenuNumber[id]->Item[column][3], Item4);
+#endif
     else
         MenuNumber[id]->Item[column][3][0] = 0;
     if (Item5)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][4], Item5);
+#else
         strcpy(MenuNumber[id]->Item[column][4], Item5);
+#endif
     else
         MenuNumber[id]->Item[column][4][0] = 0;
     if (Item6)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][5], Item6);
+#else
         strcpy(MenuNumber[id]->Item[column][5], Item6);
+#endif
     else
         MenuNumber[id]->Item[column][5][0] = 0;
     if (Item7)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][6], Item7);
+#else
         strcpy(MenuNumber[id]->Item[column][6], Item7);
+#endif
     else
         MenuNumber[id]->Item[column][6][0] = 0;
     if (Item8)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][7], Item8);
+#else
         strcpy(MenuNumber[id]->Item[column][7], Item8);
+#endif
     else
         MenuNumber[id]->Item[column][7][0] = 0;
     if (Item9)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][8], Item9);
+#else
         strcpy(MenuNumber[id]->Item[column][8], Item9);
+#endif
     else
         MenuNumber[id]->Item[column][8][0] = 0;
     if (Item10)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][9], Item10);
+#else
         strcpy(MenuNumber[id]->Item[column][9], Item10);
+#endif
     else
         MenuNumber[id]->Item[column][9][0] = 0;
     if (Item11)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][10], Item11);
+#else
         strcpy(MenuNumber[id]->Item[column][10], Item11);
+#endif
     else
         MenuNumber[id]->Item[column][10][0] = 0;
     if (Item12)
+#if defined(PLATFORM_LINUX)
+        PortMenuLabel(MenuNumber[id]->Item[column][11], Item12);
+#else
         strcpy(MenuNumber[id]->Item[column][11], Item12);
+#endif
     else
         MenuNumber[id]->Item[column][11][0] = 0;
 
@@ -793,27 +1011,42 @@ void CMenuSystem::InsertMenu(uint8 id, uint8 column, char *Header, char *Item1, 
 
 void CMenuSystem::SetColumnWidth(uint8 id, uint8 column, uint16 size)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id) || column >= MAX_MENU_COLUMNS) return;
+#endif
     MenuNumber[id]->ColumnSize[column] = size;
 }
 
 void CMenuSystem::SetColumnOrientation(uint8 id, uint8 column, uint8 orientation)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id) || column >= MAX_MENU_COLUMNS) return;
+#endif
     MenuNumber[id]->ItemOrientation[column] = orientation;
 }
 
 void CMenuSystem::SetHeaderOrientation(uint8 id, uint8 column, uint8 orientation)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id) || column >= MAX_MENU_COLUMNS) return;
+#endif
     MenuNumber[id]->HeaderOrientation[column] = orientation;
 }
 
 void CMenuSystem::SetActiveMenuItem(uint8 id, int8 item)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id) || item < 0 || item >= MenuNumber[id]->TotalItemsInThisMenu) return;
+#endif
     MenuNumber[id]->CurrentSelectedItem = item;
 }
 
 // Android's, with each colour test written the other way round
 void CMenuSystem::FillGridWithCarColours(uint8 id)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id)) return;
+#endif
     CRGBA TempCarCols[NUM_GRID_CAR_COLOURS];
 
     for (uint8 ca = 0; ca < NUM_GRID_CAR_COLOURS; ca++)
@@ -865,5 +1098,8 @@ void CMenuSystem::FillGridWithCarColours(uint8 id)
 
 uint8 CMenuSystem::GetCarColourFromGrid(uint8 id, uint8 col_id)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortValidMenu(id) || col_id >= NUM_GRID_CAR_COLOURS) return 0;
+#endif
     return MenuNumber[id]->CarColsNum[col_id];
 }

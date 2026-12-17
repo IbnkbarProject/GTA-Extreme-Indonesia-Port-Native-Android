@@ -268,6 +268,10 @@ CTaskInteriorShopKeeper::~CTaskInteriorShopKeeper()
 CTask *CTaskInteriorShopKeeper::Clone() const
 {
     CTaskInteriorShopKeeper *pTask = new CTaskInteriorShopKeeper(m_pInteriorGroup, m_isSetup);
+#if defined(PLATFORM_LINUX)
+    if (!pTask)  // v1.0.0: a full pool gives NULL (operator new is throw())
+        return NULL;
+#endif
     pTask->m_pInteriorInfo = m_pInteriorInfo;
     pTask->m_pInterior = m_pInterior;
     return pTask;
@@ -380,6 +384,10 @@ CTask *CTaskInteriorGoToInfo::CreateFirstSubTask(CPed *pPed)
                 PEDMOVE_WALK, doorPos, INTERIOR_GO_TO_INFO_TARGET_RADIUS,
                 CTaskComplexFollowNodeRoute::ms_fSlowDownDistance,
                 CTaskComplexFollowNodeRoute::ms_fFollowNodeThresholdHeightChange, false, -1, true);
+#if defined(PLATFORM_LINUX)
+            if (!pTask)  // v1.0.0: a full pool gives NULL (operator new is throw())
+                return NULL;
+#endif
             pTask->SetStartNode(pCurrInterior->m_doorAddr);
             return pTask;
         }

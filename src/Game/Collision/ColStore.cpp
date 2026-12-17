@@ -27,6 +27,16 @@
 // Android's strncasecmp, as the CRT's old name (General.h has strcasecmp)
 #define strncasecmp strnicmp
 
+#if defined(PLATFORM_LINUX)
+#include <stdio.h>
+// The slots' names, beside the pool so ColDef keeps its layout. PC's FindColSlot is a stub (-1): its images never
+// repeat a .col name, so LoadCdDirectory adds a slot for each. A ModLoader image is read first and repeats the names it
+// replaces (SPBU + Sholat's lae_4.col): without a lookup gta3.img's copy got a second slot that loaded after the mod's,
+// put its own collision over it and leaked the mod's 34 CColModels into a pool already about full (#fix5)
+#define COL_SLOT_NAME_LENGTH 24  // an image entry's name with its NUL
+static char gColSlotNames[NUM_COL_SLOTS][COL_SLOT_NAME_LENGTH];
+#endif
+
 // Android's order but for m_onlyBB, which the original has after ms_pColPool (965564)
 bool CColStore::m_onlyBB;
 CPool<ColDef, ColDef> *CColStore::ms_pColPool;
@@ -71,6 +81,15 @@ int32 CColStore::AddColSlot(const char *pName)
 {
     ColDef *pColDef = ms_pColPool->New();
 
+#if defined(PLATFORM_LINUX)
+    // every slot in use (v7.1 has 254 of 255): the file is left out, as the log says, and the game goes on without it
+    if (pColDef == NULL)
+    {
+        fprintf(stderr, "[colstore] no free collision slot for \"%s\" (all %d in use): its collision is left out\n",
+                pName, NUM_COL_SLOTS);
+        return -1;
+    }
+#endif
     pColDef->loaded = false;
     pColDef->required = false;
     pColDef->inMemoryAlways = false;
@@ -91,7 +110,16 @@ int32 CColStore::AddColSlot(const char *pName)
         !strcasecmp(pName, "props2") || !strncasecmp(pName, "levelmap", 8) || !strncasecmp(pName, "stadint", 7))
         pColDef->interior = true;
 
+#if defined(PLATFORM_LINUX)
+    {
+        int32 index = ms_pColPool->GetJustIndex(pColDef);
+        strncpy(gColSlotNames[index], pName, COL_SLOT_NAME_LENGTH - 1);
+        gColSlotNames[index][COL_SLOT_NAME_LENGTH - 1] = '\0';
+        return index;
+    }
+#else
     return ms_pColPool->GetJustIndex(pColDef);
+#endif
 }
 
 // Equivalent: 4 bytes: GetSlot gives cmp byte ptr [index + flags], where the original has [flags + index], a single byte of the SIB.
@@ -104,10 +132,23 @@ void CColStore::RemoveColSlot(int32 index)
 
     ms_pQuadTree->DeleteItem(ms_pColPool->GetSlot(index));
     ms_pColPool->Delete(ms_pColPool->GetSlot(index));
+#if defined(PLATFORM_LINUX)
+    gColSlotNames[index][0] = '\0';
+#endif
 }
 
 int32 CColStore::FindColSlot(const char *pName)
 {
+#if defined(PLATFORM_LINUX)
+    // as the IPL and TXD stores find theirs: the name, case aside (the images' case varies: LAe.col, lae_4.col)
+    if (ms_pColPool == NULL || pName == NULL)
+        return -1;
+    for (int32 i = 0; i < NUM_COL_SLOTS; i++)
+    {
+        if (IsValidSlot(i) && !strcasecmp(gColSlotNames[i], pName))
+            return i;
+    }
+#endif
     return -1;
 }
 

@@ -38,6 +38,14 @@
 #include "../ModelInfo/PedModelInfo.h"
 #include "../Objects/DummyObject.h"
 #include "../Objects/Object.h"
+#if defined(PLATFORM_LINUX)
+extern "C" float PortPerfDrawDistScale();  // port/linux/platform/perf_tuning.cpp
+#endif
+#if defined(PLATFORM_LINUX)
+#include "../Animation/AnimManagerData.h"
+#include "../../../port/linux/platform/gtaind_formats.h"
+#include "../../../port/linux/platform/gtaind_mods.h"
+#endif
 #include "../Peds/Ped.h"
 #include "TimeCycle.h"
 #include "../Task/TaskSecondary.h"
@@ -287,6 +295,42 @@ float INIT_SYPHON_Z_OFFSET = -0.5f;
 float MAX_ANGLE_BEFORE_AIMWEAPON_JUMPCUT = 30.0f;
 bool TEST_FOLLOW_CAR_USING_FOLLOW_PED_CODE = true;
 static float DrunkRotation = 0.0f;
+#if defined(PLATFORM_LINUX)
+bool PortDriverViewActive()
+{
+    return PortDriverViewEnabled() && TheCamera.m_nCarZoom == PORT_ZOOM_DRIVER &&
+           TheCamera.Cams[0].Mode == CCam::MODE_1STPERSON && TheCamera.Cams[0].DirectionWasLooking == LOOKING_FORWARD &&
+           FindPlayerVehicle() != NULL;
+}
+
+// driverview.asi: from the driver's head, turned by the mouse (a touch drag) within its limits
+static void PortDriverViewCamera(CCamera &camera, CVector &source, CVector &front, CVector &up)
+{
+    static float yaw, pitch;
+
+    if (!PortDriverViewActive())
+        return;
+    CPed *pPed = FindPlayerPed();
+    CEntity *pTarget = camera.Cams[0].CamTargetEntity;
+    if (pPed == NULL || pTarget == NULL || pPed->m_pRwObject == NULL)
+        return;
+
+    gtaind::DriverViewTurn(CPad::NewMouseControllerState.m_AmountMoved.x,
+                           CPad::NewMouseControllerState.m_AmountMoved.y, &yaw, &pitch);
+
+    const CMatrix &matrix = pTarget->GetMatrix();
+    CVector viewFront, viewUp;
+    gtaind::DriverViewBasis(&matrix.GetRight().x, &matrix.GetForward().x, &matrix.GetUp().x, yaw, pitch, &viewFront.x,
+                            &viewUp.x);
+
+    RwV3d head;
+    pPed->GetBonePosition(head, BONETAG_HEAD, true);
+    source = *(CVector *)&head + viewUp * gtaind::DRIVER_VIEW_UP_OFFSET + viewFront * gtaind::DRIVER_VIEW_FRONT_OFFSET;
+    front = viewFront;
+    up = viewUp;
+    RwCameraSetNearClipPlane(Scene.camera, gtaind::DRIVER_VIEW_NEAR_CLIP);
+}
+#endif
 // the DWARF's Camera.cpp:294 (Android's 225), between DrunkRotation (272) and gCinematicModeSwitchDir (297)
 CCamera TheCamera;
 int8 gCinematicModeSwitchDir = 1;
@@ -4178,6 +4222,9 @@ void CCam::Process_Cam_TwoPlayer_InCarAndShooting()
             else
             {
                 CVector TempRight = CrossProduct(Front, Up);
+#if defined(PLATFORM_LINUX)
+                const float FOV = PortAimFov(this->FOV);
+#endif
 
                 TargetCoors = Front + TempRight * X_Targetting * CMaths::Tan(FOV * (PI / 180.0f) * 0.5f) -
                               Up * (CMaths::Tan(FOV * (PI / 180.0f) * 0.5f) / CDraw::GetAspectRatio() * Y_Targetting);
@@ -4394,6 +4441,9 @@ CEntity *CCam::Get_TwoPlayer_AimVector(CVector &vecFront)
     else
     {
         CVector TempRight = CrossProduct(Front, Up);
+#if defined(PLATFORM_LINUX)
+        const float FOV = PortAimFov(this->FOV);
+#endif
         vecFront = Front + TempRight * X_Targetting * CMaths::Tan(FOV * (PI / 180.0f) * 0.5f) -
                    Up * (CMaths::Tan(FOV * (PI / 180.0f) * 0.5f) * Y_Targetting / CDraw::GetAspectRatio());
     }
@@ -4772,6 +4822,22 @@ void CCamera::DrawBordersForWideScreen()
 
     RwRenderStateSet(rwRENDERSTATETEXTURERASTER, NULL);
 
+#if defined(PLATFORM_LINUX)
+    // SmartCutsceneBorders: a screen wider than 16:9 gets the bars at its sides, down to 16:9
+    if (PortSmartCutsceneBorders())
+    {
+        float side = (RsGlobal.screenWidth - RsGlobal.screenHeight * (16.0f / 9.0f)) * 0.5f;
+        if (side >= 1.0f)
+        {
+            CSprite2d::DrawRect(CRect(-5.0f, RsGlobal.screenHeight + 5, side, -5.0f), CRGBA(0, 0, 0, 255));
+            CSprite2d::DrawRect(CRect(RsGlobal.screenWidth - side, RsGlobal.screenHeight + 5,
+                                      RsGlobal.screenWidth + 5, -5.0f),
+                                CRGBA(0, 0, 0, 255));
+            return;
+        }
+    }
+#endif
+
     CSprite2d::DrawRect(CRect(-5.0f, screenRect.top, RsGlobal.screenWidth + 5, -5.0f), CRGBA(0, 0, 0, 255));
     CSprite2d::DrawRect(CRect(-5.0f, RsGlobal.screenHeight + 5, RsGlobal.screenWidth + 5, screenRect.bottom),
                         CRGBA(0, 0, 0, 255));
@@ -4830,6 +4896,9 @@ bool CCamera::Find3rdPersonCamTargetVector(float fRange, CVector vecGunMuzzle, C
     float fScreenAngle, fScreenPosMult;
 
     fScreenAngle = DEGTORAD(Cams[ActiveCam].FOV * 0.5f);
+#if defined(PLATFORM_LINUX)
+    fScreenAngle = DEGTORAD(PortAimFov(Cams[ActiveCam].FOV) * 0.5f);
+#endif
     fScreenPosMult = (m_f3rdPersonCHairMultX - 0.5f) * 2.0f;
     float fRightMult = CMaths::Tan(fScreenAngle) * fScreenPosMult;
 
@@ -4861,6 +4930,9 @@ bool CCamera::Find3rdPersonCamTargetVector(float fRange, CVector vecGunMuzzle, C
 float CCamera::Find3rdPersonQuickAimPitch()
 {
     float fScreenAngle = DEGTORAD(Cams[ActiveCam].FOV * 0.5f);
+#if defined(PLATFORM_LINUX)
+    fScreenAngle = DEGTORAD(PortAimFov(Cams[ActiveCam].FOV) * 0.5f);
+#endif
     float fScreenPosMult = (0.5f - m_f3rdPersonCHairMultY) * 2.0f;
     float fUpMult = fScreenPosMult * (1.0f / CDraw::GetAspectRatio()) * CMaths::Tan(fScreenAngle);
 
@@ -6157,7 +6229,11 @@ void CCamera::UpdateTargetEntity()
         }
 
         if (CWorld::Players[CWorld::PlayerInFocus].pPed->GetPedState() == PED_ENTER_CAR &&
+#if defined(PLATFORM_LINUX)
+            bTargetCarIsLocked == false && !PedInMidWayGettingIntoCarState && !PORT_ZOOM_IS_FIRST_PERSON(m_nCarZoom))
+#else
             bTargetCarIsLocked == false && !PedInMidWayGettingIntoCarState && m_nCarZoom != ZOOM_ZERO)
+#endif
         {
             TIDYREF(pTargetEntity, (CEntity **)&pTargetEntity);
             pTargetEntity = CWorld::Players[CWorld::PlayerInFocus].pPed->m_pMyVehicle;
@@ -6170,7 +6246,11 @@ void CCamera::UpdateTargetEntity()
              CWorld::Players[CWorld::PlayerInFocus].pPed->GetPedState() == PED_OPEN_DOOR) &&
             bTargetCarIsLocked == false)
         {
+#if defined(PLATFORM_LINUX)
+            if (!PedInMidWayGettingIntoCarState && !PORT_ZOOM_IS_FIRST_PERSON(m_nCarZoom))
+#else
             if (!PedInMidWayGettingIntoCarState && m_nCarZoom != ZOOM_ZERO)
+#endif
             {
                 TIDYREF(pTargetEntity, (CEntity **)&pTargetEntity);
                 pTargetEntity = CWorld::Players[CWorld::PlayerInFocus].pPed->m_pMyVehicle;
@@ -6201,7 +6281,11 @@ void CCamera::UpdateTargetEntity()
 
         if (pTargetEntity->GetIsTypeVehicle())
         {
+#if defined(PLATFORM_LINUX)
+            if (PORT_ZOOM_IS_FIRST_PERSON(m_nCarZoom) && FindPlayerPed()->GetPedState() == PED_ARRESTED)
+#else
             if (m_nCarZoom == ZOOM_ZERO && FindPlayerPed()->GetPedState() == PED_ARRESTED)
+#endif
             {
                 TIDYREF(pTargetEntity, (CEntity **)&pTargetEntity);
                 pTargetEntity = FindPlayerPed();
@@ -6575,6 +6659,11 @@ void CCamera::SetColVarsPed(int32 nType, int32 nPedZoom)
 void CCamera::SetColVarsVehicle(int32 nType, int32 nCarZoom)
 {
     // zooms ZOOM_ONE..ZOOM_THREE pick each set's near, medium and far range; boats use the cars' sets
+#if defined(PLATFORM_LINUX)
+    // a follow camera in the driver view (a train, a garage): as from first person, not past the sets' end
+    if (nCarZoom == PORT_ZOOM_DRIVER)
+        nCarZoom = ZOOM_ZERO;
+#endif
     switch (nType)
     {
     case FOLLOW_CAR_INCAR:
@@ -12939,10 +13028,20 @@ void CCamera::CamControl()
                         else
                             m_nCarZoom+=1;
 
+#if defined(PLATFORM_LINUX)
+                        int lastZoom = PortDriverViewEnabled() ? PORT_ZOOM_DRIVER : ZOOM_FIVE;
+                        if(m_nCarZoom>lastZoom)
+                            m_nCarZoom = ZOOM_ZERO;
+                        else if(m_nCarZoom<ZOOM_ZERO)
+                            m_nCarZoom = lastZoom;
+                        if(m_nCarZoom==PORT_ZOOM_DRIVER && m_bDisableFirstPersonInCar)
+                            m_nCarZoom = CPad::GetPad(0)->CycleCameraModeUpJustDown() ? ZOOM_FIVE : ZOOM_ONE;
+#else
                         if(m_nCarZoom>ZOOM_FIVE)
                             m_nCarZoom = ZOOM_ZERO;
                         else if(m_nCarZoom<ZOOM_ZERO)
                             m_nCarZoom = ZOOM_FIVE;
+#endif
 
                         if(m_nCarZoom==ZOOM_FOUR)
                         {
@@ -12960,7 +13059,11 @@ void CCamera::CamControl()
                         }
                     }
 
+#if defined(PLATFORM_LINUX)
+                    if(m_bFailedCullZoneTestPreviously && m_nCarZoom!=ZOOM_FOUR && !PORT_ZOOM_IS_FIRST_PERSON(m_nCarZoom))
+#else
                     if(m_bFailedCullZoneTestPreviously && m_nCarZoom!=ZOOM_FOUR && m_nCarZoom!=ZOOM_ZERO)
+#endif
                     {
                         ReqMode=CCam::MODE_CAM_ON_A_STRING;
                     }
@@ -13211,7 +13314,14 @@ void CCamera::CamControl()
                     GetArrPosForVehicleType(VehicleApperance, PositionInArray);
 
 
+#if defined(PLATFORM_LINUX)
+                    // a save made with the driver view, loaded with it switched off
+                    if (m_nCarZoom==PORT_ZOOM_DRIVER && !PortDriverViewEnabled())
+                        m_nCarZoom = ZOOM_ONE;
+                    if (PORT_ZOOM_IS_FIRST_PERSON(m_nCarZoom) && !m_bPlayerIsInGarage)
+#else
                     if ((m_nCarZoom==ZOOM_ZERO)&&(!m_bPlayerIsInGarage))
+#endif
                     {
                         m_fCarZoomBase=0.0f;
                         ReqMode=CCam::MODE_1STPERSON;
@@ -13842,7 +13952,11 @@ void CCamera::CamControl()
 
     if(LastPedState!=PED_ARRESTED && PlayerPed->GetPedState()==PED_ARRESTED)
     {
+#if defined(PLATFORM_LINUX)
+        if( !PORT_ZOOM_IS_FIRST_PERSON(m_nCarZoom) || !pTargetEntity->GetIsTypeVehicle())
+#else
         if( m_nCarZoom!=ZOOM_ZERO || !pTargetEntity->GetIsTypeVehicle())
+#endif
             bJustArrested=true;
     }
     else
@@ -14890,6 +15004,10 @@ void CCamera::Process()
         DrunkRotation += 5.0f;
     }
 
+#if defined(PLATFORM_LINUX)
+    PortDriverViewCamera(*this, FinalSource, FinalFront, FinalUp);
+#endif
+
     TestTempRight = CrossProduct(FinalUp, FinalFront);
 
     m_cameraMatrix.xx = TestTempRight.x;
@@ -14936,7 +15054,19 @@ void CCamera::Process()
         bBlurSet = false;
     }
 
+#if defined(PLATFORM_LINUX)
+    float screenFOV = FinalFOV;
+    if (PortWidescreenEnabled())
+    {
+        CVehicle *pSpeedVehicle = FindPlayerVehicle();
+        screenFOV = PortWidescreenFov(FinalFOV, CDraw::GetAspectRatio(), CCutsceneMgr::IsCutsceneRunning(),
+                                      pSpeedVehicle ? pSpeedVehicle->m_vecMoveSpeed.Magnitude() * 180.0f : -1.0f);
+    }
+    PortSetScreenFov(FinalFOV, screenFOV);
+    CDraw::SetFOV(screenFOV);
+#else
     CDraw::SetFOV(FinalFOV);
+#endif
 
     CalculateDerivedValues(false, true);
 
@@ -14951,9 +15081,19 @@ void CCamera::Process()
     if (CCutsceneMgr::IsCutsceneRunning() && !CCutsceneMgr::UsesLodMultiplier())
         LODDistMultiplier = 1.0f;
     else
+#if defined(PLATFORM_LINUX)
+        // the game's FOV, not the widened one: a wide screen must not shorten the draw distance
+        LODDistMultiplier = DEFAULT_FOV / FinalFOV;
+#else
         LODDistMultiplier = DEFAULT_FOV / CDraw::GetFOV();
+#endif
     GenerationDistMultiplier = LODDistMultiplier;
+#if defined(PLATFORM_LINUX)
+    // Phase 7D: the launcher's Draw Distance (55, 80 or 100% of the menu's), as the menu's own slider scales it
+    LODDistMultiplier *= CRenderer::GetLodDistanceScale() * PortPerfDrawDistScale();
+#else
     LODDistMultiplier *= CRenderer::GetLodDistanceScale();
+#endif
 
     float farclip = Scene.camera->farPlane;
     farclip *= 100.0f;

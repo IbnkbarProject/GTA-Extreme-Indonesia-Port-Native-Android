@@ -140,15 +140,19 @@ public:
     static GLuint boundTextures[8];
     static GLuint activeTextures[3];
     GLuint texID;
+    // Phase 7H: the highest mip level uploaded so far, GL_TEXTURE_MAX_LEVEL's value (-1: none yet; see rqTextureMip)
+    int maxLevelSet;
 
     ES2Texture(RQTextureFormat f, unsigned int w, unsigned int h, bool mips)
         : RQTexture(f, w, h, mips),
-          texID(0)
+          texID(0),
+          maxLevelSet(-1)
     {
     }
     ES2Texture(RQRenderTarget *forTarget, unsigned int w, unsigned int h)
         : RQTexture(GetES2TargetFormat(forTarget), w, h, false),
-          texID(0)
+          texID(0),
+          maxLevelSet(-1)
     {
         target = forTarget;
     }
@@ -484,6 +488,14 @@ void RQ_Command_rqTextureMip(char *&qData)
     }
     else
         glTexImage2D(GL_TEXTURE_2D, level, info.format, physX, physY, 0, info.format, info.type, imgData);
+    // Phase 7H: the chain ends at the highest level uploaded (GL ES 3.0's GL_TEXTURE_MAX_LEVEL, 1000 by default): a
+    // TXD's chain that stops above 1 x 1, or a GL name from the pool (ES2ResourceContainer) that still has an older
+    // texture's levels, is otherwise mipmap-incomplete under GL_LINEAR_MIPMAP_LINEAR and samples as black
+    if ((int)level > tex->maxLevelSet)
+    {
+        tex->maxLevelSet = (int)level;
+        glTexParameteri(GL_TEXTURE_2D, PORT_GL_TEXTURE_MAX_LEVEL, (GLint)level);
+    }
     if (queueData != imgData)
         free((void *)imgData);
 }

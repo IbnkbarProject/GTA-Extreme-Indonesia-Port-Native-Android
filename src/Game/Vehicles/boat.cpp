@@ -776,10 +776,20 @@ void CBoat::ProcessControlInputs(uint8 CtrlNum)
     if (CtrlNum > 3)
         nPadNum = 3;
 
+#if defined(PLATFORM_LINUX)
+    // Keep the original 10% response at 30 Hz, independent of the frame count.
+    float brakeBlend = 1.0f - CMaths::Pow(0.9f, 30.0f * CTimer::GetTimeStepInSeconds());
+    m_fBrakePedal += (CPad::GetPad(CtrlNum)->GetBrake() / 255.0f - m_fBrakePedal) * brakeBlend;
+#else
     m_fBrakePedal += (CPad::GetPad(CtrlNum)->GetBrake() / 255.0f - m_fBrakePedal) * 0.1f;
+#endif
     m_fBrakePedal = MIN(MAX(m_fBrakePedal, 0.0f), 1.0f);
 
+#if defined(PLATFORM_LINUX)
+    if (m_fBrakePedal < 0.05f && CPad::GetPad(CtrlNum)->GetBrake() == 0)
+#else
     if (m_fBrakePedal < 0.05f)
+#endif
     {
         m_fBrakePedal = 0.0f;
         m_fGasPedal = CPad::GetPad(CtrlNum)->GetAccelerate() / 255.0f;

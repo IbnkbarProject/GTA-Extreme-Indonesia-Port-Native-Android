@@ -43,6 +43,10 @@ public:
     static uint32 GetDVDLayer1Start() { return ms_layerStart; }
     // declared without a body in Android; AEUserRadioTrackManager.cpp has the copy (4f2f70)
     static char *GetCurrentDirectory() { return ms_dirName; }
+#if defined(PLATFORM_LINUX)
+    // the game's folder, ending in a backslash: for opens that must not move the working directory
+    static const char *PortRootDirectory() { return ms_rootDirName; }
+#endif
 private:
     static int32 ms_dualLayer;
     static uint32 ms_layerStart;

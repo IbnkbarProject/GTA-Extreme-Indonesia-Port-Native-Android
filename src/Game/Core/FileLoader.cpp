@@ -9,6 +9,10 @@
 #include "../ModelInfo/AtomicModelInfo.h"
 #include "../ModelInfo/ClumpModelInfo.h"
 #include "../ModelInfo/ModelInfo.h"
+#if defined(PLATFORM_LINUX)
+#include "../ModelInfo/PedModelInfo.h"
+#include "../Renderer/Streaming.h"
+#endif
 #include "../ModelInfo/VehicleModelInfo.h"
 #include "../Collision/ColTriangle.h"
 #include "../Maths/Quaternion.h"
@@ -274,6 +278,22 @@ bool CFileLoader::LoadClumpFile(RwStream *pStream, uint32 index)
 
         if (pClump)
         {
+#if defined(PLATFORM_LINUX)
+            // A ped's clump must be skinned and have every bone its hit spheres follow: CPedModelInfo::SetClump
+            // and every ped after it read the bone hierarchy without a test (a NULL one faulted in
+            // CreateHitColModelSkinned on the phone). Such a file is refused, as a file that fails to read is
+            if (pModelInfo->GetModelType() == MI_TYPE_PED)
+            {
+                if (const char *problem = CPedModelInfo::PortClumpProblem(pClump))
+                {
+                    fprintf(stderr, "[pedmodel] model %u (key %08x) refused: %s\n", (unsigned)index,
+                            (unsigned)pModelInfo->GetHashKey(), problem);
+                    RpClumpDestroy(pClump);
+                    PortStreamingMarkBroken((int32)index, problem);
+                    return false;
+                }
+            }
+#endif
             pModelInfo->SetClump(pClump);
 
             // model 508, the Journey in vehicles.ide (model ids stay numbers for now)
@@ -399,6 +419,19 @@ bool CFileLoader::LoadCollisionFile(uint8 *pBuffer, uint32 size, uint8 level)
                 if (!pModel->HasColModel())
                 {
                     pColModel = new CColModel;
+#if defined(PLATFORM_LINUX)
+                    // the pool is full: the model goes without collision, as the log says, instead of a fault
+                    if (pColModel == NULL)
+                    {
+                        static int32 sFullLogs;
+                        if (sFullLogs++ < 20)
+                            fprintf(stderr, "[colstore] the CColModel pool is full: %s has no collision\n",
+                                    colModelName);
+                        pBuffer += tag.size - COL_FILE_HEADER_SIZE;
+                        size -= tag.size - COL_FILE_HEADER_SIZE;
+                        continue;
+                    }
+#endif
                     pModel->SetColModel(pColModel, true);
                 }
                 else
@@ -977,6 +1010,17 @@ void CFileLoader::LoadCarGenerator(CFileCarGenerator *pFileCarGen, int32 level)
     }
 }
 
+#if defined(PLATFORM_LINUX)
+#include <stdio.h>
+// Phase 7H: logs the first few instances a full pool leaves out, and the count every 256
+static void PortNoteFullBuildingPool(int32 modelIndex)
+{
+    static int count;
+    count++;
+    if (count <= 4 || !(count & 255))
+        fprintf(stderr, "[limits] pool full: IPL instance of model %d left out (%d so far)\n", (int)modelIndex, count);
+}
+#endif
 CEntity *CFileLoader::LoadObjectInstance(CFileObjectInstance *pObject, const char *pName)
 {
     CBaseModelInfo *pModel = CModelInfo::GetModelInfo(pObject->instanceIndex);
@@ -989,6 +1033,15 @@ CEntity *CFileLoader::LoadObjectInstance(CFileObjectInstance *pObject, const cha
     if (pModel->IsDynamic())
     {
         pEntity = new CDummyObject;
+#if defined(PLATFORM_LINUX)
+        // Phase 7H: the dummies pool is full: the tester's crash (CPlaceable's constructor on NULL + 0x10, in
+        // LoadObjectInstance); the instance is left out and the callers skip it
+        if (!pEntity)
+        {
+            PortNoteFullBuildingPool(pObject->instanceIndex);
+            return NULL;
+        }
+#endif
         pEntity->SetModelIndexNoCreate(pObject->instanceIndex);
         if (CGlass::IsObjectGlass(pEntity) && !CGlass::GlassObjectKeepsOwnModel(pEntity))
             pEntity->m_nFlags.bIsVisible = false;
@@ -1000,6 +1053,15 @@ CEntity *CFileLoader::LoadObjectInstance(CFileObjectInstance *pObject, const cha
         else
             pEntity = new CBuilding;
 
+#if defined(PLATFORM_LINUX)
+        // Phase 7H: the buildings pool is full (GTA IND's map with mods; operator new is throw(), so a full pool
+        // gives NULL here, not a constructor on NULL); the instance is left out and the callers skip it
+        if (!pEntity)
+        {
+            PortNoteFullBuildingPool(pObject->instanceIndex);
+            return NULL;
+        }
+#endif
         pEntity->SetModelIndexNoCreate(pObject->instanceIndex);
 
         if (pModel->GetDontCastShadowsOn())

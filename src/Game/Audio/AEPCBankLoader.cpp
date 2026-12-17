@@ -14,6 +14,33 @@
 #include "../RwStuff/MemoryMgr.h"
 #include "../IOP/cdstream/CdStream.h"
 
+#if defined(PLATFORM_LINUX)
+// the player's bank mods (port/linux/platform/modloader.cpp): their .wav sounds are handed to the channel from their
+// own buffers, so the bank slots, whose size is fixed, keep the game's data
+extern "C" const void *PortModLoaderSound(const char *archive, int bank, int sound, unsigned int *numBytes,
+                                          unsigned short *frequency);
+extern "C" int PortModLoaderHasSounds();
+
+// PakFiles.dat's archive names, which LoadSFXPakLookupFile frees
+#define PORT_SFX_PAKS 16
+static char gPortSfxPakNames[PORT_SFX_PAKS][sizeof(((tSfxPackFile *)0)->BaseFilename) + 1];
+
+// The mod's sound for one of the game's, or NULL. A mod numbers a bank by its place in its archive
+static const void *PortModSound(const tBankLookup *pLookup, int BankCount, int Bank, int SoundID,
+                                unsigned int *pNumBytes, unsigned short *pFrequency)
+{
+    if (!PortModLoaderHasSounds() || Bank < 0 || Bank >= BankCount || pLookup[Bank].PackFile >= PORT_SFX_PAKS)
+        return NULL;
+
+    int Number = 1;
+    for (int i = 0; i < BankCount; i++)
+        if (pLookup[i].PackFile == pLookup[Bank].PackFile && pLookup[i].FileOffset < pLookup[Bank].FileOffset)
+            Number++;
+
+    return PortModLoaderSound(gPortSfxPakNames[pLookup[Bank].PackFile], Number, SoundID + 1, pNumBytes, pFrequency);
+}
+#endif
+
 CAEMP3BankLoader::CAEMP3BankLoader()
 {
     m_bInitialised = false;
@@ -130,6 +157,11 @@ Bool8 CAEBankLoader::LoadSFXPakLookupFile()
         strcpy(Filename, "AUDIO\\SFX\\");
         strcat(Filename, m_pSfxPakLookupData[i].BaseFilename);
         field_20[i] = CdStreamOpen(Filename, false);
+#if defined(PLATFORM_LINUX)
+        if (i < PORT_SFX_PAKS)
+            memcpy(gPortSfxPakNames[i], m_pSfxPakLookupData[i].BaseFilename,
+                   sizeof(m_pSfxPakLookupData[i].BaseFilename));
+#endif
     }
 
     delete[] m_pSfxPakLookupData;
@@ -342,6 +374,17 @@ void *CAEMP3BankLoader::GetSoundBuffer(UInt16 SoundID, Int16 BankSlotID, UInt32 
         (m_pBankSlotData[BankSlotID].NumSounds == -1 && field_66c[BankSlotID] != SoundID))
         return NULL;
 
+#if defined(PLATFORM_LINUX)
+    unsigned int ModBytes;
+    unsigned short ModFrequency;
+    if (const void *pMod = PortModSound(m_pBankLookupData, m_nBankCount, Bank, SoundID, &ModBytes, &ModFrequency))
+    {
+        *pNumBytes = ModBytes;
+        *pFrequency = ModFrequency;
+        return (void *)pMod;
+    }
+#endif
+
     if ((SoundID < SFX_BANK_MAX_SOUNDS && m_pBankSlotData[BankSlotID].NumSounds == -1) ||
         SoundID < m_pBankSlotData[BankSlotID].NumSounds - 1)
         *pNumBytes = m_pBankSlotData[BankSlotID].Sounds[(SoundID + 1) % SFX_BANK_MAX_SOUNDS].BankOffset -
@@ -359,6 +402,20 @@ int CAEMP3BankLoader::GetLoopOffset(UInt16 SoundID, Int16 BankSlotID)
 {
     if (!m_bInitialised)
         return -1;
+
+#if defined(PLATFORM_LINUX)
+    // a mod's sound loops where the game's does, at the same moment; past its end, the whole of it loops
+    const tSound &Sound = m_pBankSlotData[BankSlotID].Sounds[SoundID];
+    unsigned int ModBytes;
+    unsigned short ModFrequency;
+    if (Sound.LoopStartOffset != -1 && Sound.Frequency &&
+        PortModSound(m_pBankLookupData, m_nBankCount, m_pBankSlotData[BankSlotID].Bank, SoundID, &ModBytes,
+                     &ModFrequency))
+    {
+        long long Start = (long long)Sound.LoopStartOffset * ModFrequency / Sound.Frequency;
+        return Start > 0 && Start < ModBytes / 2 && Start <= 32767 ? (int)Start : 0;
+    }
+#endif
 
     return m_pBankSlotData[BankSlotID].Sounds[SoundID].LoopStartOffset;
 }
@@ -557,6 +614,31 @@ void CAEBankLoader::UpdateVirtualChannels(tVirtualChannelSettings *pSettings, In
         pSoundLengths[VirtualChannel] = -1;
         pLoopTimes[VirtualChannel] = -1;
     }
+
+#if defined(PLATFORM_LINUX)
+    // a mod's sound has its own length, which the sound manager ends it by
+    if (!PortModLoaderHasSounds())
+        return;
+    for (int VirtualChannel = 0; VirtualChannel < AE_NUM_VIRTUAL_CHANNELS; VirtualChannel++)
+    {
+        if (pSoundLengths[VirtualChannel] == -1)
+            continue;
+        int BankSlot = pSettings->BankSlotIDs[VirtualChannel];
+        int SoundID = pSettings->SoundIDs[VirtualChannel];
+        unsigned int ModBytes;
+        unsigned short ModFrequency;
+        if (!PortModSound(m_pBankLookupData, m_nBankCount, m_pBankSlotData[BankSlot].Bank, SoundID, &ModBytes,
+                          &ModFrequency))
+            continue;
+        long long Length = (long long)(ModBytes / 2) * 1000 / ModFrequency;
+        pSoundLengths[VirtualChannel] = (Int16)(Length < 32767 ? Length : 32767);
+        if (pLoopTimes[VirtualChannel] != -1)
+        {
+            int LoopStart = static_cast<CAEMP3BankLoader *>(this)->GetLoopOffset(SoundID, BankSlot);
+            pLoopTimes[VirtualChannel] = (Int16)((long long)LoopStart * 1000 / ModFrequency);
+        }
+    }
+#endif
 }
 
 Bool8 CAEBankLoader::LoadBankSlotFile()

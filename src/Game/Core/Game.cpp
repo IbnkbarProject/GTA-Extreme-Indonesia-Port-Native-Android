@@ -18,6 +18,10 @@
 extern "C" void PortMissionTick(void);  // port/linux/platform/mission_tools.cpp
 extern "C" void PortCoopTick(void);     // port/linux/platform/coop.cpp (private LAN co-op, off by default)
 extern "C" void PortCleoTick(void);     // port/linux/platform/cleo.cpp (experimental .cs scripts)
+#if defined(PLATFORM_LINUX)
+extern "C" void PortCleoFrame(void);    // port/linux/platform/cleo.cpp (audio streams, also while paused)
+extern "C" int PortShadowQuality();     // port/linux/platform/shadow_quality.cpp (Phase 7G: the stencil gate)
+#endif
 #if defined(__ANDROID__)
 extern "C" void PortRadarTick(void);  // port/linux/platform/osw_linux.cpp (the minimap tap)
 #endif
@@ -592,6 +596,10 @@ void CGame::Process()
 
     CWindModifiers::Update();
 
+#if defined(PLATFORM_LINUX)
+    PortCleoFrame();
+#endif
+
     if (TIMER_NOT_PAUSED)
     {
         CSprite2d::SetRecipNearClip();
@@ -733,7 +741,13 @@ void CGame::Process()
             GAME_STENCIL_SHADOW_DIR_Z);
         SetStencilShadowLightDirection(vecShadowDir);
 
+#if defined(PLATFORM_LINUX)
+        // Phase 7G: no stencil volumes unless the launcher's Shadows is High
+        if (PortShadowQuality() >= 2)
+            CStencilShadows__Process(TheCamera.GetPosition());
+#else
         CStencilShadows__Process(TheCamera.GetPosition());
+#endif
 
         if (CReplay::Mode != REPLAY_MODE_PLAYBACK)
         {

@@ -27,6 +27,7 @@
 #include "Control/script.h"
 #include "Core/Clock.h"
 #include "Core/Pools.h"
+#include "Vehicles/Heli.h"  // the vehicle pool's slot size on 32-bit targets (Pools.h: CPool<CVehicle, CHeli>)
 #include "Core/Timer.h"
 #include "Core/World.h"
 #include "Core/player.h"

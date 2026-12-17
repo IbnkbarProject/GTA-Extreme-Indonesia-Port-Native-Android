@@ -1,3 +1,6 @@
+#if defined(PLATFORM_LINUX)
+#include <stdio.h>
+#endif
 #include "../Peds/copped.h"
 #include "../Core/Camera.h"
 #include "script.h"
@@ -7,6 +10,11 @@
 // commands from 0x0A8C up. Normal scripts stop below that word.
 extern "C" signed char PortCleoProcessOpcode(CRunningScript *script, int command);
 extern "C" int PortCleoIsScript(CRunningScript *script);
+#if defined(PLATFORM_LINUX)
+extern "C" void PortCleoReset();
+extern "C" void PortCleoScriptReset(CRunningScript *script);
+extern "C" void PortCleoTraceCommand(CRunningScript *script, int opcode);
+#endif
 #endif
 #include "../Animation/CutsceneMgr.h"
 #include "../Audio/AudioEngine.h"
@@ -99,6 +107,9 @@ void EmptyScriptFunction2() // real name unknown: an empty function nothing call
 #include <stdio.h>
 #include <string.h>
 #include "../Core/ModelIds.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/mpack_port.h"
+#endif
 
 // The numbers left bare in this file (#4452) are Android's literals too: the mission cleanup's defaults (fires spread
 // for 99999 generations, the player's gang limited to 99, i.e. not at all), a car's 4 wheels on the ground, 4 bytes a
@@ -930,6 +941,21 @@ void CRunningScript::ReadTextLabelFromScript(Char *pStringToFill, UInt8 MaxStrin
         }
         break;
     case ARGLIST_LONG_TEXT_LABEL:
+#if defined(PLATFORM_LINUX)
+        // CLEO scripts pass strings longer than the command's buffer (LX_MISSION.cs: 77 characters to WRITE_DEBUG's
+        // 40), which PC's loop writes over its caller's frame: keep what fits and step over the rest. The length byte
+        // is unsigned
+        LengthOfString = (UInt8)CTheScripts::ReadInt8FromScript(PCPointer);
+        for (CharLoop = 0; CharLoop < MaxStringLength; CharLoop++)
+        {
+            pStringToFill[CharLoop] = CharLoop < LengthOfString ? (Char)PCPointer[CharLoop] : 0;
+        }
+        if (LengthOfString > MaxStringLength && MaxStringLength > 0)
+        {
+            pStringToFill[MaxStringLength - 1] = 0;
+        }
+        PCPointer += LengthOfString;
+#else
         LengthOfString = CTheScripts::ReadInt8FromScript(PCPointer);
         for (CharLoop = 0; CharLoop < LengthOfString; CharLoop++)
         {
@@ -939,6 +965,7 @@ void CRunningScript::ReadTextLabelFromScript(Char *pStringToFill, UInt8 MaxStrin
         {
             pStringToFill[CharLoop] = 0;
         }
+#endif
         break;
     case ARGLIST_TEXT_LABEL16:
         if (MaxStringLength < SCRIPT_TEXT_LABEL16_LENGTH)
@@ -1286,6 +1313,9 @@ void CRunningScript::Init()
 {
     UInt16 loop;
 
+#if defined(PLATFORM_LINUX)
+    PortCleoScriptReset(this);  // what CLEO kept for the slot's last script
+#endif
     strcpy(ScriptName, "noname");
 
     BaseAddressOfThisScript = NULL;
@@ -2056,6 +2086,15 @@ void CRunningScript::GivePedScriptedTask(int32 iPedID, CTask *pTask, int32 CurrC
     if (iPedID != -1)
     {
         CPed *pPed = CPools::GetPedPool().GetAt(iPedID);
+#if defined(PLATFORM_LINUX)
+        // Phase 7H: a handle the ped behind it has left (a CLEO script's, masjid.cs's 0812, twice in the tester's
+        // log) gives NULL; PC read its flags at once (NULL + 0x56a)
+        if (!pPed)
+        {
+            delete pTask;
+            return;
+        }
+#endif
         CPedGroup *pPedGroup = CPedGroups::GetPedsGroup(pPed);
         CPed *pPedForBrain = NULL;
         if (ScriptBrainType == CScriptsForBrains::CODE_ATTRACTOR_PED ||
@@ -2952,6 +2991,17 @@ Int8 CRunningScript::ProcessCommands100To199(Int32 CurrCommand)
         return 0;
     case COMMAND_CREATE_CHAR:
         CollectParameters(5);
+#if defined(PLATFORM_LINUX)
+        if (ScriptParams[1] < 0 || ScriptParams[1] >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(ScriptParams[1]) ||
+            CModelInfo::GetModelInfo(ScriptParams[1])->GetModelType() != MI_TYPE_PED ||
+            !CPools::GetPedPool().GetNoOfFreeSpaces())
+        {
+            fprintf(stderr, "[script] CREATE_CHAR failed for model %d\n", (int)ScriptParams[1]);
+            ScriptParams[0] = -1;
+            StoreParameters(1);
+            return 0;
+        }
+#endif
         GetCorrectPedModelIndexForEmergencyServiceType(ScriptParams[0], &ScriptParams[1]);
         if (ScriptParams[0] == PEDTYPE_COP)
             pPed = new CCopPed((eCopType)ScriptParams[1]);
@@ -2959,6 +3009,15 @@ Int8 CRunningScript::ProcessCommands100To199(Int32 CurrCommand)
             pPed = new CEmergencyPed(ScriptParams[0], ScriptParams[1]);
         else
             pPed = new CCivilianPed((ePedType)ScriptParams[0], ScriptParams[1]);
+#if defined(PLATFORM_LINUX)
+        if (!pPed)
+        {
+            fprintf(stderr, "[script] CREATE_CHAR failed for model %d\n", (int)ScriptParams[1]);
+            ScriptParams[0] = -1;
+            StoreParameters(1);
+            return 0;
+        }
+#endif
         pPed->GetPedIntelligence()->AddTaskDefault(
             new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), false);
         pPed->SetCharCreatedBy(MISSION_CHAR);
@@ -3060,7 +3119,27 @@ Int8 CRunningScript::ProcessCommands100To199(Int32 CurrCommand)
         NewX = *(float *)&ScriptParams[1];
         NewY = *(float *)&ScriptParams[2];
         NewZ = *(float *)&ScriptParams[3];
+#if defined(PLATFORM_LINUX)
+        if (ScriptParams[0] < 0 || ScriptParams[0] >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(ScriptParams[0]) ||
+            CModelInfo::GetModelInfo(ScriptParams[0])->GetModelType() != MI_TYPE_VEHICLE ||
+            !CPools::GetVehiclePool().GetNoOfFreeSpaces())
+        {
+            fprintf(stderr, "[script] CREATE_CAR failed for model %d\n", (int)ScriptParams[0]);
+            ScriptParams[0] = -1;
+            StoreParameters(1);
+            return 0;
+        }
+#endif
         pNewVehicle = CCarCtrl::CreateCarForScript(ScriptParams[0], CVector(NewX, NewY, NewZ), IsThisAMissionScript);
+#if defined(PLATFORM_LINUX)
+        if (!pNewVehicle)
+        {
+            fprintf(stderr, "[script] CREATE_CAR failed for model %d\n", (int)ScriptParams[0]);
+            ScriptParams[0] = -1;
+            StoreParameters(1);
+            return 0;
+        }
+#endif
         ScriptParams[0] = CPools::GetVehiclePool().GetIndex(pNewVehicle);
         StoreParameters(1);
         return 0;
@@ -3244,6 +3323,10 @@ void CTheScripts::Init()
 {
     Int32 Counter, Counter2;
 
+#if defined(PLATFORM_LINUX)
+    PortCleoReset();
+#endif
+
     for (Counter = 0; Counter < SIZE_SCRIPT_SPACE; Counter++)
     {
         ScriptSpace[Counter] = 0;
@@ -3282,13 +3365,21 @@ void CTheScripts::Init()
             CFileMgr::SetDirMyDocuments();
 
             sprintf(gString, "MPACK//MPACK%d//SCR.SCM", CGame::bMissionPackGame);
+#if defined(PLATFORM_LINUX)
+            s_native gFileId = CFileMgr::OpenFile(PortMissionPackPath(CGame::bMissionPackGame, "SCR.SCM"), "rb");
+#else
             s_native gFileId = CFileMgr::OpenFile(gString, "rb");
+#endif
 
             if (gFileId > 0)
             {
                 SizeRead = CFileMgr::Read(gFileId, (char *)ScriptSpace, SIZE_MAIN_SCRIPT);
                 CFileMgr::CloseFile(gFileId);
             }
+#if defined(PLATFORM_LINUX)
+            PortMissionPackLog("scripts: pack %d, SCR.SCM %s, %d bytes read", (int)CGame::bMissionPackGame,
+                               gFileId > 0 ? "opened" : "not opened", (int)SizeRead);
+#endif
 
             if (SizeRead >= 1)
             {
@@ -3711,15 +3802,43 @@ Int8 CRunningScript::ProcessCommands200To299(Int32 CurrCommand)
 
         ModelIndex = ScriptParams[0];
 
+#if defined(PLATFORM_LINUX)
+        if (ModelIndex <= -NUM_USED_OBJECTS)
+        {
+            fprintf(stderr, "[script] CREATE_OBJECT failed for model %d\n", (int)ModelIndex);
+            ScriptParams[0] = -1;
+            StoreParameters(1);
+            return 0;
+        }
+#endif
         if (ModelIndex < 0)
         {
             ArrayIndex = -ModelIndex;
 
             ModelIndex = CTheScripts::UsedObjectArray[ArrayIndex].Index;
         }
+#if defined(PLATFORM_LINUX)
+        if (ModelIndex < 0 || ModelIndex >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(ModelIndex) ||
+            !CPools::GetObjectPool().GetNoOfFreeSpaces())
+        {
+            fprintf(stderr, "[script] CREATE_OBJECT failed for model %d\n", (int)ModelIndex);
+            ScriptParams[0] = -1;
+            StoreParameters(1);
+            return 0;
+        }
+#endif
         CBaseModelInfo *pModel = CModelInfo::GetModelInfo(ModelIndex);
         pModel->SetAlpha(255);
         CObject *pObject = CObject::Create(ModelIndex, false);
+#if defined(PLATFORM_LINUX)
+        if (!pObject)
+        {
+            fprintf(stderr, "[script] CREATE_OBJECT failed for model %d\n", (int)ModelIndex);
+            ScriptParams[0] = -1;
+            StoreParameters(1);
+            return 0;
+        }
+#endif
         if (bIsThisAStreamedScript || ScriptBrainType != -1)
             pObject->ObjectCreatedBy = MISSION_BRAIN_OBJECT;
         else
@@ -3924,6 +4043,9 @@ Int8 CRunningScript::ProcessOneCommand()
     CurrentCommand &= COMMAND_ID_MASK;
 
 #if defined(GTA_PORT)
+#if defined(PLATFORM_LINUX)
+    PortCleoTraceCommand(this, CurrentCommand);  // the crash report's "last script command"
+#endif
     // CLEO's commands start at 0x0A8C. The game's dispatch table has no entry
     // for them, so they must be taken before it is indexed.
     if (CurrentCommand >= 0x0A8C)

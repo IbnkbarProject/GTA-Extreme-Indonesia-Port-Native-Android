@@ -56,6 +56,12 @@ RwResEntry *_rxOpenGLInstance(void *object, void *owner, RwResEntry **resEntryPt
 
     unindexedFirstVertex = 0;
 
+    // Phase v44: a model's mesh splits (one per material: Borobudur's walls three, its stupas four) go into one vertex
+    // and one index buffer, built when the last is stored, not a pair each. An outer share is left to its owner
+    const RwBool sharing = meshHeader->numMeshes > 1 && !emu_ArraysGetShareResource();
+    if (sharing)
+        emu_ArraysShareResource(GL_TRUE);
+
     while (numMeshes--)
     {
         instanceData->primType = _rwOpenGLPrimConvTbl[RpMeshHeaderGetPrimType(meshHeader)];
@@ -123,6 +129,9 @@ RwResEntry *_rxOpenGLInstance(void *object, void *owner, RwResEntry **resEntryPt
         {
             if (FALSE == instanceCB(object, instanceData, instanceDLandVA, FALSE))
             {
+                // the share ends first: the arrays the entry's destructor deletes give back their group's references
+                if (sharing)
+                    emu_ArraysEndShareResource();
                 RwResourcesFreeResEntry(resEntry);
 
                 return NULL;
@@ -132,6 +141,9 @@ RwResEntry *_rxOpenGLInstance(void *object, void *owner, RwResEntry **resEntryPt
         currentMesh++;
         instanceData++;
     }
+
+    if (sharing)
+        emu_ArraysEndShareResource();
 
     return resEntry;
 }
@@ -180,15 +192,26 @@ RwBool _rxOpenGLReinstance(void *object, const RpMeshHeader *meshHeader, RxOpenG
 
         numMeshes = meshHeader->numMeshes;
 
+        // Phase v44: as _rxOpenGLInstance, the splits instanced again share one new pair of buffers; the old pair is
+        // freed when the last split that had it is deleted (ImplArrays.cpp's DecRefCount)
+        const RwBool sharing = meshHeader->numMeshes > 1 && !emu_ArraysGetShareResource();
+        if (sharing)
+            emu_ArraysShareResource(GL_TRUE);
+
         while (numMeshes--)
         {
             if (FALSE == instanceCB(object, instanceData, instanceDLandVA, TRUE))
             {
+                if (sharing)
+                    emu_ArraysEndShareResource();
                 return FALSE;
             }
 
             instanceData++;
         }
+
+        if (sharing)
+            emu_ArraysEndShareResource();
     }
 
     return TRUE;
@@ -273,6 +296,7 @@ void _rxOpenGLRenderMeshPC(RxOpenGLMeshInstanceData *instanceData, const RwUInt3
                 return;
             }
 
+            _rwOpenGLSetTextureAddressing(matTexture);  // Phase 7I: the texture's own U/V addressing (PC D3D9's)
             _rwOpenGLSetRenderStateNoExtras(rwRENDERSTATETEXTURERASTER, (void *)matRaster);
 
             _rwOpenGLSetRenderState(rwRENDERSTATETEXTUREFILTER, (void *)RwTextureGetFilterMode(matTexture));

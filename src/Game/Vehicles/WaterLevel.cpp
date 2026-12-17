@@ -1307,6 +1307,10 @@ void CWaterLevel::RenderDetailedSeaBedSegment(Int32 BlockX, Int32 BlockY, float 
 
 // PC's texture shifts and water colour
 
+#if defined(PLATFORM_LINUX)
+// port/linux/platform/perf_tuning.cpp: the renderer's depth and blend states sent to GL again as its cache has them
+extern "C" void PortRenderResyncState();
+#endif
 
 void CWaterLevel::RenderWater()
 {
@@ -1326,6 +1330,13 @@ void CWaterLevel::RenderWater()
     RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
     RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTIONREF, 0);
     RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
+#if defined(PLATFORM_LINUX)
+    // Phase 7E: the water's depth test and writes as DefinedState gives them, and the GL state made true to the
+    // renderer's cache, as the fading list's (7D): a post-effect blit or resolve before it can leave GL past the cache
+    RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+    RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
+    PortRenderResyncState();
+#endif
 
     for (Int32 Block = 0; Block < m_NumBlocksOutsideWorldToBeRendered; Block++)
     {

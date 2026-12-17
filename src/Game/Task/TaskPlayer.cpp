@@ -38,6 +38,24 @@
 #include "../Core/localisation.h"
 #include "TaskBasic.h"
 #include "../Ragdoll/IKChain.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/gtaind_mods.h"
+
+// v1.0.0 Auto Aim (platform/osw_linux.cpp's PortAutoAimEnabled, the launcher's and the in-game settings' switch): lock-on
+// with the touch (mouse) camera for a weapon that can aim and is not free-aim only (sniper, rocket launchers, camera)
+static bool PortAutoAimLocks(CWeaponInfo *pWeaponInfo)
+{
+    return PortAutoAimEnabled() && pWeaponInfo && pWeaponInfo->IsWeaponFlagSet(WEAPONINFO_CANAIM) &&
+           !pWeaponInfo->IsWeaponFlagSet(WEAPONINFO_ONLYFREEAIM);
+}
+
+// a finger dragging the camera this frame further than a small correction lets the lock go, back to free aim
+static bool PortAimDragBreaks()
+{
+    const RwV2d &moved = CPad::NewMouseControllerState.m_AmountMoved;
+    return CMaths::Abs(moved.x) + CMaths::Abs(moved.y) > PORT_AUTO_AIM_BREAK_MOUSE;
+}
+#endif
 
 // Android's (TaskPlayer.cpp:49-55), unread on PC as on mobile: the file's .data opens with them (8d2f94)
 float CTaskSimplePlayerOnFoot::FIGHTER_HEADING_CHANGE_RATE = -0.05f;
@@ -546,7 +564,14 @@ void CTaskSimplePlayerOnFoot::ProcessPlayerWeapon(CPlayerPed *pPlayerPed)
         {
             if (!pPlayerPed->GetWeaponLockOnTarget())
             {
+#if defined(PLATFORM_LINUX)
+                // v1.0.0 Auto Aim: the touch camera is the mouse camera (m_bUseMouse3rdPerson), which PC never locks on
+                // with. With the launcher's Auto Aim on, a weapon that can aim (not a sniper/RPG's free aim only) locks
+                // on as the pad does: the aim press finds a target
+                if (!CCamera::m_bUseMouse3rdPerson || PortAutoAimLocks(pWeaponInfo))
+#else
                 if (!CCamera::m_bUseMouse3rdPerson)
+#endif
                 {
                     // ME (#3296): libGTASA's nTargeting holds mobile's CPad::GetEnterTargeting() (touch and joypad
                     // lock-on widgets); PC tests the target press and the camera's byte here (lds9, 2026-11-21)
@@ -562,7 +587,13 @@ void CTaskSimplePlayerOnFoot::ProcessPlayerWeapon(CPlayerPed *pPlayerPed)
                 if (((CMaths::Abs(pPad->AimWeaponLeftRight(pPlayerPed)) > PLAYER_LOCKON_BREAK_AIM_STICK ||
                       CMaths::Abs(pPad->AimWeaponUpDown(pPlayerPed)) > PLAYER_LOCKON_BREAK_AIM_STICK) &&
                      !CGameLogic::IsCoopGameGoingOn()) ||
+#if defined(PLATFORM_LINUX)
+                    // v1.0.0 Auto Aim: the lock stays with the mouse camera until the finger drags the camera away
+                    !pPlayerPed->GetWeaponLockOnTarget() ||
+                    (CCamera::m_bUseMouse3rdPerson == true && (!PortAutoAimLocks(pWeaponInfo) || PortAimDragBreaks())) ||
+#else
                     !pPlayerPed->GetWeaponLockOnTarget() || CCamera::m_bUseMouse3rdPerson == true ||
+#endif
                     (pPlayerPed->GetWeaponLockOnTarget() && pPlayerPed->GetWeaponLockOnTarget()->GetIsTypePed() &&
                      (!CPlayerPed::PedCanBeTargettedVehicleWise((CPed *)pPlayerPed->GetWeaponLockOnTarget()) ||
                       (!CLocalisation::KickingWhenDown() &&
@@ -624,7 +655,11 @@ void CTaskSimplePlayerOnFoot::ProcessPlayerWeapon(CPlayerPed *pPlayerPed)
         }
         else if (pPlayerPed->GetPlayerData()->m_bFreeAiming && pWeaponInfo->IsWeaponFlagSet(WEAPONINFO_CANAIM) &&
                  (pPad->ShiftTargetLeftJustDown() || pPad->ShiftTargetRightJustDown()) &&
+#if defined(PLATFORM_LINUX)
+                 (!CCamera::m_bUseMouse3rdPerson || PortAutoAimLocks(pWeaponInfo)))
+#else
                  !CCamera::m_bUseMouse3rdPerson)
+#endif
         {
             if (pPlayerPed->GetWeaponLockOnTarget())
             {

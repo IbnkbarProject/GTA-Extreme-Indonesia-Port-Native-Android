@@ -489,6 +489,10 @@ private:
     Int8 CurrentScreen;  // 0x15d
     Int8 PreviousScreen;  // 0x15e
 public:
+#if defined(PLATFORM_LINUX)
+    // the screen shown, for the touch overlay (osw_linux.cpp's state bits: the settings screens get arrows and Enter)
+    Int8 PortCurrentScreen() const { return CurrentScreen; }
+#endif
     int8 m_field15f;  // 0x15f: the save slot chosen (Android's gMobileMenu.SelectedSlot)
 private:
     uint8 CurrentSelectedMissionPack;  // 0x160

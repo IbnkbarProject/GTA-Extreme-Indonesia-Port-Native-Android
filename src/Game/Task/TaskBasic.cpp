@@ -3316,6 +3316,10 @@ CTask *CTaskSimpleIKLookAt::Clone() const
 {
     CTaskSimpleIKLookAt *pTask = new CTaskSimpleIKLookAt("", m_pEntity, m_time, m_offsetBoneTag, m_offsetPos,
                                                          m_useTorso, m_speed, m_blendTime, m_priority);
+#if defined(PLATFORM_LINUX)
+    if (!pTask)  // v1.0.0: a full pool gives NULL (operator new is throw())
+        return NULL;
+#endif
     if (m_pIKChain)
     {
         pTask->m_blend = m_blend;

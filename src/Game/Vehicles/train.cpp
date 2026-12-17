@@ -112,6 +112,15 @@ static Int32 TrainConfigs[NUM_TRAIN_CONFIGS][MAX_TRAIN_CARRIAGES] = {
     {MODEL_STREAK},
 };
 
+#if defined(PLATFORM_LINUX)
+// the table at the original's 0x8D44F8, which CLEO scripts rewrite (port/linux/platform/pc_compat_game.cpp)
+Int32 *PortTrainConfigs(Int32 *pCount)
+{
+    *pCount = NUM_TRAIN_CONFIGS * MAX_TRAIN_CARRIAGES;
+    return &TrainConfigs[0][0];
+}
+#endif
+
 // The float literals left bare in this file are tuning (forces, speeds, distances, times, scales) and arithmetic, most
 // used once with no meaning beyond it. Android's train.cpp has 78 of their 78 values as literals too, and no name is
 // known for them, so they stay numbers (#4452).

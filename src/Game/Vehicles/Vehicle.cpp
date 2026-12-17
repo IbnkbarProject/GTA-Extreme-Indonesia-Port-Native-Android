@@ -94,6 +94,9 @@
 #include "../Animation/AnimBlendClumpData.h"
 #include "../Animation/AnimBlendNode.h"
 #include "../Animation/AnimBlendSequence.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/gtaind_mods.h"
+#endif
 #endif
 
 // The file's own .rdata (871d88-871e30): its constants in the order the original defines them, after the header
@@ -4880,8 +4883,15 @@ static void KeepRadioAnimRightHandOnly(RpClump *pClump, CAnimBlendAssociation *p
 // PC's has three driving skill levels (bad below 50, standard below 100, pro), where Android's has two
 void CVehicle::ProcessDrivingAnims(CPed *pPed, bool8 playRadioAnim)
 {
+#if defined(PLATFORM_LINUX)
+    // driverview.asi: the driver view's vehicle counts as offscreen, but its driver is in front of the camera
+    if (m_nFlags.bOffscreen &&
+        !(PortDriverViewEnabled() && TheCamera.m_nCarZoom == PORT_ZOOM_DRIVER && this == FindPlayerVehicle()))
+        return;
+#else
     if (m_nFlags.bOffscreen)
         return;
+#endif
 
     if (!pPed->IsPlayer())
         return;

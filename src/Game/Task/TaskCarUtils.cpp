@@ -2361,8 +2361,14 @@ bool CCarEnterExit::SetPedInCarDirect(CPed *pPed, CVehicle *pVehicle, const int 
 
         CTaskComplexCarDrive *p = new CTaskComplexCarDriveWander(pVehicle, pVehicle->AutoPilot.DrivingMode,
                                                                  (float)pVehicle->AutoPilot.CruiseSpeed);
+#if defined(PLATFORM_LINUX)
+        if (p) {  // v1.0.0: a full pool gives NULL (operator new is throw())
+#endif
         p->SetAsDriver(true);
         pPed->GetPedIntelligence()->AddTaskPrimary(p, false);
+#if defined(PLATFORM_LINUX)
+        }
+#endif
     }
     else
     {
@@ -2374,8 +2380,14 @@ bool CCarEnterExit::SetPedInCarDirect(CPed *pPed, CVehicle *pVehicle, const int 
         if (pVehicle->GetBaseVehicleType() == VEHICLE_TYPE_BIKE)
         {
             CTaskComplexCarDrive *p = new CTaskComplexCarDrive(pVehicle);
+#if defined(PLATFORM_LINUX)
+            if (p) {  // v1.0.0: a full pool gives NULL (operator new is throw())
+#endif
             p->SetAsDriver(false);
             pPed->GetPedIntelligence()->AddTaskPrimary(p, false);
+#if defined(PLATFORM_LINUX)
+            }
+#endif
         }
 
         if (pVehicle->pDriver && pPed->GetCharCreatedBy() != MISSION_CHAR)

@@ -103,6 +103,9 @@ void emu_CustomShaderUniform(GLvoid *withShader, unsigned int id, int numFloats,
 GLvoid *emu_CustomShaderCreate(const char *pixelCode, const char *vertexCode);  // EmuCustomShader.cpp
 void emu_CustomShaderDelete(GLvoid *toDelete);  // EmuCustomShader.cpp
 GLboolean emu_ArraysGetShareResource();  // ImplArrays.cpp
+// Phase v44: one model's mesh splits stored into one vertex and one index buffer (openglpipe.cpp)
+void emu_ArraysShareResource(GLboolean start);  // ImplArrays.cpp
+void emu_ArraysEndShareResource();  // ImplArrays.cpp
 void emu_SetTextureMatrixEnabled(float *values, GLboolean with);  // EmuCustomShader.cpp
 extern bool emu_InternalBlendEnabled;  // ImplInternal.cpp
 

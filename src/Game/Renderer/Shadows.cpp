@@ -140,6 +140,11 @@ void CShadows::AddPermanentShadow(UInt8 Type, RwTexture *pTexture, CVector *pCoo
                                   float SideX, float SideY, Int16 Brightness, UInt8 Red, UInt8 Green, UInt8 Blue,
                                   float ShadowDepth, UInt32 Duration, float TextureScale)
 {
+#if defined(PLATFORM_LINUX)
+    // Phase 7H: Shadows off: no footprint or wreck shadow is kept (nothing stored is drawn then, Main.cpp)
+    if (PortShadowQuality() == 0 && (pTexture == gpShadowPedTex || pTexture == gpShadowHeliTex))
+        return;
+#endif
     int32 C;
     for (C = 0; C < MAX_PERMANENT_SHADOWS; C++)
     {
@@ -194,6 +199,11 @@ bool CShadows::StoreStaticShadow(u_native ID, UInt8 Type, RwTexture *pTexture, C
     Int16 ShadowNum;
     float DistSqr, Dist, ShadowStrength;
 
+#if defined(PLATFORM_LINUX)
+    // Phase 7G: Shadows off draws no static shadow (Main.cpp), so none is cast and stored either
+    if (PortShadowQuality() == 0)
+        return false;
+#endif
     DistSqr = (pCoors->x - TheCamera.GetPosition().x) * (pCoors->x - TheCamera.GetPosition().x) +
               (pCoors->y - TheCamera.GetPosition().y) * (pCoors->y - TheCamera.GetPosition().y);
 
@@ -284,6 +294,11 @@ bool CShadows::StoreStaticShadow(u_native ID, UInt8 Type, RwTexture *pTexture, C
 void CShadows::StoreShadowToBeRendered(UInt8 Type, CVector *pCoors, float ForwardX, float ForwardY, float SideX,
                                        float SideY, Int16 Brightness, UInt8 Red, UInt8 Green, UInt8 Blue)
 {
+#if defined(PLATFORM_LINUX)
+    // Phase 7H: Shadows off stores nothing (Main.cpp draws no stored shadow then): the textured overload's gate
+    if (PortShadowQuality() == 0)
+        return;
+#endif
     switch (Type)
     {
     case 0:
@@ -361,6 +376,10 @@ void CShadows::StoreShadowToBeRendered(UInt8 Type, RwTexture *pTexture, CVector 
 // parentheses at each site.
 void CShadows::StoreShadowForVehicle(CVehicle *pVehicle, VEH_SHD_TYPE VehicleShadowType)
 {
+#if defined(PLATFORM_LINUX)
+    if (PortShadowQuality() == 0)  // Phase 7H: Shadows off: no car shadow is worked out
+        return;
+#endif
     if (AreStencilShadowsEnabled())
         return;
 
@@ -651,6 +670,11 @@ float MAX_DISTANCE_PED_SHADOWS_SQR = MAX_DISTANCE_PED_SHADOWS * MAX_DISTANCE_PED
 void CShadows::StoreShadowForPedObject(CEntity *pPed, float ShadowDisplacementX, float ShadowDisplacementY,
                                        float ShadowFrontX, float ShadowFrontY, float ShadowSideX, float ShadowSideY)
 {
+#if defined(PLATFORM_LINUX)
+    // Phase 7G: Shadows off: no ped shadow is stored, so its bone and ground search are skipped too
+    if (PortShadowQuality() == 0)
+        return;
+#endif
     CVector ShadowPos;
     ((CPed *)pPed)->GetBonePosition(ShadowPos, BONETAG_ROOT, false);
     float DistSqr = (ShadowPos.x - TheCamera.GetPosition().x) * (ShadowPos.x - TheCamera.GetPosition().x) +
@@ -759,6 +783,10 @@ void CShadows::StoreShadowForTree(CEntity *pTree)
 void CShadows::StoreShadowForPole(CEntity *pPole, float OffsetX, float OffsetY, float ShiftUp, float Length,
                                   float Width, UInt32 Number)
 {
+#if defined(PLATFORM_LINUX)
+    if (PortShadowQuality() == 0)  // Phase 7H: Shadows off: no pole shadow is worked out
+        return;
+#endif
     if (AreStencilShadowsEnabled())
         return;
 
@@ -2248,6 +2276,10 @@ void CShadows::CalcPedShadowValues(CVector UnitVecToLight, float *pShadowFrontX,
 
 void CShadows::RenderExtraPlayerShadows()
 {
+#if defined(PLATFORM_LINUX)
+    if (PortShadowQuality() == 0)  // Phase 7H: Shadows off: no shadow of the player from the street lights
+        return;
+#endif
     if (CTimeCycle::GetLightShadowStrength() == 0)
         return;
 

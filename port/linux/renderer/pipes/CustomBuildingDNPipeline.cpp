@@ -7,6 +7,7 @@
 #include "Pipes/MBR/CustomPipelinesCommon.h"
 #include "RwStuff/PipelinePlugin.h"
 #include "RwStuff/MemoryMgr.h"
+#include "Core/Timer.h"  // Phase 7I: the frame counter
 #include "plugin/matfx/effectPipes.h"
 #include <math.h>
 #include <string.h>
@@ -427,6 +428,24 @@ RpAtomic *CCustomBuildingDNPipeline::CustomPipeAtomicSetup(RpAtomic *pAtomic)
     return pAtomic;
 }
 
+#if defined(__ANDROID__)
+#define PORT_DN_UPDATES_PER_FRAME 4
+// Phase 7I: true while this frame has gradual day/night updates left
+static bool PortDNUpdateBudget(uint32 frame)
+{
+    static uint32 budgetFrame = 0xFFFFFFFFu;
+    static int used;
+    if (frame != budgetFrame) {
+        budgetFrame = frame;
+        used = 0;
+    }
+    if (used >= PORT_DN_UPDATES_PER_FRAME)
+        return false;
+    used++;
+    return true;
+}
+#endif
+
 // 0x5D7200: not in Android's source, so it keeps the asm's name. Takes a share of the atomics each frame, chosen by their
 // address, or them all at once when the balance moved further
 void nvc(RpAtomic *pAtomic, RwBool bForce)
@@ -439,12 +458,27 @@ void nvc(RpAtomic *pAtomic, RwBool bForce)
     float fCurrent = DNGEOMEXTENSION(RpAtomicGetGeometry(pAtomic))->m_fCurrentDNValue;
     float fDifference = fabs(fCurrent - CCustomBuildingDNPipeline::m_fDNBalanceParam);
 
+#if defined(__ANDROID__)
+    // Phase 7I: each update rebuilds the atomic's vertex arrays (rwmbr_custompipes.cpp: delete, copy, upload), which
+    // ran all through dawn and dusk (Jefferson at 06:55). On a phone a step under 0.05 waits (v44: was 0.025; twenty
+    // steps from night to day), and the gradual updates (this frame's sixteenth of the atomics) are at most
+    // PORT_DN_UPDATES_PER_FRAME a frame; a forced or large change (over 0.3) is still made at once
+    if (fDifference > 0.05f || bForce)
+    {
+        if (bForce || fDifference > 0.3f || CCustomBuildingDNPipeline::m_AtmDNWorkingIndex)
+            UpdateAtomicPrelitColours(pAtomic, CCustomBuildingDNPipeline::m_fDNBalanceParam);
+        else if ((((uint32)(uintptr_t)pAtomic / sizeof(RpAtomic)) & 0xF) == CCustomBuildingDNPipeline::m_bCameraChange &&
+                 PortDNUpdateBudget(CTimer::m_FrameCounter))
+            UpdateAtomicPrelitColours(pAtomic, CCustomBuildingDNPipeline::m_fDNBalanceParam);
+    }
+#else
     if (fDifference > 0.01f || bForce)
     {
         if ((((uint32)(uintptr_t)pAtomic / sizeof(RpAtomic)) & 0xF) == CCustomBuildingDNPipeline::m_bCameraChange ||
             CCustomBuildingDNPipeline::m_AtmDNWorkingIndex || bForce || fDifference > 0.3f)
             UpdateAtomicPrelitColours(pAtomic, CCustomBuildingDNPipeline::m_fDNBalanceParam);
     }
+#endif
 }
 
 // 0x5D72A0: not in Android's source, so its name is invented

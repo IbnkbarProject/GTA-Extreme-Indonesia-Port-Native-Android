@@ -109,4 +109,9 @@ public:
     void SetNextVoice(Int16 nv) { m_NextVoice = nv; }
     Int16 GetNextVoice() { return m_NextVoice; }
     void IncrementVoice();
+#if defined(PLATFORM_LINUX)
+    // NULL when a ped clump can be used (skinned, with a hierarchy that has every bone the hit spheres follow),
+    // else why not. CFileLoader::LoadClumpFile refuses such a clump, so no ped is made from it
+    static const char *PortClumpProblem(RpClump *pClump);
+#endif
 };

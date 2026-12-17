@@ -500,10 +500,12 @@ endif()
 
 # the ones that read the game's headers get its flags (the precompiled header's text, /J)
 set(PLATFORM_GAME_SOURCES platform/osw_linux.cpp platform/cdstream_linux.cpp platform/aliases.cpp ${WINDOW_SOURCE}
-    ${RENDER_SOURCE})
+    platform/imfx_port.cpp ${RENDER_SOURCE})
 set(PLATFORM_SOURCES platform/win32.cpp platform/crt.c platform/paths.cpp platform/settings.cpp platform/dinput_port.cpp
-    platform/diagnostics.cpp platform/hang_watchdog.cpp platform/modloader.cpp platform/asi_loader.cpp platform/mission_tools.cpp
-    platform/coop.cpp platform/cleo.cpp platform/limits.cpp platform/shadow_quality.cpp ${MOVIE_SOURCE}
+    platform/diagnostics.cpp platform/hang_watchdog.cpp platform/modloader.cpp platform/asi_loader.cpp platform/mission_tools.cpp platform/port_mods_menu.cpp
+    platform/coop.cpp platform/cleo.cpp platform/limits.cpp platform/shadow_quality.cpp platform/perf_tuning.cpp ${MOVIE_SOURCE}
+    platform/cleo_audio.cpp platform/cleo_fs.cpp platform/cleo_input.cpp platform/cleo_path.cpp
+    platform/pc_compat_bridge.cpp platform/pc_compat_game.cpp platform/gtaind_mods.cpp
     ${PLATFORM_GAME_SOURCES})
 if(USERTRACKS_FFMPEG)
   list(APPEND PLATFORM_SOURCES ${USERTRACKS_SOURCE})
@@ -522,6 +524,13 @@ if(NOT VORBISFILE_FOUND)
   list(APPEND PLATFORM_SOURCES stubs/vorbis_null.c)
 endif()
 add_library(gtasa_platform OBJECT ${PLATFORM_SOURCES})
+# CLEO's audio streams: minimp3 (implemented in cleo_audio.cpp here) on the game's OpenAL
+set_property(SOURCE platform/cleo_audio.cpp APPEND PROPERTY COMPILE_OPTIONS -std=gnu++11)
+set_property(SOURCE platform/cleo_audio.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+             ${ROOT}/port/android/third_party/minimp3)
+if(NOT OPENAL_FOUND OR NOT VORBISFILE_FOUND)
+  set_property(SOURCE platform/cleo_audio.cpp APPEND PROPERTY COMPILE_DEFINITIONS GTASA_CLEO_NO_AUDIO)
+endif()
 target_link_libraries(gtasa_platform PRIVATE gtasa_port_flags)
 target_include_directories(gtasa_platform PRIVATE ${ROOT}/src/Game ${ROOT}/src/RenderWare)
 foreach(source ${PLATFORM_GAME_SOURCES})

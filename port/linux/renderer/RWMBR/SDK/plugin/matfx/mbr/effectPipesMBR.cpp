@@ -378,6 +378,7 @@ void _rpMatFXOpenGLDefaultRender(RxOpenGLMeshInstanceData *instanceData, RwTextu
         {
             RwRaster *baseRaster = RwTextureGetRaster(baseTexture);
 
+            _rwOpenGLSetTextureAddressing(baseTexture);  // Phase 7I: the texture's own U/V addressing (PC D3D9's)
             _rwOpenGLSetRenderStateNoExtras(rwRENDERSTATETEXTURERASTER, (void *)baseRaster);
             _rwOpenGLSetRenderState(rwRENDERSTATETEXTUREFILTER, (void *)RwTextureGetFilterMode(baseTexture));
         }
@@ -622,6 +623,7 @@ static void openglMatFXEnvMapRenderMP(RxOpenGLMeshInstanceData *instanceData, Rw
 
                     matRaster = RwTextureGetRaster(baseTexture);
 
+                    _rwOpenGLSetTextureAddressing(baseTexture);  // Phase 7I: the texture's own U/V addressing (PC D3D9's)
                     _rwOpenGLSetRenderStateNoExtras(rwRENDERSTATETEXTURERASTER, (void *)matRaster);
 
                     _rwOpenGLSetRenderState(rwRENDERSTATETEXTUREFILTER, (void *)RwTextureGetFilterMode(baseTexture));
@@ -887,6 +889,7 @@ static void openglMatFXBumpMapRenderMP(RxOpenGLMeshInstanceData *instanceData, R
         // perturbed coordinates: (t0 * (1 - t0.a) + t1 * t1.a) * v0, with no vertex alpha, blending or alpha test.
         // With an environment map PC's is dwBumpEnvMapPixelShader, the map in a third stage, which the emulator
         // doesn't have: the map is a pass of its own after, as PC's is without that shader
+        _rwOpenGLSetTextureAddressing(bumpTexture);  // Phase 7I: the texture's own U/V addressing (PC D3D9's)
         _rwOpenGLSetRenderStateNoExtras(rwRENDERSTATETEXTURERASTER, (void *)RwTextureGetRaster(bumpTexture));
         _rwOpenGLSetRenderState(rwRENDERSTATETEXTUREFILTER, (void *)RwTextureGetFilterMode(bumpTexture));
 
@@ -1058,6 +1061,7 @@ static void openglMatFXDualRenderMP(RxOpenGLMeshInstanceData *instanceData, RwTe
         {
             RwRaster *dualRaster = RwTextureGetRaster(dualTexture);
 
+            _rwOpenGLSetTextureAddressing(dualTexture);  // Phase 7I: the texture's own U/V addressing (PC D3D9's)
             _rwOpenGLSetRenderStateNoExtras(rwRENDERSTATETEXTURERASTER, (void *)dualRaster);
             _rwOpenGLSetRenderState(rwRENDERSTATETEXTUREFILTER, (void *)RwTextureGetFilterMode(dualTexture));
         }

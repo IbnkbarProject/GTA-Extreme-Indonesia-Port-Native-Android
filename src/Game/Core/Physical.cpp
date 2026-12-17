@@ -44,6 +44,10 @@
 #include "General.h"
 #include "ModelIds.h"
 
+#if defined(PLATFORM_LINUX)
+float gPortPhysicalGravity = 0.008f;  // PHYSICAL_GRAVITY (Physical.h)
+#endif
+
 float HIGHSPEED_ELASTICITY_MULT_COPCAR = 2.0f;
 
 float PHYSICAL_SHIFT_SPEED_DAMP = 0.707f;

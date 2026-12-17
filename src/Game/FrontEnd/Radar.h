@@ -19,10 +19,30 @@
 
 // the radar's place on the 640 x 448 screen that SCALE_HUD_X and SCALE_HUD_Y scale from: its left edge, its top
 // as a distance up from the screen's bottom, and its size. Real names unknown: Android's radar is the touch widget's
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/gtaind_mods.h"
+// Phase 7E: PC's place, or the top left with the launcher's HUD Android (gtaind_mods.cpp); the radar, its discs, the
+// altimeter and the touch radar's tap (osw_linux.cpp's PortRadarTick) follow it. RADAR_PC_TOP_FROM_BOTTOM is PC's,
+// for what is placed by it on the other side (the zone and vehicle names, the trip skip)
+// v1.0.0: moved right by the display cutout's left safe inset (a notch on the left in landscape)
+#define RADAR_LEFT (PortRadarLeft() + PortHudSafeLeftUnits((float)RsGlobal.screenWidth, (float)RsGlobal.screenHeight))
+#define RADAR_TOP_FROM_BOTTOM (PortRadarTopFromBottom())
+#define RADAR_PC_TOP_FROM_BOTTOM PORT_RADAR_PC_TOP_FROM_BOTTOM
+#else
 #define RADAR_LEFT 40.0f  // real name unknown
 #define RADAR_TOP_FROM_BOTTOM 104.0f  // real name unknown
+#endif
+#if defined(PLATFORM_LINUX)
+// narrowed or widened by the widescreen fix's RadarWidthScale. Phase 7G: 1.35 times PC's size (gtaind_mods.h's
+// PORT_RADAR_SCALE), both sides, so the square map keeps its shape; RADAR_PC_HEIGHT is PC's, for the zone name placed
+// by PC's radar
+#define RADAR_WIDTH (PortRadarWidth((float)RsGlobal.screenHeight, PORT_RADAR_PC_WIDTH * PORT_RADAR_SCALE, RADAR_HEIGHT))
+#define RADAR_HEIGHT (PORT_RADAR_PC_HEIGHT * PORT_RADAR_SCALE)
+#define RADAR_PC_HEIGHT PORT_RADAR_PC_HEIGHT
+#else
 #define RADAR_WIDTH 94.0f  // real name unknown
 #define RADAR_HEIGHT 76.0f  // real name unknown
+#endif
 
 // CRadar::m_radarRange, in world units: on foot, zooming out with the vehicle's speed (or a plane's height / 200) from
 // RADAR_ZOOM_OUT_START to RADAR_ZOOM_OUT_END, and the frontend map's. Real names unknown: Android has the literals

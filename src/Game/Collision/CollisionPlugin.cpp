@@ -10,6 +10,9 @@
 
 // PC_Scratch
 #include "../win/osw.h"
+#if defined(PLATFORM_LINUX)
+#include <stdio.h>
+#endif
 
 // the plugin's RenderWare ID: Rockstar's vendor ID (0x253F2) and plugin 0xFA; name ours, not the original's (unconfirmed)
 #define rwID_COLLISIONPLUGIN 0x253F2FA
@@ -64,6 +67,16 @@ static RwStream *ClumpCollisionStreamRead(RwStream *pStream, RwInt32 len, void *
     RwStreamRead(pStream, pBuffer, len);
 
     CColModel *pColModel = new CColModel;
+#if defined(PLATFORM_LINUX)
+    // the ColModel pool is full (new is non-throwing on the port, ColModel.h): the model goes without the collision
+    // its DFF carries, as the log says, instead of a fault in the loaders below
+    if (pColModel == NULL)
+    {
+        fprintf(stderr, "[colstore] the CColModel pool is full: a model's own (DFF) collision is left out\n");
+        CMemoryMgr::ReleaseScratchPad();
+        return pStream;
+    }
+#endif
 
     // the header: a four-character tag (read as a little-endian word), the size of what follows, the model's name
     // (22 bytes) and ID (2), then the model from PC_Scratch[8] on. The tag gives the record's version first, 0 for

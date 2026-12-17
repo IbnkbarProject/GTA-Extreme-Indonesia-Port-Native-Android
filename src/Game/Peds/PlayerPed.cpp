@@ -2682,9 +2682,15 @@ void CPlayerPed::TellGroupToStartFollowingPlayer(bool bFollow, bool bPlaySound, 
         if (event.WillRespond())
         {
             CEventPlayerCommandToGroupGather *pEvent = new CEventPlayerCommandToGroupGather(NULL);
+#if defined(PLATFORM_LINUX)
+            if (pEvent) {  // v1.0.0: a full pool gives NULL (operator new is throw())
+#endif
             pEvent->SetResponseTaskType(event.GetResponseTaskType());
             CEventGroupEvent eventGroupEvent(this, pEvent);
             CPedGroups::ms_groups[GetPlayerData()->m_PlayerGroup].GetGroupIntelligence()->AddEvent(eventGroupEvent);
+#if defined(PLATFORM_LINUX)
+            }
+#endif
         }
     }
 

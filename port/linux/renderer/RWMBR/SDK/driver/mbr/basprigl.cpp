@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "baintogl.h"
+#include "barstate.h"
 #include "../../gl2toes2/emuinternal.h"
 #include "../../os/mbr/ostypes.h"
 #include "../../rq/RenderQueue.h"
@@ -290,7 +291,9 @@ static RwBool OpenGLCopyCameraToTexture(RwRaster *srcRaster)
             return FALSE;
         }
         dstExt->tex = RQTexture::Create(format, parentDstRaster->width, parentDstRaster->height, false);
-        dstExt->tex->SetWrap(WM_Repeat, WM_Repeat);
+        // Phase 7H: clamped from the start (the post effects set clamp before they draw it, but a pass that draws it
+        // under the default wrap must not repeat the copy's far edge onto the near one)
+        dstExt->tex->SetWrap(WM_Clamp, WM_Clamp);
         dstExt->tex->UploadMip(0, pixels);
         free(pixels);
     }
@@ -419,6 +422,10 @@ static RwBool OpenGLRasterRenderAsTexturedQuad(RwRaster *srcRaster, RwRect *dstR
     emu_glVertex2f(blitx + blitw, blity);
 
     emu_glEnd();
+
+    // Phase 7D: the depth writes, depth test and blending queued above went past RenderWare's and the emulator's
+    // caches; they're sent back as the caches have them, or the next RwRenderStateSet of the old value does nothing
+    _rwOpenGLResyncRenderState();
 
     return TRUE;
 }

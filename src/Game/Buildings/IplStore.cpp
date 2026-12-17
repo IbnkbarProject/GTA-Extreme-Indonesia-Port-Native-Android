@@ -27,6 +27,10 @@
 #include "../Core/World.h"
 #include "../Core/player.h"
 #include "../Maths/Maths.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/near_request.h"
+#include <stdio.h>
+#endif
 #include "../Maths/Vector2D.h"
 #include "../ModelInfo/ModelInfo.h"
 #include "../Objects/DummyObject.h"
@@ -253,13 +257,26 @@ bool CIplStore::LoadIpl(int32 index, uint8 *pData, int32 size)
             for (UInt32 i = 0; i < p_Header->iNumObjectInstance; i++)
             {
                 pEntity = CFileLoader::LoadObjectInstance(&p_Header->pObjectInstances[i], NULL);
+#if defined(PLATFORM_LINUX)
+                // Phase 7H: a full pool left this instance out (LoadObjectInstance gives NULL)
+                if (!pEntity)
+                    continue;
+#endif
                 pEntity->SetIplIndex(index);
 
                 if (pEntity->GetLodIndex() != -1)
                 {
+#if defined(PLATFORM_LINUX)
+                    CEntity *pLod = pEntityArray[pEntity->GetLodIndex()];
+                    pEntity->SetLod(pLod);
+                    // Phase 7H: a LOD a full pool left out is NULL in the array: the building has no LOD
+                    if (pLod)
+                        pLod->AddLodChild();
+#else
                     CEntity *pLod = pEntityArray[pEntity->GetLodIndex()];
                     pEntity->SetLod(pLod);
                     pLod->AddLodChild();
+#endif
                 }
                 else
                 {
@@ -303,13 +320,26 @@ bool CIplStore::LoadIpl(int32 index, uint8 *pData, int32 size)
                     {
                     case LOADING_INSTANCES:
                         pEntity = CFileLoader::LoadObjectInstance(pLine);
+#if defined(PLATFORM_LINUX)
+                        // Phase 7H: a full pool left this instance out (LoadObjectInstance gives NULL)
+                        if (!pEntity)
+                            break;
+#endif
                         pEntity->SetIplIndex(index);
 
                         if (pEntity->GetLodIndex() != -1)
                         {
+#if defined(PLATFORM_LINUX)
+                            CEntity *pLod = pEntityArray[pEntity->GetLodIndex()];
+                            pEntity->SetLod(pLod);
+                            // Phase 7H: a LOD a full pool left out is NULL in the array: the building has no LOD
+                            if (pLod)
+                                pLod->AddLodChild();
+#else
                             CEntity *pLod = pEntityArray[pEntity->GetLodIndex()];
                             pEntity->SetLod(pLod);
                             pLod->AddLodChild();
+#endif
                         }
                         else
                         {
@@ -370,13 +400,26 @@ bool CIplStore::LoadIplBoundingBox(int32 index, uint8 *pData, int32 size)
             for (UInt32 i = 0; i < p_Header->iNumObjectInstance; i++)
             {
                 pEntity = CFileLoader::LoadObjectInstance(&p_Header->pObjectInstances[i], NULL);
+#if defined(PLATFORM_LINUX)
+                // Phase 7H: a full pool left this instance out (LoadObjectInstance gives NULL)
+                if (!pEntity)
+                    continue;
+#endif
                 pEntity->SetIplIndex(index);
 
                 if (pEntity->GetLodIndex() != -1)
                 {
+#if defined(PLATFORM_LINUX)
+                    CEntity *pLod = pEntityArray[pEntity->GetLodIndex()];
+                    pEntity->SetLod(pLod);
+                    // Phase 7H: a LOD a full pool left out is NULL in the array: the building has no LOD
+                    if (pLod)
+                        pLod->AddLodChild();
+#else
                     CEntity *pLod = pEntityArray[pEntity->GetLodIndex()];
                     pEntity->SetLod(pLod);
                     pLod->AddLodChild();
+#endif
 
                     if (ppEntityArrayToUpdate)
                     {
@@ -424,13 +467,26 @@ bool CIplStore::LoadIplBoundingBox(int32 index, uint8 *pData, int32 size)
                     {
                     case LOADING_INSTANCES:
                         pEntity = CFileLoader::LoadObjectInstance(pLine);
+#if defined(PLATFORM_LINUX)
+                        // Phase 7H: a full pool left this instance out (LoadObjectInstance gives NULL)
+                        if (!pEntity)
+                            break;
+#endif
                         pEntity->SetIplIndex(index);
 
                         if (pEntity->GetLodIndex() != -1)
                         {
+#if defined(PLATFORM_LINUX)
+                            CEntity *pLod = pEntityArray[pEntity->GetLodIndex()];
+                            pEntity->SetLod(pLod);
+                            // Phase 7H: a LOD a full pool left out is NULL in the array: the building has no LOD
+                            if (pLod)
+                                pLod->AddLodChild();
+#else
                             CEntity *pLod = pEntityArray[pEntity->GetLodIndex()];
                             pEntity->SetLod(pLod);
                             pLod->AddLodChild();
+#endif
 
                             if (ppEntityArrayToUpdate)
                             {
@@ -732,6 +788,37 @@ void CIplStore::LoadIpls(CVector posn, bool bLoadScene)
     }
 
     SetIplsRequired(posn, -1);
+#if defined(PLATFORM_LINUX)
+    // Phase 7G: a LoadScene on the main map also takes the exterior stream IPLs within 90 m of the spot, not only the
+    // ones whose box holds it (lae_stream3.ipl, 8 m north of Jefferson's spawn, came a frame later on the streamer's
+    // own time). Phase 7H: every frame on the main map too, with a margin (near_request.h's PortIplPadRadius): one
+    // not loaded is taken within 60 m, one loaded is kept to 90 m. PC's per-frame path dropped the IPLs the LoadScene
+    // had padded in on the next frame (v37's log: countrye_stream12 and lae2_stream6 loaded at a cutscene's end, then
+    // drawn as LODs from 0 m), and loaded them again only when the spot was inside their box
+    if (CGame::currArea == AREA_MAIN_MAP)
+    {
+        static int logged;
+        for (int32 i = 1; i < MAX_IPLDEFS; i++)
+        {
+            if (!IsValidSlot(i))
+                continue;
+            IplDef *pPad = ms_pPool->GetSlot(i);
+            if (pPad->interior || pPad->ignore || pPad->required)
+                continue;
+            float pad = PortIplPadRadius(bLoadScene, pPad->loaded);
+            if (PortRectWithin(pPad->bb.left, pPad->bb.bottom, pPad->bb.right, pPad->bb.top, posn.x, posn.y, pad))
+            {
+                pPad->required = true;
+                if (!pPad->loaded && logged < 16)
+                {
+                    logged++;
+                    fprintf(stderr, "[lod-watch] %s at %.0f %.0f also loads %s (within %.0f m)\n",
+                            bLoadScene ? "LoadScene" : "streaming", posn.x, posn.y, pPad->name, pad);
+                }
+            }
+        }
+    }
+#endif
 
     if (gCheckIplPosn)
         SetIplsRequired(gIplPosn, CGame::currArea);

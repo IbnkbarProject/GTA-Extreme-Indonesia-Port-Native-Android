@@ -49,10 +49,23 @@ struct EntityInfo
 
 // PC_Scratch
 #include "../win/osw.h"
+#if defined(PLATFORM_LINUX)
+#include <rphanim.h>
+#include <string.h>
+#include "../Animation/AnimManagerData.h"
+#include "../RwStuff/handy.h"
+#include "../../../port/linux/platform/gtaind_mods.h"
+#include "../../../port/linux/platform/perf_tuning.h"
+#include "../../../port/linux/platform/render_fixes_7i.h"
+#include <algorithm>
+#endif
 
 // PC_Scratch holds ConstructPtrList's five lists, then the two LOD lists
 #define LOD_RENDER_LIST_START 3
 #define LOD_DONT_RENDER_LIST_START 1024
+#if defined(PLATFORM_LINUX)
+CRenderer::PortRenderStats gPortRenderStats;
+#endif
 // PC's model fades over a fixed distance, where Android's has a setting. The name is ours.
 #define LOD_FADE_LENGTH 20.0f
 // A LOD sector's lower edge in world units. The original's line table has its int subtraction, conversion and multiply
@@ -245,8 +258,23 @@ void CRenderer::RenderRoads()
     }
 }
 
+#if defined(PLATFORM_LINUX)
+// port/linux/platform/perf_tuning.cpp: the renderer's depth and blend states sent to GL again as RenderWare's cache
+// has them, so a blit or resolve that went past the cache can't leave depth writes off or blending on for the list
+extern "C" void PortRenderResyncState();
+#endif
+
 void CRenderer::RenderFadingInEntities()
 {
+#if defined(PLATFORM_LINUX)
+    // Phase 7D: the fading list (vehicles, poles, bDrawLast trees) is drawn after the water; its depth writes and
+    // depth test as PC's are on here (CWaterLevel::RenderWater's DefinedState), and the caches are made true again
+    RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
+    RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+    RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
+    RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
+    PortRenderResyncState();
+#endif
     RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)TRUE);
     RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
@@ -265,6 +293,27 @@ void CRenderer::RenderFadingInUnderwaterEntities()
     CVisibilityPlugins::RenderFadingUnderwaterEntities();
 }
 
+#if defined(PLATFORM_LINUX)
+// Phase v44: the visible buildings drawn opaque (depth written, not additive, not left for the sorted list), which
+// RenderEverythingBarRoads draws first, grouped by model: copies of one model one after another keep its buffers and
+// textures bound (Borobudur's walls, stupas and gates), where the scan's order changed model at almost every entity.
+// Their order among themselves never mattered: they write depth, and the scan's order is no sorted one
+static bool PortIsOpaqueBuilding(CEntity *pEntity)
+{
+    if (!pEntity->GetIsTypeBuilding() || pEntity->m_nFlags.bDrawLast)
+        return false;
+    CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(pEntity->GetModelIndex());
+    return !pModelInfo->GetDontWriteZBuffer() && !pModelInfo->GetDrawAdditive();
+}
+
+struct PortModelIndexLess
+{
+    bool operator()(CEntity *a, CEntity *b) const { return a->GetModelIndex() < b->GetModelIndex(); }
+};
+
+static CEntity *sPortOpaqueBuildings[MAX_VISIBLE_ENTITY_PTRS];
+
+#endif
 void CRenderer::RenderEverythingBarRoads()
 {
     RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)TRUE);
@@ -275,6 +324,23 @@ void CRenderer::RenderEverythingBarRoads()
     if (CGame::currArea == AREA_MAIN_MAP)
         RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTIONREF, (void *)140);
 
+#if defined(PLATFORM_LINUX)
+    // the opaque buildings first, by model (stable: one model's copies keep the scan's order)
+    int32 numOpaqueBuildings = 0;
+    for (int32 i = 0; i < ms_nNoOfVisibleEntities; i++)
+    {
+        CEntity *pEntity = ms_aVisibleEntityPtrs[i];
+        if (pEntity->GetIsTypeBuilding() &&
+            ((CAtomicModelInfo *)CModelInfo::GetModelInfo(pEntity->GetModelIndex()))->GetWetRoadReflection())
+            continue;
+        if (PortIsOpaqueBuilding(pEntity))
+            sPortOpaqueBuildings[numOpaqueBuildings++] = pEntity;
+    }
+    std::stable_sort(sPortOpaqueBuildings, sPortOpaqueBuildings + numOpaqueBuildings, PortModelIndexLess());
+    for (int32 i = 0; i < numOpaqueBuildings; i++)
+        RenderOneNonRoad(sPortOpaqueBuildings[i]);
+
+#endif
     for (int32 i = 0; i < ms_nNoOfVisibleEntities; i++)
     {
         CEntity *pEntity = ms_aVisibleEntityPtrs[i];
@@ -282,6 +348,11 @@ void CRenderer::RenderEverythingBarRoads()
             ((CAtomicModelInfo *)CModelInfo::GetModelInfo(pEntity->GetModelIndex()))->GetWetRoadReflection())
             continue;
 
+#if defined(PLATFORM_LINUX)
+        if (PortIsOpaqueBuilding(pEntity))
+            continue;  // drawn above
+
+#endif
         if (pEntity->GetIsTypeVehicle() ||
             (pEntity->GetIsTypePed() &&
              CVisibilityPlugins::GetClumpAlpha((RpClump *)pEntity->GetRwObject()) != 255))
@@ -354,6 +425,23 @@ void CRenderer::RenderFirstPersonVehicle()
         RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
         RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
         RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
+
+#if defined(PLATFORM_LINUX)
+        // driverview.asi: the driver's head bones shrink to their joints, so the camera inside sees past them
+        if (PortDriverViewActive() && pPlayer->m_pRwObject != NULL)
+        {
+            RpHAnimHierarchy *pHierarchy = GetAnimHierarchyFromSkinClump((RpClump *)pPlayer->m_pRwObject);
+            if (pHierarchy != NULL)
+            {
+                for (int32 boneTag = BONETAG_HEAD; boneTag <= BONETAG_HEAD + 3; boneTag++)
+                {
+                    int32 bone = RpHAnimIDGetIndex(pHierarchy, boneTag);
+                    if (bone >= 0)
+                        memset(&RpHAnimHierarchyGetMatrixArray(pHierarchy)[bone], 0, 0x30);  // not its position
+                }
+            }
+        }
+#endif
 
         RenderOneNonRoad(m_pFirstPersonVehicle);
 
@@ -731,13 +819,36 @@ void CRenderer::AddEntityToRenderList(CEntity *pEntity, float dist)
 
     if (pEntity->GetNumLodChildren() > 0 && !pEntity->m_nFlags.bUnderwater)
     {
+#if defined(PLATFORM_LINUX)
+        // PC writes on past the end: a full list drops the entity for this frame instead
+        if (ms_nNoOfVisibleLods >= MAX_VISIBLE_LOD_PTRS)
+        {
+            gPortRenderStats.dropped++;
+            return;
+        }
+#endif
         ms_aVisibleLodPtrs[ms_nNoOfVisibleLods] = pEntity;
         ms_nNoOfVisibleLods++;
+#if defined(PLATFORM_LINUX)
+        if (ms_nNoOfVisibleLods > gPortRenderStats.peakLods)
+            gPortRenderStats.peakLods = ms_nNoOfVisibleLods;
+#endif
     }
     else
     {
+#if defined(PLATFORM_LINUX)
+        if (ms_nNoOfVisibleEntities >= MAX_VISIBLE_ENTITY_PTRS)
+        {
+            gPortRenderStats.dropped++;
+            return;
+        }
+#endif
         ms_aVisibleEntityPtrs[ms_nNoOfVisibleEntities] = pEntity;
         ms_nNoOfVisibleEntities++;
+#if defined(PLATFORM_LINUX)
+        if (ms_nNoOfVisibleEntities > gPortRenderStats.peakEntities)
+            gPortRenderStats.peakEntities = ms_nNoOfVisibleEntities;
+#endif
     }
 }
 
@@ -766,6 +877,13 @@ CRenderer::VisibilityState CRenderer::SetupMapEntityVisibility(CEntity *pEntity,
         if (pEntity->m_nFlags.bIsBIGBuilding)
             lodDist *= ms_lowLodDistScale;
     }
+#if defined(PLATFORM_LINUX)
+    // Phase 7I: with the launcher's native draw distance (55%) the houses across a street (49-62 m from Jefferson's
+    // spawn, IDE distances 80-100) fell to their LODs; an HD model with a LOD keeps 85 m (at most its own distance)
+    else
+        lodDist = PortNearHdLodDist(lodDist, pModelInfo->GetLodDistanceUnscaled(),
+                                    ms_fFarClipPlane + pModelInfo->GetColModel().GetBoundRadius(), PortPerfDrawDistScale());
+#endif
 
     if (pRwObject == NULL)
     {
@@ -876,6 +994,15 @@ CRenderer::VisibilityState CRenderer::SetupEntityVisibility(CEntity *pEntity, fl
         {
             if (FindPlayerVehicle() == pEntity)
             {
+#if defined(PLATFORM_LINUX)
+                // driverview.asi: the driver view draws its vehicle whichever way it looks
+                if (gbFirstPersonRunThisFrame && CReplay::Mode != REPLAY_MODE_PLAYBACK && PortDriverViewEnabled() &&
+                    TheCamera.m_nCarZoom == PORT_ZOOM_DRIVER)
+                {
+                    m_pFirstPersonVehicle = pEntity;
+                    return ENTITY_OFFSCREEN;
+                }
+#endif
                 if (gbFirstPersonRunThisFrame && CReplay::Mode != REPLAY_MODE_PLAYBACK)
                 {
                     int32 lastCam = TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking;
@@ -1135,6 +1262,13 @@ void CRenderer::ScanSectorList(Int32 BlockX, Int32 BlockY)
                         {
                             if (pEntity->IsEntityOccluded() == false)
                                 bPriorityEntity = bPrioritySector;
+#if defined(PLATFORM_LINUX)
+                            // a model nothing can load (marked broken, or with no file) would hold the loading
+                            // priority up for as long as it is in view, and CStreaming::Update requests no scene
+                            // while it does
+                            if (bPriorityEntity && !CStreaming::PortModelLoadable(pEntity->GetModelIndex()))
+                                bPriorityEntity = false;
+#endif
                             if (bPriorityEntity)
                                 m_loadingPriority = true;
                         }
@@ -1470,6 +1604,23 @@ bool CRenderer::ShouldModelBeStreamed(CEntity *pEntity, const CVector &posn, flo
     return false;
 }
 
+#if defined(PLATFORM_LINUX)
+// On 64 bits an EntityInfo is 16 bytes, not 8: PC_Scratch's 16384 bytes held only 1021 of the LOD list after
+// ConstructPtrList's pointers, and the 1022nd write went past PC_Scratch into the globals after it (gGameState,
+// PsGlobal), with nothing to stop it. The port gives both lists storage of their own, bounded in AddToLodRenderList
+static EntityInfo gPortLodRenderList[PORT_LOD_LIST_SIZE];
+static EntityInfo gPortLodDontRenderList[PORT_LOD_LIST_SIZE];
+
+EntityInfo *CRenderer::GetLodRenderListBase() { return gPortLodRenderList; }
+
+EntityInfo *CRenderer::GetLodDontRenderListBase() { return gPortLodDontRenderList; }
+
+void CRenderer::PortTakeRenderStats(PortRenderStats *out)
+{
+    *out = gPortRenderStats;
+    memset(&gPortRenderStats, 0, sizeof(gPortRenderStats));
+}
+#else
 EntityInfo *CRenderer::GetLodRenderListBase()
 {
     return (EntityInfo *)PC_Scratch + LOD_RENDER_LIST_START;
@@ -1479,6 +1630,7 @@ EntityInfo *CRenderer::GetLodDontRenderListBase()
 {
     return (EntityInfo *)PC_Scratch + LOD_DONT_RENDER_LIST_START;
 }
+#endif
 
 void CRenderer::ResetLodRenderLists()
 {
@@ -1488,13 +1640,28 @@ void CRenderer::ResetLodRenderLists()
 
 void CRenderer::AddToLodRenderList(CEntity *pEntity, float dist)
 {
+#if defined(PLATFORM_LINUX)
+    if (ms_pLodRenderList >= gPortLodRenderList + PORT_LOD_LIST_SIZE)
+    {
+        gPortRenderStats.dropped++;
+        return;
+    }
+#endif
     ms_pLodRenderList->pEntity = pEntity;
     ms_pLodRenderList->dist = dist;
     ms_pLodRenderList++;
+#if defined(PLATFORM_LINUX)
+    if (ms_pLodRenderList - gPortLodRenderList > gPortRenderStats.peakLodList)
+        gPortRenderStats.peakLodList = (int32)(ms_pLodRenderList - gPortLodRenderList);
+#endif
 }
 
 void CRenderer::AddToLodDontRenderList(CEntity *pEntity, float dist)
 {
+#if defined(PLATFORM_LINUX)
+    if (ms_pLodDontRenderList >= gPortLodDontRenderList + PORT_LOD_LIST_SIZE)
+        return;
+#endif
     ms_pLodDontRenderList->pEntity = pEntity;
     ms_pLodDontRenderList->dist = dist;
     ms_pLodDontRenderList++;

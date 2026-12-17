@@ -48,6 +48,12 @@ typedef void(GL_APIENTRY *GetInternalformativFunc)(GLenum, GLenum, GLenum, GLsiz
 RenderbufferStorageMultisampleFunc renderbufferStorageMultisample;
 int backSamples = 1;
 GLuint resolveFramebuffer, resolveColour;  // the multisampled back buffer resolved, for what reads it
+// Phase 7E: GL ES 3.0's glInvalidateFramebuffer, or EXT_discard_framebuffer's: the back buffer's depth and stencil are
+// dropped before the swap's blit, so a tiler GPU (Mali, Adreno, PowerVR) doesn't write them back to memory each frame
+// (the game clears them at the next frame's start). GTASA_PORT_INVALIDATE=0: not done
+typedef void(GL_APIENTRY *InvalidateFramebufferFunc)(GLenum, GLsizei, const GLenum *);
+InvalidateFramebufferFunc invalidateFramebuffer;
+GLenum invalidateTarget = GL_FRAMEBUFFER;
 
 #ifndef GL_READ_FRAMEBUFFER
 #define GL_READ_FRAMEBUFFER 0x8CA8
@@ -181,9 +187,11 @@ void SizeBackBuffer()
         glDeleteFramebuffers(1, &backFramebuffer);
         backFramebuffer = 0;
     }
-    if (getenv("GTASA_PORT_TRACE"))
-        fprintf(stderr, "renderer: back buffer %dx%d, %d sample%s\n", backWidth, backHeight, backSamples,
-                backSamples > 1 ? "s" : "");
+    // Phase 7G: always, so port.log proves the size the game really renders at (7F's scaled modes fell back to native)
+    int windowWidth = 0, windowHeight = 0;
+    PortWindowGetDrawableSize(&windowWidth, &windowHeight);
+    fprintf(stderr, "[render] back buffer %dx%d, %d sample(s) (window %dx%d)\n", backWidth, backHeight, backSamples,
+            windowWidth, windowHeight);
 }
 
 // on the GL thread: the framebuffer that has the back buffer's pixels to read, the back buffer itself or, when it's
@@ -218,6 +226,52 @@ void Screenshot(int frame, int width, int height, const char *what)
     free(pixels);
 }
 
+// once the back buffer is made: the invalidate's function, GL ES 3.0's or the extension's
+void FindInvalidate()
+{
+    const char *env = getenv("GTASA_PORT_INVALIDATE");
+    if (env && strcmp(env, "0") == 0) {
+        fputs("[render] back buffer depth/stencil invalidate off (GTASA_PORT_INVALIDATE=0)\n", stderr);
+        return;
+    }
+    const char *version = (const char *)glGetString(GL_VERSION);
+    if (version && strncmp(version, "OpenGL ES 3", 11) == 0)
+        invalidateFramebuffer = (InvalidateFramebufferFunc)PortWindowGLGetProcAddress("glInvalidateFramebuffer");
+    if (!invalidateFramebuffer) {
+        const char *extensions = (const char *)glGetString(GL_EXTENSIONS);
+        if (extensions && strstr(extensions, "GL_EXT_discard_framebuffer"))
+            invalidateFramebuffer = (InvalidateFramebufferFunc)PortWindowGLGetProcAddress("glDiscardFramebufferEXT");
+    }
+    fprintf(stderr, "[render] back buffer depth/stencil invalidated before the swap: %s\n",
+            invalidateFramebuffer ? "yes" : "no (neither GL ES 3.0 nor EXT_discard_framebuffer)");
+}
+
+// the back buffer's depth and stencil, dropped (the frame's colour is all the swap reads)
+void InvalidateDepthStencil()
+{
+    if (!invalidateFramebuffer || !backFramebuffer)
+        return;
+    // GL ES 3.0's glInvalidateFramebuffer and the extension's take a bound framebuffer's attachment names alike
+    static const GLenum attachments[2] = {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT};
+    glBindFramebuffer(GL_FRAMEBUFFER, backFramebuffer);
+    invalidateFramebuffer(invalidateTarget, 2, attachments);
+}
+
+// Phase 7E: the depth the game draws with, once (the water's sorting needs 24 bits; the back buffer's renderbuffer is
+// DEPTH24_STENCIL8 and the window asks for 24 when the back buffer can't be made)
+void LogDepthBits()
+{
+    GLint depth = 0, stencil = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, backFramebuffer);
+    glGetIntegerv(GL_DEPTH_BITS, &depth);
+    glGetIntegerv(GL_STENCIL_BITS, &stencil);
+    while (glGetError() != GL_NO_ERROR)
+        ;
+    fprintf(stderr, "[render] depth %d bits, stencil %d (%s)%s\n", (int)depth, (int)stencil,
+            backFramebuffer ? "back buffer" : "window",
+            depth > 0 && depth < 24 ? ": under 24, far water and roads may z-fight" : "");
+}
+
 }  // namespace
 
 void PortRendererBindBackBuffer()
@@ -236,7 +290,9 @@ void PortRendererBindBackBuffer()
             glGenRenderbuffers(1, &backDepth);
             FindSampleCounts();
             SizeBackBuffer();
+            FindInvalidate();
         }
+        LogDepthBits();
     }
     glBindFramebuffer(GL_FRAMEBUFFER, backFramebuffer);
 }
@@ -563,6 +619,7 @@ void OS_ScreenSwapBuffers()
         GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
         if (scissor)
             glDisable(GL_SCISSOR_TEST);
+        InvalidateDepthStencil();
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, windowWidth, windowHeight);
         GLfloat clear[4];

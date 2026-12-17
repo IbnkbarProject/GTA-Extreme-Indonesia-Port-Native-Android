@@ -21,7 +21,13 @@ protected:
 public:
     CTask();
     virtual ~CTask();
+#if defined(PLATFORM_LINUX)
+    // v1.0.0: throw(), as CDummy's (Phase 7H): a full task pool's NULL is returned by new instead of being
+    // constructed (port_(2).log: CTaskComplex::CTaskComplex on this == NULL, SIGSEGV 0x8)
+    static void *operator new(size_t nSize) throw();
+#else
     static void *operator new(size_t nSize);
+#endif
     static void operator delete(void *pVoid);
     virtual CTask *Clone() const = 0;
     void SetParent(CTask *pParent) { m_pParent = pParent; }

@@ -176,11 +176,24 @@ void nullsub_449()
 }
 
 // real name unknown: named from what it does (PC only): medium effects quality or better and a 32-bit raster (was sub_70f9b0)
+#if defined(PLATFORM_LINUX)
+extern "C" int PortShadowQuality();  // port/linux/platform/shadow_quality.cpp
+inline bool AreStencilShadowsEnabled()
+{
+    bool bEnabled = false;
+
+    // Phase 7G: the launcher's Shadows Off and Low have no stencil volumes either (CJ's real-time shadow was still
+    // drawn with Off)
+    if (PortShadowQuality() < 2)
+        return false;
+    if (g_fx.GetFxQuality() >= FX_QUALITY_MEDIUM &&
+#else
 inline bool AreStencilShadowsEnabled()
 {
     bool bEnabled = false;
 
     if (g_fx.GetFxQuality() >= FX_QUALITY_MEDIUM &&
+#endif
         RwRasterGetDepth(RwCameraGetRaster(Scene.camera)) >= STENCIL_SHADOW_MIN_RASTER_DEPTH)
         bEnabled = true;
     return bEnabled;

@@ -18,7 +18,14 @@ class CAnimBlendStaticAssociation;
 struct RpClump;
 
 // CAnimManager's tables. Real names unknown: Android has the literals
+#if defined(PLATFORM_LINUX)
+// v7.1's ped.ifp and streamed blocks have 2,343 animations; the Madara pack adds 383 in three new blocks (2,726 if all
+// load in one session). NUM_ANIM_BLOCKS cannot grow: its ids (RESOURCE_ID_IFP, 180 of them) end where RRR's start;
+// RegisterAnimBlock refuses a 181st (#fix5)
+#define NUM_ANIMATIONS 4000  // real name unknown: ms_aAnimations, every loaded animation hierarchy
+#else
 #define NUM_ANIMATIONS 2500  // real name unknown: ms_aAnimations, every loaded animation hierarchy
+#endif
 #define NUM_ANIM_BLOCKS 180  // real name unknown: ms_aAnimBlocks, one per animation file (ped.ifp and the .ifp blocks)
 #define NUM_ANIM_ASSOC_DEFINITIONS 145  // real name unknown: ms_aAnimAssocDefinitions, animgrp.dat's groups
 #define ANIM_NAME_LENGTH 24  // real name unknown: an .ifp file's block, animation and node names

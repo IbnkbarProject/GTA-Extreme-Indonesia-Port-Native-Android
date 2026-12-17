@@ -5,6 +5,12 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <!-- Writing the game folder (limit_adjuster.ini, modloader.ini, saves) through Android 10, whose legacy storage
+         (requestLegacyExternalStorage) needs it with READ: Android 11 on uses MANAGE_EXTERNAL_STORAGE instead. Also the
+         launcher's Simpan QRIS before Android 10 (Download/QRIS_GTAIND.jpg). -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
     <!-- The private LAN co-op's UDP socket (platform/coop.cpp). -->
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -25,6 +31,9 @@
         android:requestLegacyExternalStorage="true">
 
         <!-- The launcher: game folder, display, driver and touch settings. -->
+        <activity android:name=".HudEditorActivity" android:screenOrientation="sensorLandscape"
+            android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+
         <activity
             android:name="mu.alma.gtasa.port.GateActivity"
             android:exported="true"
@@ -39,9 +48,14 @@
             </intent-filter>
         </activity>
 
-        <!-- SDL's activity with the on-screen gamepad on top. -->
+        <!-- SDL's activity with the on-screen gamepad on top. It runs in its own process, ended when the game
+             ends (GameActivity.onDestroy), so each PLAY starts the native game from a clean process: SDL and the
+             game keep their globals in libmain.so for as long as the process lives (a second PLAY in the launcher's
+             process kept bMissionPackGame, the hang watchdog's thread and half-torn-down audio, fix 5). The launcher
+             hands everything over in files and committed preferences. -->
         <activity
             android:name="mu.alma.gtasa.port.GameActivity"
+            android:process=":game"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|density|smallestScreenSize"

@@ -9,7 +9,13 @@ class CDummy : public CEntity
 public:
     CDummy();
     virtual ~CDummy();  // vtable 0
+#if defined(PLATFORM_LINUX)
+    // Phase 7H: throw(), so a full pool's NULL is returned by new instead of being constructed (CPlaceable's
+    // constructor on NULL, the tester's crash in CFileLoader::LoadObjectInstance)
+    static void *operator new(size_t nSize) throw();
+#else
     static void *operator new(size_t nSize);
+#endif
     static void operator delete(void *pVoid);
 };
 

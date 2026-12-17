@@ -1,6 +1,11 @@
 // ahead of AudioEngine.h's handlingMgr.h: the original's file works out MIN_HORIZONTAL_ACCEL first (84aa20)
 #include "../Core/Camera.h"
 #include "script.h"
+#if defined(PLATFORM_LINUX)
+class CRunningScript;
+// Phase 7H: a SET_PLAYER_MODEL the guard refused, for the [skin] log (port/linux/platform/cleo.cpp)
+extern "C" void PortScriptNoteModelReject(CRunningScript *script, int model, const char *why);
+#endif
 #include "commands.h"
 #include "conversations.h"
 #include "entryexits.h"
@@ -130,7 +135,12 @@ Int8 CRunningScript::ProcessCommands2600To2699(Int32 CurrCommand)
     }
         return 0;
     case COMMAND_IS_WIDESCREEN_ON_IN_OPTIONS:
+#if defined(PLATFORM_LINUX)
+        // v1.0.0: as v39, where the setting stayed off under the widescreen fix
+        UpdateCompareFlag(PortWidescreenGamePref(FrontEndMenuManager.m_PrefsUseWideScreen != 0));
+#else
         UpdateCompareFlag(FrontEndMenuManager.m_PrefsUseWideScreen);
+#endif
         return 0;
     case COMMAND_DRAW_SUBTITLES_BEFORE_FADE:
         CollectParameters(1);
@@ -227,7 +237,12 @@ Int8 CRunningScript::ProcessCommands2600To2699(Int32 CurrCommand)
     case COMMAND_SET_RENDER_PLAYER_WEAPON:
         return 0;
     case COMMAND_GET_PLAYER_IN_CAR_CAMERA_MODE:
+#if defined(PLATFORM_LINUX)
+        // scripts know the zooms up to ZOOM_FIVE: the driver view is a first person one to them
+        ScriptParams[0] = TheCamera.m_nCarZoom == PORT_ZOOM_DRIVER ? ZOOM_ZERO : TheCamera.m_nCarZoom;
+#else
         ScriptParams[0] = TheCamera.m_nCarZoom;
+#endif
         StoreParameters(1);
         return 0;
     case COMMAND_IS_LAST_BUILDING_MODEL_SHOT_BY_PLAYER:
@@ -458,6 +473,32 @@ Int8 CRunningScript::ProcessCommands2500To2599(Int32 CurrCommand)
         return 0;
     case COMMAND_SET_PLAYER_MODEL:
         CollectParameters(2);
+#if defined(PLATFORM_LINUX)
+        // A stale DYOM picker value must never destroy the player's current clump.
+        if ((uint32)ScriptParams[0] >= WORLD_MAX_PLAYERS || !CWorld::Players[ScriptParams[0]].pPed)
+        {
+            PortScriptNoteModelReject(this, ScriptParams[1], "no such player");
+            return 0;
+        }
+        if ((uint32)ScriptParams[1] >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(ScriptParams[1]) ||
+            CModelInfo::GetModelInfo(ScriptParams[1])->GetModelType() != MI_TYPE_PED)
+        {
+            PortScriptNoteModelReject(this, ScriptParams[1], "not a ped model");
+            return 0;
+        }
+        // Phase 7H: a ped model not in memory yet (a wardrobe picks one and sets it at once) is loaded now, as the
+        // game's own SetModelIndex expects; only one that still has no clump (a bad DFF) is refused
+        if (!CModelInfo::GetModelInfo(ScriptParams[1])->GetRwObject())
+        {
+            CStreaming::RequestModel(ScriptParams[1], STRFLAG_FORCE_LOAD);
+            CStreaming::LoadAllRequestedModels(false);
+        }
+        if (!CModelInfo::GetModelInfo(ScriptParams[1])->GetRwObject())
+        {
+            PortScriptNoteModelReject(this, ScriptParams[1], "its model did not load (no clump)");
+            return 0;
+        }
+#endif
         pPed = CWorld::Players[ScriptParams[0]].pPed;
         {
             int32 modelID = ScriptParams[1];

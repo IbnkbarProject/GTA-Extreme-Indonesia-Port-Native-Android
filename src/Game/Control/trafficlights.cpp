@@ -11,6 +11,9 @@
 #include "../Maths/Maths.h"
 #include "../Vehicles/Vehicle.h"
 #include "../Core/TimeCycle.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/render_fixes_7i.h"  // Phase 7I: corona bytes
+#endif
 #include "../ModelInfo/ModelInfo.h"
 #include "../Renderer/2DEffect.h"
 #include "../Renderer/Coronas.h"
@@ -284,12 +287,22 @@ void CTrafficLights::DisplayActualLight(CEntity *pEntity)
                 {
                     CCoronas::RegisterCorona(
                         (u_native)pEntity + C, NULL,
+#if defined(PLATFORM_LINUX)
+                        // Phase 7I: held at 255 (v7.1's sprite brightness 5.1 wrapped the bytes round)
+                        PortCoronaByte(aTrafficLightColoursR[ThisLight] *
+                                       (CTimeCycle::GetSpriteBrightness() * TRAFFIC_LIGHT_CORONA_BRIGHTNESS)),
+                        PortCoronaByte(aTrafficLightColoursG[ThisLight] *
+                                       (CTimeCycle::GetSpriteBrightness() * TRAFFIC_LIGHT_CORONA_BRIGHTNESS)),
+                        PortCoronaByte(aTrafficLightColoursB[ThisLight] *
+                                       (CTimeCycle::GetSpriteBrightness() * TRAFFIC_LIGHT_CORONA_BRIGHTNESS)),
+#else
                         aTrafficLightColoursR[ThisLight] *
                             (CTimeCycle::GetSpriteBrightness() * TRAFFIC_LIGHT_CORONA_BRIGHTNESS),
                         aTrafficLightColoursG[ThisLight] *
                             (CTimeCycle::GetSpriteBrightness() * TRAFFIC_LIGHT_CORONA_BRIGHTNESS),
                         aTrafficLightColoursB[ThisLight] *
                             (CTimeCycle::GetSpriteBrightness() * TRAFFIC_LIGHT_CORONA_BRIGHTNESS),
+#endif
                         255, LightCoors, CTimeCycle::GetSpriteSize() * TRAFFIC_LIGHT_CORONA_SIZE_MULT,
                         TRAFFIC_LIGHT_CORONA_RANGE, CCoronas::CORONATYPE_SHINYSTAR,
                         CCoronas::FLARETYPE_NONE, CCoronas::CORREFL_SIMPLE, CCoronas::LOSCHECK_OFF, false, 0.0f, false,

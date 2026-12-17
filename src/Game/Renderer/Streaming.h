@@ -1,6 +1,25 @@
 // Partial: declarations are added as decompiled units need them.
 #pragma once
 
+#if defined(PLATFORM_LINUX)
+// One streaming channel's buffer, in 2048-byte sectors, for the largest file in the images: the whole file (even), so
+// no file takes the big-model path that stops the other channel; at most 8192 sectors (16 MB) a channel, and for a
+// file past twice that, half of it, as PC splits its block, so the big-model path still holds it
+inline int PortStreamingBufferSectors(int largestSectors)
+{
+    const int kMaxSectors = 8192;
+    int sectors = largestSectors < 2 ? 2 : largestSectors;
+    if (sectors > kMaxSectors)
+    {
+        int half = (sectors + 1) / 2;
+        sectors = half > kMaxSectors ? half : kMaxSectors;
+    }
+    return (sectors + 1) & ~1;
+}
+// the largest file LoadCdDirectory found, for the buffers' log line
+extern char gPortLargestStreamedFile[24];
+#endif
+
 #include "../Core/dma.h"
 #include "../Templates/LinkList.h"
 
@@ -42,17 +61,33 @@ enum
 #define NUM_STREAMING_CHANNEL_MODELS 16  // real name unknown
 // the image files CStreaming can read (ms_files: gta3.img, gta_int.img and the ones the data files add), and the peds
 // it keeps streamed in for the zone (ms_pedsLoaded). Real names unknown: Android has the literals
+#if defined(PLATFORM_LINUX)
+// v1.0.0 (v42): GTA Extreme Indonesia v7.1 with ModLoader fills PC's eight: gta3, gta_int, modloader, its gta.dat's
+// four (carrec, script, cutscene, CLEO\skin) and player.img (CClothes::Init, after gta.dat). One more IMG line in
+// gta.dat left player.img no slot: AddImageToList's 0 (gta3.img) streamed the clothes' txds from the wrong image and
+// PutOnClothes crashed (port_23021RAA2Y_v40.log). CdStream's limit (MAX_CDIMAGES) is the one that counts
+#define NUM_STREAMING_FILES 32
+#else
 #define NUM_STREAMING_FILES 8  // real name unknown
+#endif
 #define MAX_PEDS_LOADED 8  // real name unknown
 // the image start offsets and sizes CStreaming keeps (ms_imageOffsets, ms_imageSizes)
 #define NUM_STREAMING_IMAGES 6  // real name unknown
 // what CStreaming::Init sets up (Android has the literals): ms_pExtraObjectsDir's entries, the memory streaming may use
 // and the vehicles it keeps loaded (stream.ini's memory and vehicles lines set them after), and ms_rwObjectInstances'
 // links
+#if defined(PLATFORM_LINUX)
+// v1.0.0 (v42): the models a mod's images hold without a modelinfo (CDirectory::AddItem drops past this)
+#define EXTRA_OBJECTS_DIR_SIZE 2048
+#else
 #define EXTRA_OBJECTS_DIR_SIZE 550  // real name unknown
+#endif
 #define STREAMING_DEFAULT_MEMORY (50 * 1024 * 1024)  // real name unknown
 #define STREAMING_DEFAULT_VEHICLES_LOADED 22  // real name unknown
-#if defined(GTA_FIXES)
+#if defined(PLATFORM_LINUX)
+// GTA Extreme Indonesia v7.1's flickr.asi: 90000 bytes of PC's 12-byte links in CStreaming::Init2, where 1.0 has 12000
+#define NUM_RW_OBJECT_INSTANCES 12288
+#elif defined(GTA_FIXES)
 // Fix from SilentPatch (MIT, by Silent): 1000 is too few. Looking down from high up with a high draw distance, more
 // than 1000 buildings and objects can be in view, and when the list is full CStreaming::AddEntity deletes the RW object
 // of one not being rendered at that moment to make room, so the world flickered as objects in view lost theirs and got
@@ -286,6 +321,42 @@ public:
     // The player's modloader image's slot, or -1 when they have no loose models: it is read before
     // gta3.img, so a model it holds wins over the same model in the game's archives (platform/modloader.h)
     static int32 GetModLoaderImageIndex();
+    // the bytes of models and textures loaded now, for the port's [perf] line
+    static int32 PortMemoryUsed() { return ms_memoryUsed; }
+    // what the streamer threw away to make room since the last call, for the [perf] line: many of them with the
+    // memory full is the thrash that drops walls to their LOD and fades buildings and cars in again and again
+    struct PortEvictions
+    {
+        uint32 modelsFreed;   // MakeSpaceFor's RemoveLeastUsedModel calls that freed a model
+        uint32 behindCamera;  // MakeSpaceFor found nothing more to free and dropped objects behind the camera
+        uint32 listFull;      // AddEntity's list of RW objects was full and dropped one not being drawn
+        uint32 catchUpFrames; // frames PortStreamingCatchUp ran extra loads in (a backlog of requests)
+        uint32 catchUpLoads;  // the channels' reads it took in those frames beyond Update's one
+        uint32 bigModelLoads; // reads that took both channels (a file larger than one channel's buffer)
+        uint32 convertFailed; // ConvertBufferToObject refused what was read (the model is requested again)
+        int32 pendingPeak;    // the most requests waiting at the end of a frame
+        // Phase 7C: the request list as it was just before PurgeRequestList (which empties it every frame, so the
+        // count "now" after Update is no measure of the backlog), and the reads RequestModelStream threw away
+        // before starting them (a TXD or IFP no request uses any more)
+        int32 pendingBeforePurge;
+        int32 pendingBeforePurgePeak;
+        uint32 droppedBeforeRead;
+        uint32 purgeKept;     // requests the purge kept because they were asked for again within PORT_PURGE_KEEP_MS
+        uint32 priorityFairFrames; // frames Update requested the scene though the renderer's loading priority was set
+    };
+    // [lod-watch]: up to four buildings near posn that have a LOD and do not show their HD mesh, nearest first, one
+    // line each; returns how many it wrote
+    static int PortLodWatch(char *out, int size, const CVector &posn, float radius);
+    static void PortTakeEvictions(PortEvictions *out);
+    // Update's catch-up: more of the channels' finished reads in one frame while requests are backed up
+    static void PortStreamingCatchUp();
+    // requests waiting now
+    static int32 PortRequestsPending() { return ms_numModelsRequested; }
+    // models first requested longer than minMs ago, still asked for and not loaded, worst first: "id(reason, s)" for at
+    // most a few, "" for none. The age runs from the first request, which the purge does not reset (Phase 7C)
+    static void PortStuckRequests(char *out, int size, uint32 minMs);
+    // a model that can be read: not marked broken and with a file in one of the images
+    static bool PortModelLoadable(int32 index);
 #endif
     static void LoadCdDirectory();
     static void LoadCdDirectory(const char *pDirName, int32 imgIndex);
@@ -362,3 +433,8 @@ public:
     static CLoadedCarGroup ms_vehiclesLoaded;
 };
 
+#if defined(PLATFORM_LINUX)
+// Models whose file can't be used (streaming.cpp): never requested again once marked
+bool PortStreamingModelBroken(int32 index);
+void PortStreamingMarkBroken(int32 index, const char *why);
+#endif

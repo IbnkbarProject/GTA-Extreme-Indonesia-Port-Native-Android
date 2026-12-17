@@ -9,3 +9,5 @@ RwUInt8 _rwOpenGLSetActiveTextureUnit(const RwUInt8 textureUnit);
 RwBool _rwOpenGLSetRenderStateNoExtras(RwRenderState state, void *param);
 RwBool _rwOpenGLSetRenderState(RwRenderState state, void *param);
 RwBool _rwOpenGLGetRenderState(RwRenderState state, void *param);
+void _rwOpenGLResyncRenderState();  // Phase 7D: the caches' depth and blend states sent to GL again
+void _rwOpenGLSetTextureAddressing(const RwTexture *texture);  // Phase 7I: a material texture's own U/V addressing

@@ -642,7 +642,11 @@ Int8 CRunningScript::ProcessCommands2200To2299(Int32 CurrCommand)
             char pTitle[10];
             pTitle[0] = 0;
             if (strcasecmp(TextLabel, "DUMMY") != 0)
+#if defined(PLATFORM_LINUX)
+                { strncpy(pTitle, TextLabel, sizeof(pTitle) - 1); pTitle[sizeof(pTitle) - 1] = 0; }
+#else
                 strcpy(pTitle, TextLabel);
+#endif
 
             CollectParameters(7);
             NewX = *(float *)&ScriptParams[0];
@@ -717,13 +721,21 @@ Int8 CRunningScript::ProcessCommands2200To2299(Int32 CurrCommand)
             pText[0] = 0;
             ReadTextLabelFromScript(TextLabel, SCRIPT_TEXT_LABEL_LENGTH);
             if (strcasecmp(TextLabel, "DUMMY") != 0)
+#if defined(PLATFORM_LINUX)
+                { strncpy(pText, TextLabel, sizeof(pText) - 1); pText[sizeof(pText) - 1] = 0; }
+#else
                 strcpy(pText, TextLabel);
+#endif
 
             char pText2[10];
             pText2[0] = 0;
             ReadTextLabelFromScript(TextLabel1, SCRIPT_TEXT_LABEL_LENGTH);
             if (strcasecmp(TextLabel1, "DUMMY") != 0)
+#if defined(PLATFORM_LINUX)
+                { strncpy(pText2, TextLabel1, sizeof(pText2) - 1); pText2[sizeof(pText2) - 1] = 0; }
+#else
                 strcpy(pText2, TextLabel1);
+#endif
 
             const int num_optional_labels = 11;
             char aTextLabels[num_optional_labels][10];
@@ -733,7 +745,11 @@ Int8 CRunningScript::ProcessCommands2200To2299(Int32 CurrCommand)
             {
                 ReadTextLabelFromScript(TextLabel2, SCRIPT_TEXT_LABEL_LENGTH);
                 if (strcasecmp(TextLabel2, "DUMMY") != 0)
+#if defined(PLATFORM_LINUX)
+                    { strncpy(aTextLabels[i], TextLabel2, sizeof(aTextLabels[i]) - 1); aTextLabels[i][sizeof(aTextLabels[i]) - 1] = 0; }
+#else
                     strcpy(aTextLabels[i], TextLabel2);
+#endif
             }
 
             CMenuSystem::InsertMenu(nMenuID, nColumn, pText, pText2, aTextLabels[0], aTextLabels[1], aTextLabels[2],

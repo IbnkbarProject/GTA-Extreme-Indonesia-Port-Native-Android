@@ -96,6 +96,9 @@ static RwIm2DVertex MirrorVertex[4];
 #include "../Text/text.h"
 #include "../Core/Main.h"
 #include "StencilShadows.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/imfx_port.h"
+#endif
 
 C3dMarkers::user3dMarkers C3dMarkers::ms_user3dMarkers[MAX_NUM_USER_3DMARKERS];
 
@@ -404,6 +407,9 @@ void C3dMarkers::DirectionArrowsDraw()
 
 void CSpecialFX::Init()
 {
+#if defined(PLATFORM_LINUX)
+    PortImfxWaterDropsClean();
+#endif
     CBulletTraces::Init();
 
     C3dMarkers::User3dMarkerDeleteAll();
@@ -509,6 +515,9 @@ void CSpecialFX::AddWeaponStreak(int32 nWeaponType)
 
 void CSpecialFX::Update()
 {
+#if defined(PLATFORM_LINUX)
+    PortImfxWaterDropsUpdate();
+#endif
     CMotionBlurStreaks::Update();
     CBulletTraces::Update();
     CCheckpoints::Update();
@@ -517,6 +526,9 @@ void CSpecialFX::Update()
 
 void CSpecialFX::Render()
 {
+#if defined(PLATFORM_LINUX)
+    PortImfxWaterDropsRender();
+#endif
     CMotionBlurStreaks::Render();
     CBulletTraces::Render();
     CBrightLights::Render();

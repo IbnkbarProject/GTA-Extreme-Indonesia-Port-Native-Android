@@ -11,9 +11,13 @@
 #include "platform.h"
 #include "asi_loader.h"
 #include "cleo.h"
+#include "cleo_audio.h"
 #include "coop.h"
 #include "limits.h"
+#include "menu_touch.h"
 #include "modloader.h"
+#include "mpack_port.h"
+#include "port_log.h"
 
 #include <windows.h>
 #include <d3d9.h>
@@ -29,6 +33,7 @@
 
 #include <execinfo.h>
 #include <math.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,10 +45,18 @@
 #if defined(__ANDROID__)
 #include <dlfcn.h>
 #include <ucontext.h>
+#include <unwind.h>
 #endif
 
+#include "Animation/CutsceneMgr.h"
 #include "Core/Camera.h"
 #include "Vehicles/Vehicle.h"
+#include "ModelInfo/VehicleModelInfo.h"
+#include "Peds/Ped.h"
+#include "Peds/PlayerPed.h"
+#include "Peds/PedIntelligence.h"  // Phase 7G: the phone task (the overlay's bit 4096)
+#include "Task/TaskTypes.h"
+#include "Weapons/WeaponInfo.h"
 #include "win/GameState.h"
 #include "win/osw.h"
 #include "win/win.h"
@@ -64,6 +77,15 @@
 #include "Core/FileMgr.h"
 #include "Core/Game.h"
 #include "Core/Timer.h"
+#include "Core/Pools.h"
+#include "Core/PtrList.h"
+#include "Buildings/Building.h"
+#include "Peds/copped.h"
+#include "Objects/CutsceneObject.h"
+#include "Vehicles/Heli.h"
+#include "play_policy.h"
+#include "cleo_audio.h"
+#include "cleo_path.h"
 #include "Control/cheat.h"
 #include "Control/conversations.h"
 #include "Control/script.h"
@@ -71,6 +93,15 @@
 #include "Audio/AudioEngine.h"
 #include "Audio/PC/GameAudioEvents.h"
 #include "Renderer/PostEffects.h"
+#include "Renderer/Streaming.h"
+#include "Buildings/IplStore.h"
+#include "Core/Renderer.h"
+#include "FrontEnd/Menus.h"  // PortModsMenuTexts
+#include "FrontEnd/menusystem.h"
+#include "FrontEnd/hud.h"  // v1.0.0: CHud::m_HelpMessage (the DYOM editor), gtaind_mods.h
+#include "Renderer/Draw.h"  // v1.0.0: LAYAR LEBAR live
+#include "Peds/population.h"  // v1.0.0 (v43): Lalu Lintas live
+#include "Control/carctrl.h"
 
 // ---- osw.cpp's globals that other units read (osw.h, win.h) ----
 
@@ -207,9 +238,34 @@ char *InitUserDirectories()
     snprintf(gUserFilesDir, sizeof(gUserFilesDir), "%s", PortGameUserDirectory());
     snprintf(gGalleryDir, sizeof(gGalleryDir), "%s/Gallery", gUserFilesDir);
     snprintf(gUserTracksDir, sizeof(gUserTracksDir), "%s/User Tracks", gUserFilesDir);
+    mkdir(gUserFilesDir, 0755);
+    char child[272];
+    snprintf(child, sizeof(child), "%s/DSL", gUserFilesDir);
+    mkdir(child, 0755);
+    snprintf(child, sizeof(child), "%s/SD", gUserFilesDir);
+    mkdir(child, 0755);
     mkdir(gGalleryDir, 0755);
     mkdir(gUserTracksDir, 0755);
     return gUserFilesDir;
+}
+
+const char *PortMissionPackPath(int pack, const char *file)
+{
+    static char path[512];
+    snprintf(path, sizeof(path), "%s/MPACK/MPACK%d/%s", PortGameUserDirectory(), pack, file);
+    return path;
+}
+
+void PortMissionPackLog(const char *format, ...)
+{
+    char message[768], folder[256];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(message, sizeof(message), format, args);
+    va_end(args);
+    if (!getcwd(folder, sizeof(folder)))
+        snprintf(folder, sizeof(folder), "?");
+    PortLogf("[mpack] ", "%s (cwd %s)", message, folder);
 }
 
 // osw.cpp's registry helpers, on settings.ini's [GTA:San Andreas] (the frame limit's FrameLimit under GTA_FIXES, #4932)
@@ -440,7 +496,13 @@ extern "C" char **GetVideoModeStringArray_()
     for (RwInt32 i = 0; i < numModes; i++) {
         RwEngineGetVideoModeInfo(&vm, i);
         // PC lists 4:3, 5:4 and 16:10 modes only; the port lists every full-screen mode of 640x480 and up
-        if ((vm.flags & rwVIDEOMODEEXCLUSIVE) && vm.width >= 640 && vm.height >= 480) {
+#if defined(__ANDROID__)
+        // Phase 7G: and the launcher's scaled mode (window_sdl2.cpp offers it down to 320 lines, KENTANG's 960x432)
+        const RwInt32 minWidth = 320, minHeight = 320;
+#else
+        const RwInt32 minWidth = 640, minHeight = 480;
+#endif
+        if ((vm.flags & rwVIDEOMODEEXCLUSIVE) && vm.width >= minWidth && vm.height >= minHeight) {
             char *text = (char *)CMemoryMgr::Calloc(100, 1, 0);
             arrayOfVideomode[i] = text;
             rwsprintf(text, "%lu X %lu X %lu", (unsigned long)vm.width, (unsigned long)vm.height,
@@ -1584,6 +1646,7 @@ static void HandleEvent(const PortEvent &event)
             }
             windowFocusIgnored = FALSE;
             AudioEngine.PauseAllSounds();
+            PortCleoHold(PORT_CLEO_PAUSE_FOCUS, 1);
             ForegroundApp = FALSE;
             RsEventHandler(rsACTIVATE, (void *)FALSE);
         } else {
@@ -1592,6 +1655,7 @@ static void HandleEvent(const PortEvent &event)
                 break;
             }
             AudioEngine.ResumeAllSounds();
+            PortCleoHold(PORT_CLEO_PAUSE_FOCUS, 0);
             PortWindowShowCursor(false);
             RsEventHandler(rsACTIVATE, (void *)TRUE);
             CGame::InitAfterLostFocus();
@@ -1630,12 +1694,15 @@ static void HandleEvent(const PortEvent &event)
     }
 }
 
+static void PortMenuTouchFrame(void);  // below
+
 void MessageLoop()
 {
     PortEvent event;
     PortHangBeat();
     while (PortWindowPollEvent(&event))
         HandleEvent(event);
+    PortMenuTouchFrame();
 
     // what DirectShow's threads do while a movie plays, and their message to the notify window: MainWndProc's
     // WM_USER + 13
@@ -1675,6 +1742,259 @@ static bool PortIsMapScreen(void)
     unsigned long long noted = __atomic_load_n(&s_mapScreenTime, __ATOMIC_RELAXED);
     return noted != 0 && PortNanoseconds() - noted < 250000000ULL;
 }
+
+// The map screen as the overlay must see it: the pause menu's map runs while the game state is still
+// GS_PLAYING_GAME (the menu is FrontEndMenuManager.m_field5c), only the title menus' in GS_FRONTEND. Fix 3 tested
+// GS_FRONTEND alone, so the touch pad never knew it was on the map and its OK sent Enter, which leaves the map
+// the screens of Options (Opsi): display, advanced display, audio and its MP3 player, language, the controller
+// pages, and the port's PENGATURAN MOD. The main and pause menus, the map, saves, stats and briefs are not
+static bool PortIsSettingsScreen(int screen)
+{
+    switch (screen) {
+    case SCR_OPTIONS:
+    case SCR_DISPLAY:
+    case SCR_DISPLAY_ADVANCED:
+    case SCR_AUDIO:
+    case SCR_AUDIO_MP3:
+    case SCR_LANGUAGE:
+    case SCR_CONTROLLER_CONFIG_PC:
+    case SCR_REDEFINE_CHOICE:
+    case SCR_CONTROLLER_REDEFINE:
+    case SCR_CONTROLLER_MOUSESETTINGS:
+    case SCR_CONTROLLER_JOYPADSETTINGS:
+    case SCR_PORT_MODS:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool PortMapScreenShown(void)
+{
+    return (gGameState == GS_FRONTEND || FrontEndMenuManager.m_field5c) && PortIsMapScreen();
+}
+
+extern "C" int PortIsMapScreenNow(void) { return PortMapScreenShown() ? 1 : 0; }
+
+// A tap on the map screen (main.c's JNI, 0 to 1 across the screen): the map's input handler (Frontend.cpp) takes it
+// on the game thread and puts the waypoint there
+static volatile float s_mapTapX, s_mapTapY;
+static volatile int s_mapTapPending;
+
+extern "C" void PortMapTap(float x, float y)
+{
+    s_mapTapX = x;
+    s_mapTapY = y;
+    __atomic_store_n(&s_mapTapPending, 1, __ATOMIC_SEQ_CST);
+}
+
+extern "C" int PortTakeMapTap(float *x, float *y)
+{
+    if (!__atomic_exchange_n(&s_mapTapPending, 0, __ATOMIC_SEQ_CST))
+        return 0;
+    *x = s_mapTapX;
+    *y = s_mapTapY;
+    return 1;
+}
+
+// ---- a finger on the game's menus (menu_touch.h) ----
+// TouchControlsView sends what the finger did (main.c's nativeMenuPointer); each frame the game thread moves the PC
+// cursor (WinMousePosX/Y, which UserInput copies into MousePos) and the left button follows
+// (window_sdl2.cpp's PortWindowGetMouseState ORs PortMenuTouchButton into DirectInput's button 0)
+static pthread_mutex_t s_menuTouchLock = PTHREAD_MUTEX_INITIALIZER;
+static menutouch::State s_menuTouch;
+static bool s_menuTouchReady;
+static volatile int s_menuTouchButton;
+// Phase 7G: touch or mouse, kept apart from the queue (menu_touch.h's Source)
+#if defined(__ANDROID__)
+// a phone's pointer is a finger until a mouse moves
+static volatile int s_menuTouchSource = menutouch::SOURCE_TOUCH;
+#else
+static volatile int s_menuTouchSource = menutouch::SOURCE_NONE;
+#endif
+
+extern "C" void PortMenuPointer(int action, float x, float y)
+{
+    pthread_mutex_lock(&s_menuTouchLock);
+    if (!s_menuTouchReady) {
+        menutouch::Reset(s_menuTouch);
+        s_menuTouchReady = true;
+    }
+    menutouch::Push(s_menuTouch, action, x, y);
+    pthread_mutex_unlock(&s_menuTouchLock);
+    __atomic_store_n(&s_menuTouchSource,
+                     menutouch::NextSource(__atomic_load_n(&s_menuTouchSource, __ATOMIC_RELAXED), true, false),
+                     __ATOMIC_RELAXED);
+}
+
+// a physical mouse moved (window_sdl2.cpp: SDL motion from a real mouse, or GameActivity's captured pointer): the
+// menus draw the PC arrow again
+extern "C" void PortMenuMouseMoved(void)
+{
+    __atomic_store_n(&s_menuTouchSource,
+                     menutouch::NextSource(__atomic_load_n(&s_menuTouchSource, __ATOMIC_RELAXED), false, true),
+                     __ATOMIC_RELAXED);
+}
+
+static void PortMenuTouchFrame(void)
+{
+    pthread_mutex_lock(&s_menuTouchLock);
+    if (!s_menuTouchReady) {
+        pthread_mutex_unlock(&s_menuTouchLock);
+        return;
+    }
+    bool setPos = false;
+    int x = 0, y = 0;
+    bool button = menutouch::Step(s_menuTouch, RsGlobal.screenWidth > 0 ? RsGlobal.screenWidth : 640,
+                                  RsGlobal.screenHeight > 0 ? RsGlobal.screenHeight : 448, &setPos, &x, &y);
+    pthread_mutex_unlock(&s_menuTouchLock);
+    if (setPos) {
+        FrontEndMenuManager.WinMousePosX = x;
+        FrontEndMenuManager.WinMousePosY = y;
+    }
+    __atomic_store_n(&s_menuTouchButton, button ? 1 : 0, __ATOMIC_RELAXED);
+}
+
+extern "C" int PortMenuTouchDragging()
+{
+    pthread_mutex_lock(&s_menuTouchLock);
+    bool dragging = s_menuTouch.phase == menutouch::HOLD || s_menuTouch.phase == menutouch::WAIT_THEN_HOLD;
+    pthread_mutex_unlock(&s_menuTouchLock);
+    return dragging;
+}
+
+extern "C" void PortMenuTouchClear()
+{
+    pthread_mutex_lock(&s_menuTouchLock);
+    // Phase 7G: the queue only; the input source stays touch
+    menutouch::ClearQueue(s_menuTouch);
+    __atomic_store_n(&s_menuTouchButton, 0, __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&s_menuTouchLock);
+}
+
+extern "C" int PortMenuTouchButton(void) { return __atomic_load_n(&s_menuTouchButton, __ATOMIC_RELAXED); }
+
+// A finger has driven the menus: Frontend.cpp then leaves out the PC mouse pointer, which would sit where the
+// finger last was
+extern "C" int PortMenuTouchActive(void)
+{
+    // Phase 7G: the source, not the queue's frame count, so a screen change keeps the arrow hidden
+    return __atomic_load_n(&s_menuTouchSource, __ATOMIC_RELAXED) == menutouch::SOURCE_TOUCH ? 1 : 0;
+}
+
+// ---- the map screen's pan and pinch (TouchControlsView, main.c's nativeMapGesture) ----
+// Summed until the map's input handler takes them (Frontend.cpp's SCR_MAP case, PortTakeMapGesture): a pan in
+// 0..1 view fractions, a zoom as the product of the pinch's span ratios around its latest centre
+static pthread_mutex_t s_mapGestureLock = PTHREAD_MUTEX_INITIALIZER;
+static float s_mapPanX, s_mapPanY, s_mapZoom = 1.0f, s_mapZoomX = 0.5f, s_mapZoomY = 0.5f;
+static bool s_mapGesturePending;
+
+extern "C" void PortMapGesture(float dx, float dy, float zoom, float cx, float cy)
+{
+    pthread_mutex_lock(&s_mapGestureLock);
+    s_mapPanX += dx;
+    s_mapPanY += dy;
+    if (zoom > 0.0f && zoom != 1.0f) {
+        s_mapZoom *= zoom;
+        s_mapZoomX = cx;
+        s_mapZoomY = cy;
+    }
+    s_mapGesturePending = true;
+    pthread_mutex_unlock(&s_mapGestureLock);
+}
+
+extern "C" int PortTakeMapGesture(float *dx, float *dy, float *zoom, float *cx, float *cy)
+{
+    pthread_mutex_lock(&s_mapGestureLock);
+    int had = s_mapGesturePending ? 1 : 0;
+    *dx = s_mapPanX;
+    *dy = s_mapPanY;
+    *zoom = s_mapZoom;
+    *cx = s_mapZoomX;
+    *cy = s_mapZoomY;
+    s_mapPanX = s_mapPanY = 0.0f;
+    s_mapZoom = 1.0f;
+    s_mapGesturePending = false;
+    pthread_mutex_unlock(&s_mapGestureLock);
+    return had;
+}
+
+// A cutscene, for the overlay to step aside: the game's own (CCutsceneMgr) and the scripts' cinematic ones, which
+// switch the widescreen borders on (SWITCH_WIDESCREEN 02A3: DYOM's cutscenes, a mission's intro). Not in a menu
+// v1.0.0 (v46): DYOM's editor camera screen (CUTHLP / CACHLP via PRINT_HELP_FOREVER 0512) switches widescreen on with
+// an active permanent help box (CHud::ZONE_ON + CHud__HelpMessagePermanence), whereas a finished temporary PRINT_HELP
+// (DYOMIN1/2/3) leaves stale bytes in CHud::m_HelpMessage[] at ZONE_OFF; only an active permanent help box or open
+// script menu suppresses CUTSCENE (SKIP) during widescreen.
+extern bool8 CHud__HelpMessagePermanence;
+
+static bool PortDyomEditorShown(void)
+{
+    bool helpActive = PortDyomHelpActive(CHud::m_HelpMessageState, CHud::ZONE_ON, CHud__HelpMessagePermanence != 0,
+                                         CHud::m_HelpMessageToPrint);
+    return PortDyomEditorActive(gGameState == GS_PLAYING_GAME, FrontEndMenuManager.m_field5c != 0,
+                                CGame::bMissionPackGame != 0, CCutsceneMgr::IsCutsceneRunning() != 0,
+                                TheCamera.m_WideScreenOn != 0, helpActive, CMenuSystem::NumMenusInUse());
+}
+
+// v1.0.0 (v41, v46): the editor's camera placing screen (CUTHLP: "Use Cursor keys to rotate the camera",
+// PED_FIREWEAPON moves it, PED_JUMPING its height), not DYOM's menus, not typing, and not actor-follow browsing
+// (CACHLP needs D-pad Y/N). The overlay gives it GTA Mobile's DYOM_CAM set (state bit 8192)
+static bool PortDyomCamEditorShown(void)
+{
+    return PortDyomCamEditorActive(PortDyomEditorShown(), CMenuSystem::NumMenusInUse(), PortIsDyomTyping() != 0,
+                                   CHud::m_HelpMessageToPrint);
+}
+
+static bool PortCutsceneShown(void)
+{
+    return PortCutsceneActive(gGameState == GS_PLAYING_GAME, FrontEndMenuManager.m_field5c != 0,
+                              CCutsceneMgr::IsCutsceneRunning() != 0, TheCamera.m_WideScreenOn != 0,
+                              PortDyomEditorShown());
+}
+
+extern "C" int PortIsCutscene(void) { return PortCutsceneShown() ? 1 : 0; }
+
+// v1.0.0: the Display menu's LAYAR LEBAR was switched (Frontend.cpp): the aspect, the Hor+ FOV and the HUD's scale follow
+// at once, and the launcher keeps the choice (GameActivity saves KEY_WIDESCREEN on message 0x8005)
+void PortWidescreenMenuToggled(bool on)
+{
+    PortSetWidescreenLive(on);
+    CDraw::CalculateAspectRatio();
+#if defined(__ANDROID__)
+    SDL_AndroidSendMessage(0x8005, on ? 1 : 0);
+#endif
+}
+
+// v1.0.0 Auto Aim: on unless the launcher says GTASA_PORT_AUTO_AIM=0; the in-game settings switch it live
+static int s_autoAim = -1;
+
+bool PortAutoAimEnabled()
+{
+    int on = __atomic_load_n(&s_autoAim, __ATOMIC_ACQUIRE);
+    if (on < 0) {
+        const char *value = getenv("GTASA_PORT_AUTO_AIM");
+        on = !(value && strcmp(value, "0") == 0);
+        __atomic_store_n(&s_autoAim, on, __ATOMIC_RELEASE);
+        fprintf(stderr, "[gtaind] auto aim: %s\n", on ? "on" : "off");
+    }
+    return on != 0;
+}
+
+void PortSetAutoAimEnabled(bool on)
+{
+    if (PortAutoAimEnabled() != on)
+        fprintf(stderr, "[gtaind] auto aim: %s (live)\n", on ? "on" : "off");
+    __atomic_store_n(&s_autoAim, on ? 1 : 0, __ATOMIC_RELEASE);
+}
+
+// v1.0.0: the overlay's JNI (android/app/src/main/cpp/main.c is C)
+extern "C" void PortJniSetSafeInsets(float left, float right, float top, float bottom)
+{
+    PortSetSafeInsets(left, right, top, bottom);
+}
+extern "C" void PortJniRequestWidescreen(int on) { PortRequestWidescreen(on != 0); }
+extern "C" void PortJniSetAutoAim(int on) { PortSetAutoAimEnabled(on != 0); }
+extern "C" int PortJniAutoAim(void) { return PortAutoAimEnabled() ? 1 : 0; }
 
 // The scripts' minigame flag (SET_MINIGAME_IN_PROGRESS, 0x09BD): the dance floor and
 // Life's a Beach's dance challenge set it while they read the left stick with
@@ -1732,7 +2052,9 @@ extern "C" void PortRadarTick(void)
     if (FrontEndMenuManager.m_MainMenu || FrontEndMenuManager.DisplayingMap || CLoadingScreen::IsActive())
         return;
 
-    // the radar disc, as CRadar::TransformRadarPointToScreenSpace draws it
+    // the radar disc, as CRadar::TransformRadarPointToScreenSpace draws it in the HUD (whose proportions the
+    // widescreen fix changes)
+    PortHudBegin();
     float width = SCALE_HUD_X(RADAR_WIDTH);
     float height = SCALE_HUD_Y(RADAR_HEIGHT);
     float centreX = 0.5f * width + SCALE_HUD_X(RADAR_LEFT);
@@ -1740,6 +2062,7 @@ extern "C" void PortRadarTick(void)
     float screenX = s_radarTapX * RsGlobal.screenWidth;
     float screenY = s_radarTapY * RsGlobal.screenHeight;
     CVector2D radarPt((screenX - centreX) / (0.5f * width), (centreY - screenY) / (0.5f * height));
+    PortHudEnd();
 
     if (radarPt.MagnitudeSqr() > 1.0f)
         return;  // not on the minimap
@@ -1775,6 +2098,7 @@ void PortRenderQueueWake();
 
 extern "C" void PortAndroidActivityPaused(int paused)
 {
+    PortCleoHold(PORT_CLEO_PAUSE_APP, paused);
     if (paused)
     {
         // a backgrounded app is a real pause: a chat focus lock is over
@@ -1911,6 +2235,302 @@ static int frameRate;
 
 extern "C" int PortFrameRate(void) { return __atomic_load_n(&frameRate, __ATOMIC_RELAXED); }
 
+extern "C" void PortCleoTakeTiming(unsigned long long *ns, unsigned int *ticks);  // cleo.cpp
+extern "C" void PortCleoTopScripts(char *out, int size, unsigned int ticks);  // cleo.cpp
+extern "C" unsigned int PortCleoTakeHudPastBudget(void);  // cleo.cpp
+void PortCleoPathCacheStats(unsigned long long *hits, unsigned long long *misses, bool reset);  // cleo_path.cpp
+#include "perf_tuning.h"
+
+// Every 30 s of play, one line for the phone tests: the frame rate, what the CLEO scripts took of each frame (and
+// the three that ran the most commands), and the streamer's memory and evictions
+static void PerfLine(double seconds, uint32 frames)
+{
+    static double sum;
+    static uint32 count;
+    sum += seconds;
+    count += frames;
+    if (sum < 30.0)
+        return;
+    unsigned long long cleoNs;
+    unsigned int ticks;
+    PortCleoTakeTiming(&cleoNs, &ticks);
+    char top[160];
+    PortCleoTopScripts(top, sizeof(top), ticks);
+    CStreaming::PortEvictions evictions;
+    CStreaming::PortTakeEvictions(&evictions);
+    unsigned long long pathHits, pathMisses;
+    PortCleoPathCacheStats(&pathHits, &pathMisses, true);
+    unsigned int hudPastBudget = PortCleoTakeHudPastBudget();
+    CRenderer::PortRenderStats render;
+    CRenderer::PortTakeRenderStats(&render);
+    char stuck[256];
+    CStreaming::PortStuckRequests(stuck, sizeof(stuck), 2000);
+    if (count > 0 && sum >= 1.0 && gGameState == GS_PLAYING_GAME) {
+        fprintf(stderr, "[perf] %.1f fps, %.1f ms a frame, CLEO %.2f ms a frame (%u ticks), streaming %d of %u MB\n",
+                count / sum, sum * 1000.0 / count, ticks ? cleoNs / 1e6 / ticks : 0.0, ticks,
+                (int)(CStreaming::PortMemoryUsed() / (1024 * 1024)),
+                (unsigned)(CStreaming::ms_memoryAvailable / (1024 * 1024)));
+        fprintf(stderr, "[perf] streaming evictions in %.0f s: %u models freed for space, %u times objects behind the "
+                "camera dropped, %u objects dropped for a full list; catch-up %u extra loads in %u frames; CLEO "
+                "busiest (commands a tick): %s\n",
+                sum, evictions.modelsFreed, evictions.behindCamera, evictions.listFull, evictions.catchUpLoads,
+                evictions.catchUpFrames, top[0] ? top : "none");
+        fprintf(stderr, "[perf] CLEO file lookups: %llu cached, %llu scanned; HUD script runs past the budget: %u\n",
+                pathHits, pathMisses, hudPastBudget);
+        // phase 7D: where a frame's time goes (perf_tuning.cpp), and the GRAPHICS knobs it ran with
+        double logicMs, renderMs, swapMs;
+        // Phase v44: since the last line, the render queue's flushes (each a wait for the queue's thread) and the
+        // entities the full alpha list refused
+        static unsigned lastQueueFlushes, lastAlphaDropped;
+        const unsigned queueFlushes = gPortQueueFlushes - lastQueueFlushes;
+        const unsigned alphaDropped = gPortAlphaDropped - lastAlphaDropped;
+        lastQueueFlushes = gPortQueueFlushes;
+        lastAlphaDropped = gPortAlphaDropped;
+        if (PortPerfTakeFrameSplit(&logicMs, &renderMs, &swapMs) > 0)
+            fprintf(stderr, "[perf] frame split: logic %.1f ms, render %.1f ms, swap %.1f ms; %d textures capped; "
+                    "rqFlushes %u, alphaDrop %u\n",
+                    logicMs, renderMs, swapMs, PortPerfCappedTextures(), queueFlushes, alphaDropped);
+        PortPerfLogOnce();
+        // phase 7B: whether the streamer and the render lists keep up (Jefferson's LODs, the west-facing pop-out)
+        // phase 7C: the requests as the purge found them (the list "now" is what the purge left), what it kept, what
+        // was thrown away before a read, and the frames the scene was requested past the renderer's loading priority
+        fprintf(stderr, "[perf] streaming requests %d before purge (peak %d), %d after it, %d at most; purge kept %u; "
+                "big-model loads %u; conversions refused %u, %u dropped before read; priority fairness %u frames; "
+                "render lists at most %d entities, %d LODs, %d LOD-list (of %d/%d/%d), %u dropped full; occlusion "
+                "hid buildings %u times; requested over 2 s: %s\n",
+                (int)evictions.pendingBeforePurge, (int)evictions.pendingBeforePurgePeak,
+                (int)CStreaming::PortRequestsPending(), (int)evictions.pendingPeak, evictions.purgeKept,
+                evictions.bigModelLoads, evictions.convertFailed, evictions.droppedBeforeRead,
+                evictions.priorityFairFrames, (int)render.peakEntities, (int)render.peakLods, (int)render.peakLodList,
+                MAX_VISIBLE_ENTITY_PTRS, MAX_VISIBLE_LOD_PTRS, PORT_LOD_LIST_SIZE, render.dropped,
+                render.occludedBuildings, stuck[0] ? stuck : "none");
+    }
+    sum = 0;
+    count = 0;
+}
+
+// The frame counter is the game's: loading a save puts back the one it was saved with (CGenericGameStorage) and a
+// new game zeroes it (CTimer::Initialise). Fix 3 counted frames as now minus then in uint32, so a counter that went
+// back wrapped to some 4 billion frames: "[perf] 141167538.8 fps" is 2^32 frames over the 30.4 s window. A sample
+// whose counter went back, or ran more than 1000 frames a second, starts the count again instead
+static bool FrameCountSane(uint32 then, uint32 now, double seconds)
+{
+    return now >= then && (double)(now - then) <= seconds * 1000.0;
+}
+
+// [lod-watch]: for the first 60 s of play, and again after each cutscene, every 5 s: the buildings within 60 m of the
+// player that have a LOD and still do not show their HD mesh, with what the streamer and the renderer know of each.
+// Silent when there are none, so a clean start prints nothing
+static uint32 s_lodWatchFrom;  // the unclipped clock when the window opened, 0 for none
+static uint32 s_lodWatchNext;
+
+extern "C" void PortNoteCutsceneEnded(void)
+{
+    s_lodWatchFrom = CTimer::m_snTimeInMillisecondsNonClipped | 1;
+    s_lodWatchNext = s_lodWatchFrom + 5000;
+}
+
+// Phase 7G: set by CutsceneMgr_overlay.cpp once DeleteCutsceneData's tidy-up has freed the scene's RwObjects; taken by
+// TeleportWatchTick, which reloads the scene once without the 150 m test (Jefferson after the intro: the dark-screen
+// jump's LoadScene ran at the same spot just before the wipe, so the spot no longer counted as far)
+static bool s_cutCleanupPending;
+
+extern "C" void PortNoteCutsceneCleanedUp(void)
+{
+    s_cutCleanupPending = true;
+}
+
+// Keep transitions pending across cutscenes, blocked streaming, and loading screens.
+// Early recovery is one-shot relative to the last successful full scene load.
+static bool TeleportWatchTick(bool enteredGame)
+{
+    static CVector last, loaded;
+    static bool haveLast, haveLoad, spawn, disabled, cut, resumePending, cutPending;
+    static unsigned previousClock;
+    unsigned now = CTimer::m_snTimeInMilliseconds;
+    if (enteredGame || now < previousClock || gGameState != GS_PLAYING_GAME) {
+        haveLast = haveLoad = disabled = cut = resumePending = cutPending = false;
+        spawn = now < 30000;
+    }
+    previousClock = now;
+    if (gGameState != GS_PLAYING_GAME) return false;
+    bool intro = CCutsceneMgr::IsCutsceneProcessing() || PortCutsceneShown();
+    bool off = CStreaming::IsStreamingDisabled();
+    resumePending = now < 30000 && (resumePending || (disabled && !off));
+    cutPending = now < 30000 && (cutPending || (cut && !intro));
+    cut = intro;
+    disabled = off;
+    if (FindPlayerPed() && s_cutCleanupPending &&
+        PortCleanupLoadDue(true, CGame::currArea == AREA_MAIN_MAP, off, intro, FrontEndMenuManager.m_field5c,
+                           CLoadingScreen::IsActive())) {
+        CVector at = FindPlayerCoors();
+        fprintf(stderr, "[lod-watch] post-cutscene cleanup at %.0f %.0f %.0f: LoadScene (area=%d, streaming=on)\n",
+                at.x, at.y, at.z, (int)CGame::currArea);
+        s_cutCleanupPending = false;
+        cutPending = false;
+        loaded = last = at;
+        haveLoad = haveLast = true;
+        spawn = false;
+        CStreaming::LoadScene(at);
+        return true;
+    }
+    // Phase 7H: once a game, when the player first has control (no cutscene, a clear screen, controls on): one full
+    // LoadScene if the LOD watch still sees LODs standing in for buildings within 60 m (v37's Jefferson after the
+    // intro: every load before that ran while the intro's scene was still on)
+    static bool firstControlDone;
+    if (enteredGame)
+        firstControlDone = false;
+    if (FindPlayerPed() &&
+        PortFirstControlLoadDue(firstControlDone, intro, TheCamera.GetScreenFadeStatus() == CLEAR_SCREEN,
+                                CPad::GetPad(0)->DisablePlayerControls == 0, CGame::currArea == AREA_MAIN_MAP, off,
+                                FrontEndMenuManager.m_field5c, CLoadingScreen::IsActive())) {
+        firstControlDone = true;
+        char text[1024];
+        CVector at = FindPlayerCoors();
+        int lods = CStreaming::PortLodWatch(text, sizeof(text), at, 60.0f);
+        fprintf(stderr, "[lod-watch] first control at %.0f %.0f %.0f: %d LOD(s) within 60 m%s\n", at.x, at.y, at.z,
+                lods, lods > 0 ? ": LoadScene" : "");
+        if (lods > 0) {
+            loaded = last = at;
+            haveLoad = haveLast = true;
+            spawn = false;
+            CStreaming::LoadScene(at);
+            return true;
+        }
+    }
+    if (!FindPlayerPed() || FrontEndMenuManager.m_field5c || CLoadingScreen::IsActive() ||
+        CGame::currArea != AREA_MAIN_MAP || off || (intro && (spawn || now < 30000)))
+        return false;
+    CVector pos = FindPlayerCoors();
+    bool jumped = haveLast && (CVector2D(pos) - CVector2D(last)).Magnitude() > 150.0f;
+    bool far = !haveLoad || (CVector2D(pos) - CVector2D(loaded)).Magnitude() > 150.0f;
+    last = pos;
+    haveLast = true;
+    bool resumed = far && resumePending, finished = far && cutPending;
+    resumePending = cutPending = false;
+    if (!jumped && !spawn && !resumed && !finished) return false;
+    bool dark = TheCamera.GetScreenFadeStatus() == DARK_SCREEN;
+    bool fade = TheCamera.GetFadingDirection() == FADING_IN;
+    bool full = PortTeleportWantsFullLoad(spawn, dark, fade, resumed, finished);
+    const char *reason = resumed ? "SWITCH_STREAMING on" : finished ? "cutscene end" : spawn ? "new game spawn" :
+                         dark ? "jump DARK_SCREEN" : fade ? "jump FADE_IN" : "visible jump";
+    fprintf(stderr, "[lod-watch] %s at %.0f %.0f %.0f: %s\n", reason, pos.x, pos.y, pos.z,
+            full ? "LoadScene" : "LoadSceneCollision");
+    spawn = false;
+    if (full) {
+        loaded = pos;
+        haveLoad = true;
+        CStreaming::LoadScene(pos);
+    } else CStreaming::LoadSceneCollision(pos);
+    return true;
+}
+
+// in play, 0 while the third-person camera reads the mouse (window_sdl2.cpp then turns a physical pad's right stick
+// into mouse motion, pad_filter.h's PortPadUseMouse), 1 when it reads the pad's sticks; -1 in a menu. Phase 7G: from
+// CCamera::m_bUseMouse3rdPerson, not m_ControlMethod, which is the joypad again so the pad's buttons are PC's joypad
+// table (7F's mouse-and-keyboard mode kept the stick's camera only by way of this)
+int PortCameraMethod()
+{
+    return gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c ?
+           (CCamera::m_bUseMouse3rdPerson ? 0 : 1) : -1;
+}
+
+// Phase 7G: the cellphone's ring, as the scripts play it (script4.cpp's LOAD_MISSION_AUDIO / PLAY_MISSION_AUDIO)
+static int s_missionAudioSound[8];
+static unsigned s_phoneRingAt;
+
+extern "C" void PortNoteMissionAudioLoad(int slot, int sound)
+{
+    if (slot >= 0 && slot < (int)(sizeof(s_missionAudioSound) / sizeof(s_missionAudioSound[0])))
+        s_missionAudioSound[slot] = sound;
+}
+
+extern "C" void PortNoteMissionAudioPlay(int slot)
+{
+    if (slot >= 0 && slot < (int)(sizeof(s_missionAudioSound) / sizeof(s_missionAudioSound[0])) &&
+        s_missionAudioSound[slot] == PORT_PHONE_RING_SOUND)
+        s_phoneRingAt = CTimer::m_snTimeInMilliseconds | 1;
+}
+
+static unsigned trimFlags;
+extern "C" void PortTrimMemory(int level)
+{
+    if (level == 5 || level == 10 || level == 15 || level == 20)
+        __atomic_fetch_or(&trimFlags, 1u << level, __ATOMIC_RELAXED);
+}
+
+static int ResidentMb()
+{
+    unsigned long pages = 0;
+    FILE *f = (fopen)("/proc/self/statm", "rb");
+    if (f) {
+        if (fscanf(f, "%*u %lu", &pages) != 1) pages = 0;
+        ::fclose(f);
+    }
+    return (int)((unsigned long long)pages * sysconf(_SC_PAGESIZE) >> 20);
+}
+
+int PortCleoThreadCount();
+static void MemoryTick()
+{
+    static unsigned long long next;
+    unsigned long long now = PortNanoseconds();
+    if (!next) next = now + 120000000000ULL;
+    unsigned flags = __atomic_exchange_n(&trimFlags, 0, __ATOMIC_RELAXED);
+    if (flags) {
+        int level = flags & (1u << 15) ? 15 : flags & (1u << 10) ? 10 : flags & (1u << 20) ? 20 : 5;
+        int before = CStreaming::PortMemoryUsed();
+        CStreaming::RemoveAllUnusedModels();
+        if (level == 10 || level == 15) {
+            int target = CStreaming::ms_memoryAvailable / 4 * 3;
+            CStreaming::DeleteRwObjectsBehindCamera(target);
+            CStreaming::RemoveUnusedTxds(target);
+        }
+        int reaped = PortCleoAudioReapEnded(true);
+        PortCleoPathCacheInvalidate();
+        fprintf(stderr, "[mem] trim level=%d: streaming %u -> %u MB, cleo-audio reaped %d, rss %d MB\n",
+                level, before >> 20, CStreaming::PortMemoryUsed() >> 20, reaped, ResidentMb());
+    }
+    if (now < next) return;
+    next = now + 120000000000ULL;
+#define POOL_STATS(pool) CPools::pool().GetNoOfUsedSpaces(), CPools::pool().GetSize()
+    fprintf(stderr, "[mem] rss %d MB, streaming %d/%u MB, pools bldg %d/%d ptrS %d/%d ped %d/%d veh %d/%d obj %d/%d, cleo threads %d audio %d\n",
+            ResidentMb(), CStreaming::PortMemoryUsed() >> 20, CStreaming::ms_memoryAvailable >> 20,
+            POOL_STATS(GetBuildingPool), POOL_STATS(GetPtrNodeSingleLinkPool), POOL_STATS(GetPedPool),
+            POOL_STATS(GetVehiclePool), POOL_STATS(GetObjectPool), PortCleoThreadCount(), PortCleoAudioCount());
+#undef POOL_STATS
+}
+
+static void LodWatchTick()
+{
+    static bool wasInGame;
+    bool inGame = gGameState == GS_PLAYING_GAME;
+    if (inGame && !wasInGame) {
+        PortNoteCutsceneEnded();  // the game started (a new game or a loaded save): the window opens
+        PortPerfLogOnce();
+    }
+    if (TeleportWatchTick(inGame && !wasInGame))
+        PortNoteCutsceneEnded();  // the window opens again for the new place
+    wasInGame = inGame;
+    bool playing = inGame && !FrontEndMenuManager.m_field5c && !CLoadingScreen::IsActive();
+    if (!playing || s_lodWatchFrom == 0 || PortCutsceneShown())
+        return;
+    uint32 now = CTimer::m_snTimeInMillisecondsNonClipped;
+    // signed: the window's start is the clock | 1, a millisecond ahead of an even clock in the tick that opened it
+    if ((int32)(now - s_lodWatchFrom) > 60000) {
+        s_lodWatchFrom = 0;
+        return;
+    }
+    if ((int32)(now - s_lodWatchNext) < 0)
+        return;
+    s_lodWatchNext = now + 5000;
+    if (!FindPlayerPed())
+        return;
+    char text[1024];
+    if (CStreaming::PortLodWatch(text, sizeof(text), FindPlayerCoors(), 60.0f) > 0)
+        fprintf(stderr, "%s", text);
+}
+
 static void SampleFrameRate()
 {
     static uint64 start;
@@ -1925,9 +2545,13 @@ static void SampleFrameRate()
     double real = (now.QuadPart - start) / 1e9;
     if (real < 1.0)
         return;
-    __atomic_store_n(&frameRate, (int)((CTimer::m_FrameCounter - frames) / real + 0.5), __ATOMIC_RELAXED);
+    uint32 counter = CTimer::m_FrameCounter;
+    if (FrameCountSane(frames, counter, real)) {
+        __atomic_store_n(&frameRate, (int)((counter - frames) / real + 0.5), __ATOMIC_RELAXED);
+        PerfLine(real, counter - frames);
+    }
     start = now.QuadPart;
-    frames = CTimer::m_FrameCounter;
+    frames = counter;
 }
 
 // the hang watchdog's line on the game (hang_watchdog.cpp, #4843)
@@ -1955,12 +2579,69 @@ static void CrashWrite(const char *text)
 }
 #endif
 
+extern "C" const char *PortCleoCrashContext();  // cleo.cpp
+
+#if defined(__ANDROID__)
+// Android's <execinfo.h> backtrace() gives no frames: the unwinder's own walk, which also crosses the signal frame
+struct CrashTrace {
+    uintptr_t frames[64];
+    int count;
+};
+
+static _Unwind_Reason_Code CrashFrame(struct _Unwind_Context *unwind, void *data)
+{
+    CrashTrace *trace = (CrashTrace *)data;
+    uintptr_t address = _Unwind_GetIP(unwind);
+    if (trace->count >= 64)
+        return _URC_END_OF_STACK;
+    if (address)
+        trace->frames[trace->count++] = address;
+    return _URC_NO_REASON;
+}
+
+// "  #03 pc <address> libmain.so+0x1234 (symbol+0x12)": the offset is what llvm-addr2line takes on the unstripped
+// library; a static function has no dynamic symbol and shows the offset only
+static void CrashFrameLine(const char *label, uintptr_t address, uintptr_t *base)
+{
+    char text[512];
+    Dl_info symbol;
+    memset(&symbol, 0, sizeof(symbol));
+    if (!dladdr((void *)address, &symbol) || !symbol.dli_fname) {
+        snprintf(text, sizeof(text), "  %s pc %p ?\n", label, (void *)address);
+        CrashWrite(text);
+        return;
+    }
+    const char *slash = strrchr(symbol.dli_fname, '/');
+    const char *module = slash ? slash + 1 : symbol.dli_fname;
+    if (!*base && strstr(module, "libmain"))
+        *base = (uintptr_t)symbol.dli_fbase;
+    int length = snprintf(text, sizeof(text), "  %s pc %p %s+0x%lx", label, (void *)address, module,
+                          (unsigned long)(address - (uintptr_t)symbol.dli_fbase));
+    if (symbol.dli_sname && length > 0 && length < (int)sizeof(text))
+        snprintf(text + length, sizeof(text) - length, " (%s+0x%lx)", symbol.dli_sname,
+                 (unsigned long)(address - (uintptr_t)symbol.dli_saddr));
+    CrashWrite(text);
+    CrashWrite("\n");
+}
+#endif
+
+// set while a crash is being reported, and by which thread (not a __thread flag: Android's emulated TLS may allocate)
+static int crashReported;
+static pthread_t crashThread;
+
 static void CrashHandler(int signal, siginfo_t *info, void *context)
 {
-    void *frames[64];
     char text[512];
     uintptr_t pc = 0, base = 0;
-    int length, i, count;
+    int length, i;
+
+    // one report: the report's own crash ends the process, and another thread's waits for the report to end it
+    if (__atomic_exchange_n(&crashReported, 1, __ATOMIC_SEQ_CST)) {
+        if (!pthread_equal(pthread_self(), crashThread))
+            sleep(10);
+        _exit(128 + signal);
+    }
+    crashThread = pthread_self();
 
 #if defined(__aarch64__)
     if (context)
@@ -1971,33 +2652,28 @@ static void CrashHandler(int signal, siginfo_t *info, void *context)
                       signal, info ? info->si_code : 0, info ? info->si_addr : NULL, (void *)pc,
                       (unsigned)gGameState, (unsigned)CTimer::m_FrameCounter);
     CrashWrite(text);
+    CrashWrite(PortCleoCrashContext());
 
-    count = backtrace(frames, 64);
-    for (i = 0; i < count; i++) {
 #if defined(__ANDROID__)
-        Dl_info symbol;
-        uintptr_t address = (uintptr_t)frames[i];
-        const char *name = "?";
-        unsigned long offset = 0;
-        memset(&symbol, 0, sizeof(symbol));
-        if (dladdr(frames[i], &symbol)) {
-            if (!base && symbol.dli_fbase)
-                base = (uintptr_t)symbol.dli_fbase;
-            if (symbol.dli_sname) {
-                name = symbol.dli_sname;
-                offset = (unsigned long)(address - (uintptr_t)symbol.dli_saddr);
-            } else {
-                name = symbol.dli_fname ? symbol.dli_fname : "?";
-                offset = (unsigned long)(address - (uintptr_t)symbol.dli_fbase);
-            }
-        }
-        length = snprintf(text, sizeof(text), "  #%02d %p %s+0x%lx\n", i, (void *)address, name, offset);
-        CrashWrite(text);
+    // the faulting instruction first, in case the walk stops short
+    if (pc)
+        CrashFrameLine("pc ", pc, &base);
+    static CrashTrace trace;
+    trace.count = 0;
+    _Unwind_Backtrace(CrashFrame, &trace);
+    for (i = 0; i < trace.count; i++) {
+        char label[8];
+        snprintf(label, sizeof(label), "#%02d", i);
+        CrashFrameLine(label, trace.frames[i], &base);
+    }
 #else
+    void *frames[64];
+    int count = backtrace(frames, 64);
+    for (i = 0; i < count; i++) {
         length = snprintf(text, sizeof(text), "  #%02d %p\n", i, frames[i]);
         CrashWrite(text);
-#endif
     }
+#endif
 
     length = snprintf(text, sizeof(text), "*** CRASH END base %p (port.log is the game folder's)\n", (void *)base);
     CrashWrite(text);
@@ -2053,6 +2729,8 @@ int main(int argc, char **argv)
     // installs IMG archives. The experimental CLEO layer scans the same folder
     // (and CLEO/) for .cs scripts.
     PortModLoaderInitialise();
+    // PENGATURAN MOD's labels (port_mods_menu.cpp), in the custom text the menus read first
+    PortModsMenuTexts();
     PortCleoInitialise();
     // the player's arm64 plugins, from the folders and global.ini rules of
     // Ultimate ASI Loader (platform/asi_loader.cpp): after the modloader, before
@@ -2074,7 +2752,7 @@ int main(int argc, char **argv)
         struct sigaction action;
         memset(&action, 0, sizeof(action));
         action.sa_sigaction = CrashHandler;
-        action.sa_flags = SA_ONSTACK | SA_RESETHAND | SA_SIGINFO;
+        action.sa_flags = SA_ONSTACK | SA_NODEFER | SA_SIGINFO;
         sigaction(SIGSEGV, &action, NULL);
         sigaction(SIGBUS, &action, NULL);
         sigaction(SIGFPE, &action, NULL);
@@ -2115,15 +2793,12 @@ int main(int argc, char **argv)
         diPadInit();
     }
 #if defined(__ANDROID__)
-    // On Android the on-screen pad is a real game controller, so the game runs in its
-    // console (joypad) mode from the first frame. Activities and missions that ask
-    // IS_PC_USING_JOYPAD then take their controller path instead of waiting for a mouse
-    // or keyboard that a phone does not have.
+    // Phase 7G, as 7E: the on-screen pad is a real game controller, so the game runs in its joypad mode from the first
+    // frame (IS_PC_USING_JOYPAD missions take the controller path, and the pad's buttons are PC's joypad table, the one
+    // HudLayoutManager's GTA Mobile icons are put on). The camera is the mouse's: the touch drag and a physical pad's
+    // right stick (window_sdl2.cpp) reach it as relative mouse motion. Mouse steering and flying stay off, so a drag
+    // turns the head, not the car
     FrontEndMenuManager.m_ControlMethod = CONTROL_METHOD_JOYPAD;
-    // The camera is the mouse's, though: the touch overlay drags the view by sending
-    // relative mouse motion (window_sdl2.cpp's PortWindowGetMouseState feeds it to
-    // DirectInput), and PC's third-person camera only reads the mouse when this is set.
-    // Mouse steering and flying would turn the car from the same drag, so they stay off.
     CCamera::m_bUseMouse3rdPerson = true;
     CVehicle::m_bEnableMouseSteering = false;
     CVehicle::m_bEnableMouseFlying = false;
@@ -2151,23 +2826,48 @@ int main(int argc, char **argv)
 
     CFileMgr::SetDirMyDocuments();
     s_native file = CFileMgr::OpenFile("gta_sa.set", "rb");
+    // Phase 7H: diPadInit's joypad defaults, kept: LoadSettings blanks every binding and then reads the file's, and a
+    // gta_sa.set saved on a PC with no pad (GTA IND's own: 0 of 59 joypad bindings) left the touch pad's buttons
+    // bound to nothing but the D-pad extras below (the horn, L3, among them)
+    static CControllerConfig padDefaults[NUM_OF_CONTROLLER_ACTIONS];
+    for (int action = 0; action < NUM_OF_CONTROLLER_ACTIONS; action++)
+        padDefaults[action] = ControlsManager.ConfigurationForAction[action][JOY_STICK];
+    bool settingsLoaded = false;
     if (file) {
-        if (!ControlsManager.LoadSettings(file))
+        settingsLoaded = ControlsManager.LoadSettings(file);
+        if (!settingsLoaded)
             ControlsManager.ReinitControls();
         CFileMgr::CloseFile(file);
     }
     CFileMgr::SetDir("");
+    {
+        int savedPad = 0;
+        for (int action = 0; action < NUM_OF_CONTROLLER_ACTIONS; action++)
+            if (ControlsManager.ConfigurationForAction[action][JOY_STICK].m_uiActionInitiator != NO_JOYBUTTONS)
+                savedPad++;
+        bool keepDefaults = PortKeepDefaultPadBindings(file != 0, settingsLoaded, savedPad);
+        if (keepDefaults)
+            for (int action = 0; action < NUM_OF_CONTROLLER_ACTIONS; action++)
+                ControlsManager.ConfigurationForAction[action][JOY_STICK] = padDefaults[action];
+        fprintf(stderr, "pads: %s (gta_sa.set %s, %d joypad bindings in it); pad mode %d\n",
+                keepDefaults ? "the default joypad bindings" : "the joypad bindings saved in gta_sa.set",
+                !file ? "absent" : settingsLoaded ? "read" : "unreadable", settingsLoaded ? savedPad : 0,
+                (int)CPad::GetPad(0)->Mode);
+    }
 #if defined(__ANDROID__)
-    // gta_sa.set may remember the mouse from a file copied off a PC: the phone's pad
-    // is still the controller the game has to see.
+    // gta_sa.set may remember the mouse from a file copied off a PC: the phone's pad is still the controller
     FrontEndMenuManager.m_ControlMethod = CONTROL_METHOD_JOYPAD;
-    // but the camera is the touch drag's, sent as relative mouse motion
     CCamera::m_bUseMouse3rdPerson = true;
     CVehicle::m_bEnableMouseSteering = false;
     CVehicle::m_bEnableMouseFlying = false;
     // and its D-pad still answers conversations: right = yes, left = no
     EnsureTouchDPadBindings();
 #endif
+    // v1.0.0: the Display menu's LAYAR LEBAR starts as the launcher's Widescreen switch (GTASA_PORT_WIDESCREEN); a
+    // change in the menu goes back to the launcher (PortWidescreenMenuToggled), so the next start keeps it
+    FrontEndMenuManager.m_PrefsUseWideScreen = PortWidescreenEnabled();
+    fprintf(stderr, "[gtaind] LAYAR LEBAR (m_PrefsUseWideScreen): %s\n",
+            FrontEndMenuManager.m_PrefsUseWideScreen ? "NYALA" : "MATI");
     // the selection window's resolution, now that the controls in memory are the file's (see dialogModeToSave)
     if (dialogModeToSave) {
         dialogModeToSave = false;
@@ -2203,10 +2903,8 @@ int main(int argc, char **argv)
             // The on-screen pad follows the game: on foot, in a vehicle, or in a menu. Only changes cross into Java;
             // SDL_AndroidSendMessage posts them to GameActivity.onUnhandledMessage.
             {
-                // Keep the phone in console mode even if a copied gta_sa.set or the game's
-                // own menu says mouse: the overlay only speaks the pad's language. The
-                // camera still reads the mouse, which is how the drag reaches it; mouse
-                // steering and flying are off so a drag turns the head, not the car.
+                // Phase 7G, as 7E: the joypad mode and the mouse camera even if the game's menu or a copied
+                // gta_sa.set says otherwise
                 if (FrontEndMenuManager.m_ControlMethod != CONTROL_METHOD_JOYPAD ||
                     !CCamera::m_bUseMouse3rdPerson || CVehicle::m_bEnableMouseSteering ||
                     CVehicle::m_bEnableMouseFlying) {
@@ -2221,19 +2919,109 @@ int main(int argc, char **argv)
                     now |= 1;
                 if (gGameState == GS_FRONTEND || FrontEndMenuManager.m_field5c)
                     now |= 2;
-                // the map screen: Circle marks the waypoint there, as on the pad
-                if (gGameState == GS_FRONTEND && PortIsMapScreen())
+                // the map screen (the pause menu's too): OK is TARGET there, BACK leaves, a tap puts the waypoint
+                if (PortMapScreenShown())
                     now |= 4;
                 // a conversation is waiting for D-pad right (yes) or left (no)
                 if (gGameState == GS_PLAYING_GAME && PortConversationPrompt())
                     now |= 8;
+                // a script's menu (CREATE_MENU: GTA IND's cheat menu, mission selector, vehicle spawner,
+                // skin_o's wardrobe) is open: the overlay shows its D-pad / OK / BACK bar
+                // Phase 7H: also a script's own screen with no menu: skin_o.cs's skin screen takes the player's
+                // controls (01B4 off) and the camera (015F/0160) and tests Cross, Circle, Square, Triangle, L3 and R3
+                // with 00E1; GTA Mobile's foot set has no L3/R3 and shows Triangle only by a vehicle
+                if (gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c &&
+                    (CMenuSystem::NumMenusInUse() > 0 || PortDyomEditorShown() ||
+                     PortScriptHoldsPlayer(CPad::GetPad(0)->DisablePlayerControls,
+                                           TheCamera.WhoIsInControlOfTheCamera == SCRIPT_CAM_CONTROL,
+                                           PortCutsceneShown())))
+                    now |= 16;
+                // a cutscene: the overlay hides itself but for its SHOW pill
+                if (PortCutsceneShown())
+                    now |= 32;
+                // not in play yet: the start-up, the splash and logos, the intro videos and the loading screens. The
+                // overlay draws nothing then (a tap skips a video), so the pad never shows over them
+                if (gGameState != GS_PLAYING_GAME || CLoadingScreen::IsActive())
+                    now |= 64;
+                // Phase 7C: a settings screen (the overlay gives it compact arrows and Enter; every other menu screen is
+                // touch alone), a firearm in hand (the attack button's bullet), an aircraft and a bicycle (their sets)
+                if ((gGameState == GS_FRONTEND || FrontEndMenuManager.m_field5c) &&
+                    PortIsSettingsScreen(FrontEndMenuManager.PortCurrentScreen()))
+                    now |= 128;
+                if (gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c) {
+                    CPed *pPlayer = FindPlayerPed();
+                    CVehicle *pVehicle = FindPlayerVehicle(0);
+                    if (pPlayer && !pVehicle) {
+                        int weapon = pPlayer->GetWeapon()->GetWeaponType();
+                        if (weapon >= WEAPONTYPE_GRENADE && weapon <= WEAPONTYPE_CAMERA)
+                            now |= 256;
+                    }
+                    if (pVehicle) {
+                        int type = pVehicle->GetVehicleType();
+                        if (type == VEHICLE_TYPE_PLANE || type == VEHICLE_TYPE_HELI)
+                            now |= 512;
+                        else if (type == VEHICLE_TYPE_BMX)
+                            now |= 1024;
+                    }
+                    // Phase 7G: GTA Mobile's Enter shows only with a vehicle in reach, its phone only for a call
+                    if (pPlayer && !pVehicle) {
+                        CVector at = FindPlayerCoors();
+                        CVehiclePool &vehicles = CPools::GetVehiclePool();
+                        for (int32 i = 0; i < vehicles.GetSize(); i++) {
+                            CVehicle *v = vehicles.GetSlot(i);
+                            if (!v)
+                                continue;
+                            CVector d = v->GetPosition() - at;
+                            if (PortVehicleInReach(d.x, d.y, d.z, v->GetStatus() == STATUS_WRECKED)) {
+                                now |= 2048;
+                                break;
+                            }
+                        }
+                    }
+                    if (pPlayer) {
+                        bool onCall = pPlayer->m_nPedFlags.bUsingMobilePhone ||
+                                      pPlayer->GetPedIntelligence()->FindTaskByType(
+                                          CTaskTypes::TASK_COMPLEX_USE_MOBILE_PHONE) != NULL;
+                        if (PortPhoneActive(onCall, s_phoneRingAt, CTimer::m_snTimeInMilliseconds))
+                            now |= 4096;
+                    }
+                    // v1.0.0 (v41): DYOM's camera / placing screen (the overlay's DYOM_CAM set; a cutscene's bit 32
+                    // stays off, PortCutsceneShown), and DYOM taking a text (the CLEO scripts see no key meanwhile;
+                    // the keyboard's Y and N type, not answer). 2048 and 4096 are Enter's and the phone's already
+                    if (PortDyomCamEditorShown())
+                        now |= 8192;
+                    if (PortIsDyomTyping())
+                        now |= 16384;
+                }
                 if (now != padState) {
                     padState = now;
                     SDL_AndroidSendMessage(0x8001, now);
                 }
             }
 #endif
+            // v1.0.0: LAYAR LEBAR switched in the in-game PENGATURAN LAUNCHER (JNI, another thread): applied here
+            {
+                int widescreen = PortTakeWidescreenRequest();
+                if (widescreen >= 0) {
+                    FrontEndMenuManager.m_PrefsUseWideScreen = widescreen != 0;
+                    PortSetWidescreenLive(widescreen != 0);
+                    CDraw::CalculateAspectRatio();
+                    FrontEndMenuManager.SaveSettings();
+                }
+            }
+            // v1.0.0 (v43): Lalu Lintas switched in the in-game PENGATURAN LAUNCHER (JNI): the game's maxima set here.
+            // PortPerfMaxPeds / MaxCars already follow the live value: LOW gives 12 and 8, NORMAL PC's 25 and 12
+            {
+                int lowTraffic = 0;
+                if (PortConsumePendingTraffic(&lowTraffic)) {
+                    CPopulation::MaxNumberOfPedsInUse = PortPerfMaxPeds(25);
+                    CCarCtrl::MaxNumberOfCarsInUse = PortPerfMaxCars(12);
+                    fprintf(stderr, "[perf] live traffic: %s (peds %d, cars %d)\n", lowTraffic ? "low" : "normal",
+                            (int)CPopulation::MaxNumberOfPedsInUse, (int)CCarCtrl::MaxNumberOfCarsInUse);
+                }
+            }
             SampleFrameRate();
+            LodWatchTick();
             switch (gGameState) {
             case GS_START_UP:
                 CLoadingScreen::LoadSplashes(true, false);
@@ -2361,6 +3149,7 @@ int main(int argc, char **argv)
                     FrontEndMenuManager.m_PrefsFrameLimiter = atoi(limiter) != 0;
                 break;
             case GS_PLAYING_GAME: {
+                if (bRWInitialised && !CLoadingScreen::IsActive()) MemoryTick();
 #if defined(GTA_FIXES)
                 if (bRWInitialised) {  // the frame limit (#4932)
                     WaitForFrameLimit();

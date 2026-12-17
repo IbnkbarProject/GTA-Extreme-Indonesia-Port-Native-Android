@@ -1,0 +1,560 @@
+package mu.alma.gtasa.port;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Normalized GTA Mobile actions and the Classic PS pad, shared by the game and editor.
+ * Layouts and saved overrides can be tested without an Android runtime.
+ *
+ * Positions are fractions of the screen's width and height; a radius is a fraction of the screen's short side.
+ *
+ * Phase 7E: the launcher's HUD Android puts the game's radar in the top left corner (Radar.h's PortRadarLeft and
+ * PortRadarTopFromBottom: 28 and 22 of 640 x 448), so that style has its own zones (zones(true, w, h)) and the left
+ * side moves: the FPS badge right of the radar, the dock and L1 / L2 below it, the D-pad into the freed bottom left.
+ *
+ * Phase 7G: the radar is 1.35x on Android (gtaind_mods.h PORT_RADAR_SCALE), so its zone, and the FPS badge beside it,
+ * are worked out from the screen's size (radarRect), not fixed fractions.
+ */
+final class HudLayoutManager {
+
+    // contexts
+    static final int FOOT = 0, VEHICLE = 1, BIKE = 2, AIR = 3, CUTSCENE = 4, DPAD = 5, SETTINGS = 6;
+    /**
+     * v1.0.0 (v41): DYOM's camera / placing screen in GTA Mobile (the game's state bit 8192): the left stick moves the
+     * camera (Circle held with it), a drag on the right turns it (the left stick alone), and four labelled keys: NAIK and
+     * TURUN (Square with the stick up / down: its height), PILIH (Cross) and BATAL (F, Triangle). Not in the HUD editor.
+     */
+    static final int DYOM_CAM = 7;
+    static final int[] ALL_CONTEXTS = {FOOT, VEHICLE, BIKE, AIR, CUTSCENE, DPAD, SETTINGS, DYOM_CAM};
+
+    // ---- the controls ---------------------------------------------------------------------------------------------
+    // top centre
+    static final String CAMERA = "camera", PAUSE = "pause";
+    // the GTA Extreme Indonesia dock, down the left edge (no skin key: L1+L2 / L1+R2 open skin_o's wardrobe)
+    static final String EYE = "eye", CLEO = "cleo", CHEAT = "cheat", KEYBOARD = "keyboard";
+    static final String[] DOCK = {EYE, CLEO, CHEAT, KEYBOARD};
+    static final String STICK = "stick";
+    // a cutscene
+    static final String SKIP = "skip";
+    // v1.0.0 (v41): DYOM's camera screen (DYOM_CAM)
+    static final String DYOM_UP = "dyom_up", DYOM_DOWN = "dyom_down", DYOM_SELECT = "dyom_select",
+            DYOM_CANCEL = "dyom_cancel";
+    static final String[] DYOM_KEYS = {DYOM_UP, DYOM_DOWN, DYOM_SELECT, DYOM_CANCEL};
+    static final String[] DYOM_LABELS = {"NAIK", "TURUN", "PILIH", "BATAL"};
+    // the D-pad
+    static final String DPAD_UP = "dup", DPAD_DOWN = "ddown", DPAD_LEFT = "dleft", DPAD_RIGHT = "dright";
+    // a settings screen
+    static final String NAV_LEFT = "nav_left", NAV_UP = "nav_up", NAV_DOWN = "nav_down", NAV_RIGHT = "nav_right",
+            NAV_ENTER = "nav_enter";
+    // the PS pad
+    static final String CROSS = "cross", CIRCLE = "circle", SQUARE = "square", TRIANGLE = "triangle",
+            L1 = "l1", L2 = "l2", R1 = "r1", R2 = "r2", L3 = "l3", R3 = "r3";
+
+    /** One control, placed: centre and radius in pixels. */
+    static final class Slot {
+        final String id;
+        float x, y, r, factor = 1f;
+
+        Slot(String id, float x, float y, float r) {
+            this.id = id;
+            this.x = x;
+            this.y = y;
+            this.r = r;
+        }
+
+        boolean overlaps(Slot o) {
+            float dx = x - o.x, dy = y - o.y, rr = r + o.r;
+            return dx * dx + dy * dy < rr * rr;
+        }
+    }
+
+    /** A rectangle of the screen the game draws its own HUD in, as fractions; nothing of ours may cover it. */
+    static final class Zone {
+        final String label;
+        final float left, top, right, bottom;
+
+        Zone(String label, float left, float top, float right, float bottom) {
+            this.label = label;
+            this.left = left;
+            this.top = top;
+            this.right = right;
+            this.bottom = bottom;
+        }
+
+        boolean touches(float x, float y, float r, float w, float h) {
+            float cx = Math.max(left * w, Math.min(x, right * w));
+            float cy = Math.max(top * h, Math.min(y, bottom * h));
+            float dx = x - cx, dy = y - cy;
+            return dx * dx + dy * dy < r * r;
+        }
+    }
+
+    /*
+     * Phase 7G: the radar is 1.35 times PC's (gtaind_mods.h's PORT_RADAR_SCALE: 102.6 of 448 HUD units tall), so its
+     * zone is worked out the way the game draws it, with the widescreen fix on (the launcher's default): HUD x units are
+     * h / 480 pixels, y units h / 448, the width is the height's pixels * 0.80354 / 0.831 (gtaind_formats.h's
+     * WsRadarWidthUnits) and the disc's border 4 units round it. PC's sits 40 from the left with its top 124 up from
+     * the bottom, HUD Android's 28 from the left and 22 from the top. A fraction of the width then depends on the
+     * screen's aspect: about 0.14 at 20:9, 0.17 at 16:9, 0.23 at 4:3.
+     */
+    static final float RADAR_SCALE = 1.35f;
+    static final float RADAR_HEIGHT_UNITS = 76f * RADAR_SCALE;
+    static final float RADAR_BORDER_UNITS = 4f;
+    static final float RADAR_WIDTH_PER_HEIGHT = 0.80354591724f / 0.831f;
+    /** Room kept round the radar, as fractions of the screen's width and height. */
+    static final float RADAR_MARGIN = 0.012f;
+
+    /** The radar with its border and margin: left, top, right, bottom as fractions of a w x h screen. */
+    static float[] radarRect(boolean android, float w, float h) {
+        if (w <= 0 || h <= 0) { w = 1920; h = 1080; }
+        float multX = h / 480f, multY = h / 448f;
+        float heightPx = RADAR_HEIGHT_UNITS * multY, widthPx = heightPx * RADAR_WIDTH_PER_HEIGHT;
+        float bx = RADAR_BORDER_UNITS * multX, by = RADAR_BORDER_UNITS * multY;
+        float left = (android ? 28f : 40f) * multX;
+        float top = android ? 22f * multY : h - 124f * multY;
+        float right = (left + widthPx + bx) / w + RADAR_MARGIN;
+        if (android)
+            return new float[]{0f, 0f, right, Math.min(1f, (top + heightPx + by) / h + RADAR_MARGIN)};
+        return new float[]{0f, Math.max(0f, (top - by) / h - RADAR_MARGIN), right, 1f};
+    }
+
+    /** The FPS badge's top-left corner, as fractions (GameActivity places the badge there). */
+    static float[] fpsBadgeAt(boolean android, float w, float h) {
+        return android ? new float[]{radarRect(true, w, h)[2] + 0.004f, 0.012f} : new float[]{0.006f, 0.012f};
+    }
+
+    /** The weapon icon, clock, health, armour and money; the FPS badge; the square minimap, on a w x h screen. */
+    static Zone[] zones(boolean android, float w, float h) {
+        float[] radar = radarRect(android, w, h);
+        Zone hud = new Zone("WEAPON / HEALTH / MONEY HUD", 0.72f, 0f, 1f, 0.30f);
+        Zone map = new Zone("MINIMAP", radar[0], radar[1], radar[2], radar[3]);
+        if (android) {
+            float[] badge = fpsBadgeAt(true, w, h);
+            return new Zone[]{hud, new Zone("FPS", badge[0] - 0.004f, 0f, badge[0] + 0.106f, 0.10f), map};
+        }
+        return new Zone[]{hud, new Zone("FPS", 0f, 0f, 0.12f, 0.12f), map};
+    }
+
+    /** The layout's own limits on the player's size setting: past them the pad's keys could not stay apart. */
+    static final float MIN_SCALE = 0.7f, MAX_SCALE = 1.3f;
+
+    private static final class Def {
+        final String id;
+        final float fx, fy, fr;  // fractions: x of the width, y of the height, r of the short side
+        final boolean scaled;    // follows the player's size setting
+        float ox, oy;            // an offset from (fx, fy) in short sides, scaled with the size (the diamond)
+
+        Def(String id, float fx, float fy, float fr, boolean scaled) {
+            this.id = id;
+            this.fx = fx;
+            this.fy = fy;
+            this.fr = fr;
+            this.scaled = scaled;
+        }
+
+        Def withOffset(float x, float y) {
+            ox = x;
+            oy = y;
+            return this;
+        }
+    }
+
+    private static Def d(String id, float x, float y, float r) {
+        return new Def(id, x, y, r, true);
+    }
+
+    // the dock's column and rows, below the FPS badge
+    static final float DOCK_X = 0.045f;
+    static final float[] DOCK_Y = {0.215f, 0.305f, 0.395f, 0.485f};
+    static final float DOCK_R = 0.034f;
+
+    // HUD Android's dock: the same column, below the radar (Phase 7G: below the 1.35x radar's zone, about 0.30 tall)
+    static final float[] ANDROID_DOCK_Y = {0.350f, 0.440f, 0.530f, 0.620f};
+
+    // Phase 7I: the eye during a cutscene, clear of the help box (top left), the subtitles (bottom centre), SKIP and
+    // each style's radar zone (HUD Android's top left, PC's bottom left)
+    static final float[] CUTSCENE_EYE_ANDROID = {0.055f, 0.855f};
+    static final float[] CUTSCENE_EYE_PC = {DOCK_X, 0.620f};
+
+    private static void dock(List<Def> out, boolean android) {
+        float[] ys = android ? ANDROID_DOCK_Y : DOCK_Y;
+        for (int i = 0; i < DOCK.length; i++)
+            out.add(new Def(DOCK[i], DOCK_X, ys[i], DOCK_R, false));
+    }
+
+    private static void dpad(List<Def> out, float x, float y) {
+        out.add(new Def(DPAD_UP, x, y, 0.046f, true));
+        out.add(new Def(DPAD_DOWN, x, y, 0.046f, true));
+        out.add(new Def(DPAD_LEFT, x, y, 0.046f, true));
+        out.add(new Def(DPAD_RIGHT, x, y, 0.046f, true));
+    }
+
+    /** The pad in play: the same buttons in every context (the game reads them by what CJ is doing). */
+    private static void psPad(List<Def> out, boolean android) {
+        out.add(d(CAMERA, 0.455f, 0.080f, 0.034f));
+        out.add(d(PAUSE, 0.545f, 0.080f, 0.034f));
+        dock(out, android);
+        if (android) {
+            // left, HUD Android: the shoulders below the FPS badge right of the radar, the D-pad where PC's radar
+            // was (bottom left), the stick and L3 beside it
+            out.add(d(L1, 0.270f, 0.205f, 0.040f));
+            out.add(d(L2, 0.370f, 0.205f, 0.040f));
+            dpad(out, ANDROID_DPAD_X, ANDROID_DPAD_Y);
+            out.add(d(STICK, 0.375f, 0.640f, 0.140f));
+            out.add(d(L3, 0.470f, 0.900f, 0.038f));
+        } else {
+            // left: shoulders under the FPS badge, the D-pad above the minimap, the stick and L3 beside it
+            out.add(d(L1, 0.170f, 0.200f, 0.040f));
+            out.add(d(L2, 0.270f, 0.200f, 0.040f));
+            dpad(out, 0.165f, 0.500f);
+            out.add(d(STICK, 0.310f, 0.710f, 0.140f));
+            out.add(d(L3, 0.430f, 0.900f, 0.038f));
+        }
+        // right: the diamond, R1 and R2 under the HUD band (y >= 0.31), R3 beside the diamond
+        float cx = 0.850f, cy = 0.640f, off = 0.124f;
+        out.add(new Def(TRIANGLE, cx, cy, 0.060f, true).withOffset(0f, -off));
+        out.add(new Def(CIRCLE, cx, cy, 0.060f, true).withOffset(off, 0f));
+        out.add(new Def(CROSS, cx, cy, 0.066f, true).withOffset(0f, off));
+        out.add(new Def(SQUARE, cx, cy, 0.060f, true).withOffset(-off, 0f));
+        out.add(d(R1, 0.745f, 0.365f, 0.040f));
+        out.add(d(R2, 0.655f, 0.365f, 0.040f));
+        out.add(d(R3, 0.700f, 0.890f, 0.036f));
+    }
+
+    /**
+     * v1.0.0 (v41): DYOM's camera screen: pause, the dock and the stick where GTA Mobile has them on foot, and on the
+     * right NAIK over TURUN at the edge, BATAL and PILIH beside them; under the HUD band, the camera's drag between.
+     */
+    private static void dyomCam(List<Def> out, boolean android) {
+        out.add(d(PAUSE, .545f, .08f, .036f));
+        dock(out, android);
+        out.add(d(STICK, android ? .216f : .296f, .713f, .133f));
+        out.add(d(DYOM_UP, .915f, .500f, .052f));
+        out.add(d(DYOM_DOWN, .915f, .730f, .052f));
+        out.add(d(DYOM_SELECT, .795f, .800f, .060f));
+        out.add(d(DYOM_CANCEL, .795f, .570f, .050f));
+    }
+
+    /** The label a DYOM_CAM key shows, or null. */
+    static String dyomLabel(String id) {
+        for (int i = 0; i < DYOM_KEYS.length; i++)
+            if (DYOM_KEYS[i].equals(id)) return DYOM_LABELS[i];
+        return null;
+    }
+
+    /** A settings screen: ◀ ▲ ▼ ▶ in a compact row at the bottom left, ENTER at the bottom right. */
+    private static void settings(List<Def> out) {
+        String[] ids = {NAV_LEFT, NAV_UP, NAV_DOWN, NAV_RIGHT};
+        for (int i = 0; i < ids.length; i++)
+            out.add(new Def(ids[i], 0.050f + i * 0.042f, 0.905f, 0.031f, false));
+        // right of KEMBALI (FEDS_TB at 490, 380 of 640 x 448 on Options and Language), clear of the value column
+        out.add(new Def(NAV_ENTER, 0.950f, 0.905f, 0.036f, false));
+    }
+
+    static final float ANDROID_DPAD_X = 0.155f, ANDROID_DPAD_Y = 0.790f;
+
+    static final String LEFT = "steer_left", RIGHT = "steer_right", BEHIND = "behind";
+    /*
+     * Phase 7G: which pad button each GTA Mobile action presses. The touch pad is an SDL virtual controller with no
+     * vendor id, so the game binds it with InitDefaultControlConfigJoyPad's generic table (ControllerConfig.cpp), the
+     * PS2 layout: window_sdl2.cpp's controllerButtons put SDL B (Circle) at DirectInput button 1 = PED_FIREWEAPON /
+     * VEHICLE_FIREWEAPON, A (Cross) at 2 = PED_SPRINT / VEHICLE_ACCELERATE, X (Square) at 3 = PED_JUMPING /
+     * VEHICLE_BRAKE, Y (Triangle) at 4 = VEHICLE_ENTER_EXIT; L1 7 = PED_ANSWER_PHONE, R1 8 = PED_LOCK_TARGET /
+     * VEHICLE_HANDBRAKE, L3 10 = PED_DUCK / VEHICLE_HORN, R3 11 = TOGGLE_SUBMISSIONS, L2/R2 5/6 = the weapon cycle.
+     * 7F's table had the four face buttons as an Xbox pad's (fire on Cross, enter on Circle): Enter fired the gun and
+     * Fire sprinted. The icons (ICONS) and their places (ARC) are unchanged; only the buttons under them are put right.
+     */
+    private static final String[][] ACTIONS = {
+            {CIRCLE, CROSS, SQUARE, R1, TRIANGLE, L3, L2, R2, L1},
+            {CROSS, SQUARE, R1, CIRCLE, TRIANGLE, L3, "radio", BEHIND, R3},
+            {CROSS, SQUARE, R1, L3, TRIANGLE},
+            {CROSS, SQUARE, CIRCLE, R3, TRIANGLE, L2, R2}
+    };
+    /** The action each context's enter / exit and phone buttons are (shown only when they can be used, Phase 7G). */
+    static final String MOBILE_ENTER = TRIANGLE, MOBILE_PHONE = L1;
+    private static final String[][] ICONS = {
+            {"melee", "sprint", "jump", "aim", "enter", "crouch", "weapon_prev", "weapon_next", "phone"},
+            {"gas", "brake", "handbrake", "fire", "enter", "horn", "radio", "behind", "submission"},
+            // v1.0.0 (v41): the bicycle's pedal (Cross, VEHICLE_ACCELERATE) has its own icon, not the running feet
+            {"pedal", "brake", "jump", "bell", "enter"},
+            {"throttle_up", "throttle_down", "fire", "gear", "enter", "yaw_left", "yaw_right"}
+    };
+    private static final float[][] ARC = {
+            {.913f,.70f,.071f}, {.81f,.84f,.062f}, {.705f,.80f,.052f},
+            {.917f,.495f,.055f}, {.816f,.565f,.053f}, {.605f,.856f,.043f},
+            {.614f,.432f,.042f}, {.703f,.432f,.042f}, {.803f,.383f,.04f}
+    };
+
+    /*
+     * Phase 7G: on foot the weapon arrows (L2 / R2) sit in a compact pair just under the weapon icon's HUD (top right)
+     * and the phone beside them, not in the middle of the playfield. The other contexts keep ARC's places.
+     */
+    private static final float[][] FOOT_ARC = {
+            {.765f, .352f, .032f}, {.845f, .352f, .032f}, {.700f, .420f, .040f}
+    };
+
+    private static float[] arc(int context, int i) {
+        return context == FOOT && i >= 6 && i - 6 < FOOT_ARC.length ? FOOT_ARC[i - 6] : ARC[i];
+    }
+
+    static String sprite(int context, String id, boolean armed) {
+        if (CAMERA.equals(id)) return "view";
+        if (context < ACTIONS.length)
+            for (int i = 0; i < ACTIONS[context].length; i++)
+                if (ACTIONS[context][i].equals(id))
+                    return context == FOOT && armed && CIRCLE.equals(id) ? "fire" : ICONS[context][i];
+        return id;
+    }
+
+    /** The action icon's name a GTA Mobile slot shows in a context, or null when the slot is not one of them. */
+    static String actionOf(int context, String id) {
+        if (context < 0 || context >= ACTIONS.length) return null;
+        for (int i = 0; i < ACTIONS[context].length; i++)
+            if (ACTIONS[context][i].equals(id)) return ICONS[context][i];
+        return null;
+    }
+
+    /** The pad slot a GTA Mobile action icon is on in a context, or null. */
+    static String slotOf(int context, String icon) {
+        if (context < 0 || context >= ACTIONS.length) return null;
+        for (int i = 0; i < ICONS[context].length; i++)
+            if (ICONS[context][i].equals(icon)) return ACTIONS[context][i];
+        return null;
+    }
+
+    /**
+     * Phase 7G: whether GTA Mobile shows a control now. On foot, Enter only with a vehicle in reach (the game's state
+     * bit 2048) and the phone only while it rings or a call is on (4096); in a vehicle Exit always shows. The editor
+     * (editing) shows both, so they can be placed. Classic PS Pad shows everything as before.
+     */
+    static boolean shown(boolean mobile, int context, String id, boolean nearVehicle, boolean phoneActive,
+                         boolean editing) {
+        if (!mobile || editing) return true;
+        if (context == FOOT && MOBILE_ENTER.equals(id)) return nearVehicle;
+        // Phase 7H: L1 always shows on foot: held it shows the stats (CPad::GetDisplayVitalStats) and it is half of
+        // skin_o.cs's L1+L2 / L1+R2; its face is the phone only while the phone is on (face below)
+        return true;
+    }
+
+    /** Phase 7H: what GTA Mobile's L1 on foot shows: "stats", or "phone" while it rings or a call is on; else null. */
+    static String l1Face(boolean mobile, int context, String id, boolean phoneActive) {
+        if (!mobile || context != FOOT || !MOBILE_PHONE.equals(id)) return null;
+        return phoneActive ? "phone" : "stats";
+    }
+
+    // Phase 7G: v2, as the face buttons under the GTA Mobile icons changed (a 7F override of "cross" was the fire
+    // button's place and would now move Sprint); Classic PS Pad's saved layout is kept
+    static String key(boolean mobile, int context) {
+        return mobile ? "layout.gta_mobile.v2." + context : "layout.classic_ps";
+    }
+
+    static boolean arrows(boolean mobile, int context, boolean buttons) {
+        return mobile && buttons && (context == VEHICLE || context == BIKE);
+    }
+
+    private static List<Def> defs(int context, boolean android, boolean mobile, boolean buttons) {
+        List<Def> out = new ArrayList<Def>();
+        switch (context) {
+            case FOOT:
+            case VEHICLE:
+            case BIKE:
+            case AIR:
+                if (!mobile) {
+                    psPad(out, android);
+                    break;
+                }
+                out.add(d(CAMERA, .455f, .08f, .036f));
+                out.add(d(PAUSE, .545f, .08f, .036f));
+                dock(out, android);
+                if (arrows(true, context, buttons)) {
+                    // Phase 7G: right of the 1.35x PC radar (0.188 of a 16:9 screen's width with its margin)
+                    out.add(d(LEFT, .245f, .787f, .064f));
+                    out.add(d(RIGHT, .351f, .787f, .064f));
+                } else out.add(d(STICK, android ? .216f : .296f, .713f, .133f));
+                for (int i = 0; i < ACTIONS[context].length; i++) {
+                    float[] at = arc(context, i);
+                    out.add(d(ACTIONS[context][i], at[0], at[1], at[2]));
+                }
+                break;
+            case DPAD:
+                psPad(out, android);
+                break;
+            case DYOM_CAM:
+                dyomCam(out, android);
+                break;
+            case CUTSCENE:
+                // the eye (hide even these) and SKIP (Cross, which CCutsceneMgr reads), where Cross sits
+                // Phase 7I: not the dock's top row, where it covered the help box's second and third lines (Busted /
+                // Wasted): HUD Android's bottom left (its radar is top left), PC HUD's left edge above its radar
+                out.add(new Def(EYE, android ? CUTSCENE_EYE_ANDROID[0] : CUTSCENE_EYE_PC[0],
+                        android ? CUTSCENE_EYE_ANDROID[1] : CUTSCENE_EYE_PC[1], DOCK_R, false));
+                // Phase 7H: SKIP in both styles; GTA Mobile's tap-anywhere skip is gone (a tap to look skipped the
+                // cutscene)
+                out.add(d(SKIP, 0.850f, 0.764f, 0.066f));
+                break;
+            case SETTINGS:
+                settings(out);
+                break;
+                // the pad's own D-pad is always there: no second one pops in
+            default:
+                break;
+        }
+        return out;
+    }
+
+    // ---- placing ----------------------------------------------------------------------------------------------------
+
+    /** The controls of one context, placed on a w x h screen; scale is the player's size setting (clamped). */
+    static List<Slot> layout(int context, float w, float h, float scale) {
+        return layout(context, w, h, scale, false);
+    }
+
+    /** The same, for the HUD style: android is the launcher's HUD Android (the radar top left). */
+    static List<Slot> layout(int context, float w, float h, float scale, boolean android) {
+        return layout(context, w, h, scale, android, false, false, "");
+    }
+
+    static List<Slot> layout(int context, float w, float h, float scale, boolean android,
+                             boolean mobile, boolean buttons, String csv) {
+        float s = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
+        float unit = Math.min(w, h);
+        List<Slot> out = new ArrayList<Slot>();
+        for (Def def : defs(context, android, mobile, buttons)) {
+            float k = def.scaled ? s : 1f;
+            out.add(new Slot(def.id, w * def.fx + def.ox * unit * k, h * def.fy + def.oy * unit * k,
+                    unit * def.fr * k));
+        }
+        // the D-pad's four keys around their centre, as far apart as their size needs
+        Slot up = find(out, DPAD_UP);
+        if (up != null) {
+            float offset = up.r * 1.55f;
+            for (Slot slot : out) {
+                if (slot.id.equals(DPAD_UP)) slot.y -= offset;
+                else if (slot.id.equals(DPAD_DOWN)) slot.y += offset;
+                else if (slot.id.equals(DPAD_LEFT)) slot.x -= offset;
+                else if (slot.id.equals(DPAD_RIGHT)) slot.x += offset;
+            }
+        }
+        // Compact settings navigation sits over the front end, where the radar is absent.
+        // Shift its cluster just clear of the reserved PC radar rectangle.
+        if (context == SETTINGS && !android)
+            for (Slot slot : out) if (!NAV_ENTER.equals(slot.id)) slot.x += .16f * w;
+        if (csv != null && !csv.isEmpty() && context <= AIR) {
+            for (String row : csv.split(";")) {
+                String[] fields = row.split(",");
+                if (fields.length != 4) continue;
+                Slot slot = find(out, fields[0]);
+                if (slot == null) continue;
+                try {
+                    float x = Float.parseFloat(fields[1]) * w, y = Float.parseFloat(fields[2]) * h;
+                    float factor = Float.parseFloat(fields[3]);
+                    if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(factor)) continue;
+                    resize(slot, factor);
+                    // v1.0.0 (v44): the stick floats under the thumb in the left half, so its slot (where it rests)
+                    // stays where it is placed: a position an older version saved (even on the right) is ignored
+                    if (movable(slot.id))
+                        move(slot, x, y, w, h);
+                } catch (NumberFormatException ignored) { }
+            }
+            for (Slot slot : out)
+                if (!valid(slot, out, w, h, android))
+                    return layout(context, w, h, scale, android, mobile, buttons, "");
+        }
+        return out;
+    }
+
+    /**
+     * v1.0.0: the slots of a w wide screen moved clear of a display cutout. Each side's cluster moves as a whole, so
+     * its own spacing stays: the slots left of the middle (the stick, the dock, the D-pad, L3) right by the left
+     * inset, the slots right of it left by the right inset, and the top centre pair (the camera and pause) by half
+     * the difference. No inset (both 0) changes nothing. The insets are capped at 10% of the width.
+     */
+    static void insetSlots(List<Slot> slots, float w, float leftPx, float rightPx) {
+        if (w <= 0f)
+            return;
+        float l = Math.max(0f, Math.min(leftPx, w * 0.10f));
+        float r = Math.max(0f, Math.min(rightPx, w * 0.10f));
+        if (l == 0f && r == 0f)
+            return;
+        for (Slot slot : slots) {
+            if (slot.id.equals(CAMERA) || slot.id.equals(PAUSE))
+                slot.x += (l - r) * 0.5f;
+            else if (slot.x < w * 0.5f)
+                slot.x += l;
+            else
+                slot.x -= r;
+        }
+    }
+
+    /** v1.0.0 (v44): whether the HUD editor may move a slot (the stick's isn't: only its size). */
+    static boolean movable(String id) {
+        return !STICK.equals(id);
+    }
+
+    static void resize(Slot slot, float factor) {
+        float base = slot.r / slot.factor;
+        slot.factor = Math.max(.75f, Math.min(1.5f, factor));
+        slot.r = base * slot.factor;
+    }
+
+    static void move(Slot slot, float x, float y, float w, float h) {
+        slot.x = Math.max(slot.r, Math.min(w - slot.r, x));
+        slot.y = Math.max(slot.r, Math.min(h - slot.r, y));
+    }
+
+    static boolean valid(Slot slot, List<Slot> slots, float w, float h, boolean android) {
+        if (slot.x < slot.r || slot.y < slot.r || slot.x > w - slot.r || slot.y > h - slot.r ||
+                zoneHit(slot.x, slot.y, slot.r, w, h, android) != null) return false;
+        for (Slot other : slots) if (other != slot && slot.overlaps(other)) return false;
+        return true;
+    }
+
+    static String csv(List<Slot> slots, float w, float h) {
+        StringBuilder data = new StringBuilder();
+        for (Slot slot : slots)
+            data.append(slot.id).append(',').append(slot.x/w).append(',').append(slot.y/h)
+                    .append(',').append(slot.factor).append(';');
+        return data.toString();
+    }
+
+    static float surface(float value, int overlayOrigin, int surfaceOrigin, int size) {
+        return (value + overlayOrigin - surfaceOrigin) / Math.max(1, size);
+    }
+
+    /**
+     * Phase 7E: whether a dock control is shown: CLEO needs the mod toolbar's host, the keyboard needs the toolbar and
+     * the launcher's "Tombol Keyboard / DYOM" switch. Every other control is always shown.
+     */
+    static boolean dockShown(String id, boolean toolbarHost, boolean toolbar, boolean keyboardButton) {
+        if (id.equals(CLEO))
+            return toolbarHost;
+        if (id.equals(KEYBOARD))
+            return toolbar && keyboardButton;
+        return true;
+    }
+
+    static Slot find(List<Slot> slots, String id) {
+        for (Slot slot : slots) {
+            if (slot.id.equals(id))
+                return slot;
+        }
+        return null;
+    }
+
+    /** The safe zone a control at this place would cover, or null. */
+    static Zone zoneHit(float x, float y, float r, float w, float h) {
+        return zoneHit(x, y, r, w, h, false);
+    }
+
+    static Zone zoneHit(float x, float y, float r, float w, float h, boolean android) {
+        for (Zone zone : zones(android, w, h)) {
+            if (zone.touches(x, y, r, w, h))
+                return zone;
+        }
+        return null;
+    }
+
+    private HudLayoutManager() {
+    }
+}

@@ -991,6 +991,12 @@ CRealTimeShadowManager::~CRealTimeShadowManager()
 {
 }
 
+#if defined(PLATFORM_LINUX)
+// v1.0.0 (v43): the quality the pool was made with (-1: none), so a live LOW <-> HIGH from the in-game PENGATURAN LAUNCHER
+// rebuilds it with the other blur passes and resample size (Update)
+static int sInitQuality = -1;
+
+#endif
 void CRealTimeShadowManager::Init()
 {
     if (m_initialised)
@@ -999,6 +1005,12 @@ void CRealTimeShadowManager::Init()
     // the launcher's Shadows setting: low resamples to 32 x 32 with one blur pass; high is PC's 64 x 64 and four.
     // The shadow camera itself stays 128 x 128 either way, so the silhouette keeps its edges.
     int quality = PortShadowQuality();
+#if defined(PLATFORM_LINUX)
+    // Phase 7H: Shadows off makes no shadow cameras at all (16 x two cameras' rasters, and the blur's): the manager
+    // stays uninitialised, which GetRealTimeShadow, ReturnRealTimeShadow, Exit and Update (below) all check
+    if (quality == 0)
+        return;
+#endif
     int blurPasses = quality == 1 ? 1 : REALTIME_SHADOW_BLUR_PASSES;
     int resampleRes = quality == 1 ? 5 : REALTIME_SHADOW_RESAMPLE_RES;
 
@@ -1013,6 +1025,9 @@ void CRealTimeShadowManager::Init()
 
     m_IPCameraGradient.MakeGradientRaster();
     m_initialised = true;
+#if defined(PLATFORM_LINUX)
+    sInitQuality = quality;
+#endif
 }
 
 void CRealTimeShadowManager::Exit()
@@ -1029,10 +1044,45 @@ void CRealTimeShadowManager::Exit()
         m_IPCameraGradient.Destroy();
         m_initialised = false;
     }
+#if defined(PLATFORM_LINUX)
+    sInitQuality = -1;
+#endif
 }
 
 void CRealTimeShadowManager::Update()
 {
+#if defined(PLATFORM_LINUX)
+    // v1.0.0 (v43): the in-game Bayangan applies live. Here, on the game's thread, before this frame stores a shadow
+    {
+        const int liveQuality = PortShadowQuality();
+        static int sLastQuality = -1;
+        // the stored shadows are emptied only by RenderStoredShadows, which OFF skips: entries left from the frame
+        // of a change may point into the pool rebuilt below. One frame without the stored shadows, then all is new
+        if (sLastQuality >= 0 && liveQuality != sLastQuality)
+            CShadows::ShadowsStoredToBeRendered = 0;
+        sLastQuality = liveQuality;
+
+        if (liveQuality > 0 && !m_initialised)
+        {
+            // started with OFF (no pool), now LOW or HIGH
+            Init();
+        }
+        else if (m_initialised && liveQuality > 0 && sInitQuality > 0 && liveQuality != sInitQuality)
+        {
+            // LOW <-> HIGH: every caster lets go of its shadow first (no CPhysical keeps a pointer into the old pool)
+            for (int32 i = 0; i < MAX_NUM_REALTIME_SHADOWS; i++)
+            {
+                if (m_pRealTimeShadows[i] && m_pRealTimeShadows[i]->m_pPhysical != NULL)
+                    ReturnRealTimeShadow(m_pRealTimeShadows[i]);
+            }
+            Exit();
+            Init();
+        }
+    }
+    // OFF with a pool: the loop below fades out and returns what the pool still has (DoShadowThisFrame hands out none)
+    if (!m_initialised)  // Phase 7H: Shadows off (Init made no pool)
+        return;
+#endif
     if (m_initialised && m_needReinit)
     {
         ReInit();

@@ -18,6 +18,8 @@
 
 #include "../glue/custompipes.h"
 
+extern "C" bool PortPerfReflections();  // port/linux/platform/perf_tuning.cpp
+
 
 // name ours, not the original's (unconfirmed): a material's slot in the specular map plugin (the env map plugin's
 // ENVMAPPIPEDATAPTRPTR is CustomCarEnvMapPipeline.h's)
@@ -265,6 +267,10 @@ void CCustomCarEnvMapPipeline::CustomPipeRenderCB(RwResEntry *repEntry, void *ob
         if (bScorched)
             bSpecMap = false;
 #endif
+        // Phase 7D: the launcher's Reflections switch off (KENTANG): the paint's environment maps and specular
+        // highlight go, a second texture fetch and the specular light's maths in every car pixel
+        if (!PortPerfReflections())
+            bEnvMap1 = bEnvMap2 = bSpecMap = false;
 
         if (bSpecMap && lighting)
         {

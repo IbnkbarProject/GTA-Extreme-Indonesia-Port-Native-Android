@@ -2,6 +2,9 @@
 #pragma once
 
 #include "../Core/dma.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/gtaind_mods.h"
+#endif
 
 class CPed;
 class CSprite2d;
@@ -166,9 +169,16 @@ typedef enum
 // HUD_SUBTITLE_Y, shrunk and moved right while the vital stats are shown
 #define HUD_SUBTITLE_CUTSCENE_MARGIN 60.0f  // real name unknown
 #define HUD_SUBTITLE_CUTSCENE_Y 80.0f  // real name unknown
+#if defined(PLATFORM_LINUX)
+// times the widescreen fix's SubtitlesScale
+#define HUD_SUBTITLE_CUTSCENE_SCALE_Y (1.2f * PortSubtitleScale())
+#define HUD_SUBTITLE_SCALE_X (0.58f * PortSubtitleScale())
+#define HUD_SUBTITLE_SCALE_Y (1.22f * PortSubtitleScale())
+#else
 #define HUD_SUBTITLE_CUTSCENE_SCALE_Y 1.2f  // real name unknown
 #define HUD_SUBTITLE_SCALE_X 0.58f  // real name unknown
 #define HUD_SUBTITLE_SCALE_Y 1.22f  // real name unknown
+#endif
 #define HUD_SUBTITLE_Y 105.0f  // real name unknown
 #define HUD_SUBTITLE_LEFT 140.0f  // real name unknown
 #define HUD_SUBTITLE_RIGHT_MARGIN 20.0f  // real name unknown

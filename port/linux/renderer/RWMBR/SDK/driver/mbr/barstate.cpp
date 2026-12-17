@@ -346,6 +346,45 @@ void _rwGLHandleBlend(RwRaster *raster)
     HandleAlphaTest();
 }
 
+// Phase 7I: the wrap of each axis from its own address mode (D3D9 sets D3DSAMP_ADDRESSU and _ADDRESSV apart,
+// d3d9rendst.c's RwD3D9SetTexture). Android's took U's for both
+static RQWrapMode WrapOfAddress(RwTextureAddressMode mode)
+{
+    return mode == rwTEXTUREADDRESSCLAMP ? WM_Clamp : WM_Repeat;
+}
+
+// Phase 7I: puts the unit's address modes on the texture bound to it. A GL texture keeps its wrap, so a mode set
+// after the bind (or a bind of the raster already there) still reaches it; RQTexture::SetWrap queues nothing when
+// the wrap is unchanged
+static void ApplyBoundTextureWrap()
+{
+    RwRaster *texRaster = RenderState.texRaster[RenderState.activeTexUnit];
+    if (texRaster == NULL)
+        return;
+    _rwGlRasterExt *rasExt = RASTEREXTFROMRASTER(texRaster);
+    if (rasExt->tex)
+        rasExt->tex->SetWrap(WrapOfAddress(RenderState.texAddressModeU[RenderState.activeTexUnit]),
+                             WrapOfAddress(RenderState.texAddressModeV[RenderState.activeTexUnit]));
+}
+
+// Phase 7I: the material texture's own addressing, set before its raster is bound (D3D9 takes it from the texture on
+// every RwD3D9SetTexture). Without it a clamp left by a 2D effect (the moon, the water drops) clamped every building
+// and road texture drawn after it, flattening tiled UVs outside [0, 1] to their edge texels
+void _rwOpenGLSetTextureAddressing(const RwTexture *texture)
+{
+    RwTextureAddressMode u = RwTextureGetAddressingU(texture);
+    RwTextureAddressMode v = RwTextureGetAddressingV(texture);
+    if (u == rwTEXTUREADDRESSNATEXTUREADDRESS)
+        u = rwTEXTUREADDRESSWRAP;
+    if (v == rwTEXTUREADDRESSNATEXTUREADDRESS)
+        v = rwTEXTUREADDRESSWRAP;
+    RenderState.texAddressModeU[RenderState.activeTexUnit] = u;
+    RenderState.texAddressModeV[RenderState.activeTexUnit] = v;
+    // set before the bind, which applies them to a new raster; a raster already bound is the one case the bind skips
+    if (RenderState.texRaster[RenderState.activeTexUnit] == RwTextureGetRaster(texture))
+        ApplyBoundTextureWrap();
+}
+
 RwBool _rwOpenGLSetRenderStateNoExtras(RwRenderState state, void *param)
 {
     if (state == rwRENDERSTATETEXTURERASTER)
@@ -373,12 +412,9 @@ RwBool _rwOpenGLSetRenderStateNoExtras(RwRenderState state, void *param)
                 {
                     // PC: no texture database to tell a texture is in use (RwRaster::dbEntry)
 
-                    RQWrapMode mode = (RenderState.texAddressModeU[RenderState.activeTexUnit] == rwTEXTUREADDRESSCLAMP)
-                                          ? WM_Clamp
-                                          : WM_Repeat;
-
                     rasExt->tex->Select(0);
-                    rasExt->tex->SetWrap(mode, mode);
+                    rasExt->tex->SetWrap(WrapOfAddress(RenderState.texAddressModeU[RenderState.activeTexUnit]),
+                                         WrapOfAddress(RenderState.texAddressModeV[RenderState.activeTexUnit]));
                 }
 
                 HandleTextureEnhancements(texRaster);
@@ -461,8 +497,20 @@ RwBool _rwOpenGLSetRenderState(RwRenderState state, void *param)
 
         RenderState.texAddressModeU[RenderState.activeTexUnit] = addressMode;
         RenderState.texAddressModeV[RenderState.activeTexUnit] = addressMode;
+        ApplyBoundTextureWrap();  // Phase 7I
         break;
     }
+
+    // Phase 7I: D3D9's per-axis states (d3d9rendst.c), which RWMBR refused
+    case rwRENDERSTATETEXTUREADDRESSU:
+        RenderState.texAddressModeU[RenderState.activeTexUnit] = (RwTextureAddressMode)(RwInt32)(u_native)param;
+        ApplyBoundTextureWrap();
+        break;
+
+    case rwRENDERSTATETEXTUREADDRESSV:
+        RenderState.texAddressModeV[RenderState.activeTexUnit] = (RwTextureAddressMode)(RwInt32)(u_native)param;
+        ApplyBoundTextureWrap();
+        break;
 
     case rwRENDERSTATETEXTURERASTER:
     {
@@ -489,12 +537,9 @@ RwBool _rwOpenGLSetRenderState(RwRenderState state, void *param)
                 {
                     // PC: no texture database to tell a texture is in use (RwRaster::dbEntry)
 
-                    RQWrapMode mode = (RenderState.texAddressModeU[RenderState.activeTexUnit] == rwTEXTUREADDRESSCLAMP)
-                                          ? WM_Clamp
-                                          : WM_Repeat;
-
                     rasExt->tex->Select(0);
-                    rasExt->tex->SetWrap(mode, mode);
+                    rasExt->tex->SetWrap(WrapOfAddress(RenderState.texAddressModeU[RenderState.activeTexUnit]),
+                                         WrapOfAddress(RenderState.texAddressModeV[RenderState.activeTexUnit]));
                 }
 
                 HandleTextureEnhancements(texRaster);
@@ -797,6 +842,14 @@ RwBool _rwOpenGLGetRenderState(RwRenderState state, void *param)
         }
         break;
 
+    case rwRENDERSTATETEXTUREADDRESSU:  // Phase 7I
+        *(RwTextureAddressMode *)param = RenderState.texAddressModeU[RenderState.activeTexUnit];
+        break;
+
+    case rwRENDERSTATETEXTUREADDRESSV:  // Phase 7I
+        *(RwTextureAddressMode *)param = RenderState.texAddressModeV[RenderState.activeTexUnit];
+        break;
+
     case rwRENDERSTATETEXTURERASTER:
         *(RwRaster **)param = RenderState.texRaster[RenderState.activeTexUnit];
         break;
@@ -993,3 +1046,46 @@ RwUInt32 RwOpenGLGetStencilClear()
 {
     return RenderState.stencilClearVal;
 }
+
+// Phase 7D: the depth and blend states as RenderWare's cache has them, sent to GL again whatever the caches think.
+// RenderWare's cache (RenderState), the emulator's (emu_InternalBlendEnabled, EMUFLAG_DEPTHTEST) and GL can part:
+// a blit or a resolve that queues rqEnableDepthWrite, rqEnableBlend or rqEnableDepthRead itself (basprigl.cpp's
+// textured quad, EmuRenderTarget.cpp) leaves a cache holding the old value, and the next RwRenderStateSet of that
+// value is then a no-op: depth writes stay off, or blending stays on, for everything drawn after. CRenderer's fading
+// list (vehicles, poles, bDrawLast trees: textures whose alpha is a mask, drawn blended or sorted) is where that
+// shows; buildings, opaque DXT1 drawn first, look the same either way. Called before that list (Renderer.cpp)
+void _rwOpenGLResyncRenderState()
+{
+    EMU_QUEUE1(rqEnableDepthWrite, unsigned int, (RenderState.depthWriteOn && !textureForceZOff) ? 1 : 0);
+    // RenderWare's depth test is the depth function (rwRENDERSTATEZTESTENABLE): GL's own test stays on
+    emu_glEnable(GL_DEPTH_TEST);
+    EMU_QUEUE1(rqDepthFunc, unsigned int, RenderState.depthTestOn ? RDF_LEqual : RDF_Always);
+
+    const bool blend = RenderState.alphaBlendingOn || RenderState.lastTextureHadAlpha;
+    emu_InternalBlendEnabled = !blend;  // forces the queue below
+    if (blend)
+    {
+        emu_InternalEnableBlend();
+        curEmulatorStateFlags |= EMUFLAG_BLEND;
+    }
+    else
+    {
+        emu_InternalDisableBlend();
+        curEmulatorStateFlags &= ~EMUFLAG_BLEND;
+    }
+    EMU_QUEUE2(rqBlendFunc, unsigned int, SrcBlendModes[RenderState.srcBlend], unsigned int,
+               DstBlendModes[RenderState.destBlend]);
+
+    // Phase v44: the stencil test off as the cache has it (it's on only between a pass's own
+    // rwRENDERSTATESTENCILENABLE calls, PC's stencil shadows, which this leaves alone). The scissor and the colour mask
+    // need nothing: no queued command changes them (emu_glScissor is empty, nothing sends rqTargetScissor, and
+    // rwmbr_gl.cpp's gamma pass puts both back itself)
+    if (!RenderState.stencilOn)
+    {
+        EMU_QUEUE1(rqEnableStencil, unsigned int, 0);  // braces: the macro is several statements
+    }
+}
+
+// registered with perf_tuning.cpp's PortRenderResyncState, so the game's code needs no RWMBR header
+extern "C" void PortRegisterRenderResync(void (*fn)());
+static const int resyncRegistered = (PortRegisterRenderResync(&_rwOpenGLResyncRenderState), 1);

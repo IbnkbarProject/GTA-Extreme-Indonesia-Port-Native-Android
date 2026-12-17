@@ -99,9 +99,15 @@ CTask *CTaskComplexPartner::CreateNextSubTask(CPed *pPed)
                 {
                     int32 newDir = CGeneral::GetNodeHeadingFromVector(-pPed->GetForward().x, -pPed->GetForward().y);
                     CTaskComplexWanderStandard *pTaskWander = new CTaskComplexWanderStandard(PEDMOVE_WALK, newDir);
+#if defined(PLATFORM_LINUX)
+                    if (pTaskWander) {  // v1.0.0: a full pool gives NULL (operator new is throw())
+#endif
                     pTaskWander->SetNextScanTime(CTimer::GetTimeInMilliseconds() +
                                                  CTaskComplexWanderStandard::ms_iScanFreeTime);
                     pPed->GetPedIntelligence()->AddTaskDefault(pTaskWander, false);
+#if defined(PLATFORM_LINUX)
+                    }
+#endif
                 }
                 m_state = PS_DOING_PARTNER_SEQ;
             }
@@ -746,6 +752,10 @@ CTaskComplexChat::~CTaskComplexChat()
 CTask *CTaskComplexChat::Clone() const
 {
     CTaskComplexChat *pTask = new CTaskComplexChat(m_isChatter, m_pPartner, m_stage, m_GlobalSpeechContext);
+#if defined(PLATFORM_LINUX)
+    if (!pTask)  // v1.0.0: a full pool gives NULL (operator new is throw())
+        return NULL;
+#endif
     pTask->m_taskFinished = m_taskFinished;
     return pTask;
 }

@@ -1,14 +1,16 @@
 #!/bin/sh
-# Fetch and build OpenAL Soft for Android (arm64-v8a), statically.
+# Fetch and build OpenAL Soft for Android (arm64-v8a and, Phase 7E, armeabi-v7a), statically.
 #
 # The port's audio device (port/linux/audio/dsound_openal.cpp) is DirectSound on
 # OpenAL Soft: a secondary buffer is an OpenAL source playing a callback buffer
 # (AL_SOFT_callback_buffer, OpenAL Soft 1.21 or later), and EAX's reverb is
 # OpenAL's EFX. Android has no OpenAL, so this builds it for the NDK's OpenSL ES
-# backend and leaves a static libopenal.a and its headers in
-# third_party/openal for the app's CMake to link into libmain.so.
+# backend and leaves a static libopenal.a per ABI (third_party/openal/<abi>/lib)
+# and the headers (third_party/openal/include) for the app's CMake to link into
+# libmain.so. OPENAL_ABIS picks the ABIs (default: both).
 #
-# Re-run after changing the version; an existing build is left alone.
+# Re-run after changing the version; an existing build is left alone. A 7D-era
+# third_party/openal/lib/libopenal.a (arm64 only) is moved to arm64-v8a/lib.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -17,9 +19,19 @@ VERSION="${OPENAL_VERSION:-1.23.1}"
 SHA256="${OPENAL_SHA256:-796f4b89134c4e57270b7f0d755f0fa3435b90da437b745160a49bd41c845b21}"
 DEST="third_party/openal"
 BUILD="third_party/openal-build"
+ABIS="${OPENAL_ABIS:-arm64-v8a armeabi-v7a}"
 
-if [ -f "$DEST/lib/libopenal.a" ] && [ -f "$DEST/include/AL/al.h" ]; then
-    echo "OpenAL Soft ready at $DEST"
+if [ -f "$DEST/lib/libopenal.a" ] && [ ! -f "$DEST/arm64-v8a/lib/libopenal.a" ]; then
+    mkdir -p "$DEST/arm64-v8a/lib"
+    mv "$DEST/lib/libopenal.a" "$DEST/arm64-v8a/lib/"
+    rmdir "$DEST/lib" 2>/dev/null || true
+fi
+MISSING=""
+for ABI in $ABIS; do
+    [ -f "$DEST/$ABI/lib/libopenal.a" ] || MISSING="$MISSING $ABI"
+done
+if [ -z "$MISSING" ] && [ -f "$DEST/include/AL/al.h" ]; then
+    echo "OpenAL Soft ready at $DEST ($ABIS)"
     exit 0
 fi
 
@@ -55,11 +67,18 @@ tarfile.open(fileobj=io.BytesIO(data)).extractall(sys.argv[2])
 PY
 fi
 
-echo "building OpenAL Soft $VERSION for arm64-v8a (OpenSL ES) ..."
+# Ninja when there is one (the SDK's CMake has it): the NDK toolchain needs a Makefile or Ninja generator
+GENERATOR=""
+if command -v ninja >/dev/null 2>&1; then
+    GENERATOR="-GNinja"
+fi
+
+for ABI in ${MISSING:-$ABIS}; do
+echo "building OpenAL Soft $VERSION for $ABI (OpenSL ES) ..."
 rm -rf "$BUILD"
-cmake -S "$TMP/openal-soft-$VERSION" -B "$BUILD" \
+cmake $GENERATOR -S "$TMP/openal-soft-$VERSION" -B "$BUILD" \
     -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-    -DANDROID_ABI=arm64-v8a \
+    -DANDROID_ABI=$ABI \
     -DANDROID_PLATFORM=android-24 \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
@@ -81,9 +100,10 @@ cmake -S "$TMP/openal-soft-$VERSION" -B "$BUILD" \
     -DALSOFT_BACKEND_SDL2=OFF
 cmake --build "$BUILD" -j 2
 
-mkdir -p "$DEST/lib" "$DEST/include"
-cp "$BUILD/libopenal.a" "$DEST/lib/"
+mkdir -p "$DEST/$ABI/lib" "$DEST/include"
+cp "$BUILD/libopenal.a" "$DEST/$ABI/lib/"
 cp -R "$TMP/openal-soft-$VERSION/include/AL" "$DEST/include/"
 rm -rf "$BUILD"
+done
 
-echo "OpenAL Soft ready at $DEST"
+echo "OpenAL Soft ready at $DEST ($ABIS)"

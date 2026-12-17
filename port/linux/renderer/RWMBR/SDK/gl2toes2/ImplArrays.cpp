@@ -212,9 +212,12 @@ void SharedGPUResource::Construct()
         curArray = curArray->nextGPUArray;
     }
 
-    // each array's vertices 16-byte aligned, the index count rounded up to an even one; filled from the end
-    char *vertexToCreate = (char *)malloc(totalVertexDataSize);
-    GLushort *indexToCreate = (GLushort *)malloc((totalIndexCount + (totalIndexCount & 1)) * 2);
+    // each array's vertices 16-byte aligned, the index count rounded up to an even one; filled from the end.
+    // Phase v44: a resource with no vertices or no indices (an unindexed mesh, or a group whose arrays were all
+    // deleted before it was built) mallocs nothing for them and uploads nothing to that buffer
+    char *vertexToCreate = totalVertexDataSize > 0 ? (char *)malloc(totalVertexDataSize) : NULL;
+    GLushort *indexToCreate =
+        totalIndexCount > 0 ? (GLushort *)malloc((totalIndexCount + (totalIndexCount & 1)) * 2) : NULL;
 
     int curVertexSize = totalVertexDataSize;
     int curIndexSize = totalIndexCount;
@@ -223,7 +226,7 @@ void SharedGPUResource::Construct()
     {
         curIndexSize -= curArray->indexCount;
 
-        if (curArray->vertexCount)
+        if (curArray->vertexCount && vertexToCreate)
         {
             curVertexSize -= (curArray->vertexBuffSize + 15) & ~15;
             memcpy(vertexToCreate + curVertexSize, curArray->vertexPtr, curArray->vertexBuffSize);
@@ -232,7 +235,7 @@ void SharedGPUResource::Construct()
                 curArray->desc.attributes[i].offset += curVertexSize;
         }
 
-        if (curArray->indexPtr)
+        if (curArray->indexPtr && indexToCreate)
         {
             memcpy(indexToCreate + curIndexSize, curArray->indexPtr, curArray->indexCount * 2);
             curArray->indexGPUOffset = curIndexSize * 2;
@@ -263,8 +266,10 @@ void SharedGPUResource::Construct()
         curArray = curArray->nextGPUArray;
     }
 
-    indexGPU->Update(indexToCreate, totalIndexCount * sizeof(GLushort));
-    vertexGPU->Update(vertexToCreate, totalVertexDataSize);
+    if (indexToCreate)
+        indexGPU->Update(indexToCreate, totalIndexCount * sizeof(GLushort));
+    if (vertexToCreate)
+        vertexGPU->Update(vertexToCreate, totalVertexDataSize);
 
     free(vertexToCreate);
     free(indexToCreate);
@@ -392,6 +397,19 @@ void emu_ArraysShareResource(GLboolean start)
     }
 }
 
+// Phase v44: ends a share that _rxOpenGLInstance/_rxOpenGLReinstance (openglpipe.cpp) started for one model's mesh
+// splits: what was gathered is built now, however small (emu_ArraysShareResource(GL_FALSE) leaves a group under 16 KB
+// pending for the next one), so the model's arrays have their GPU buffers before anything draws them
+void emu_ArraysEndShareResource()
+{
+    sharingGPUResource = GL_FALSE;
+    if (curGPUResource && curGPUResource->firstArray)
+    {
+        curGPUResource->Construct();
+        curGPUResource = NULL;
+    }
+}
+
 GLboolean emu_ArraysGetShareResource()
 {
     return sharingGPUResource;
@@ -504,6 +522,13 @@ ArrayState::~ArrayState()
                     curGPUResource->firstArray = nextGPUArray;
                 else
                     lastArray->nextGPUArray = nextGPUArray;
+                // Phase v44: an array deleted before its group was built (a failed instance frees its arrays while
+                // the share is on) gives back the reference it took, or the group's buffers were never freed; the
+                // last one frees the group
+                SharedGPUResource *pending = curGPUResource;
+                if (pending->referenceCount == 1)
+                    curGPUResource = NULL;
+                pending->DecRefCount();
             }
         }
     }

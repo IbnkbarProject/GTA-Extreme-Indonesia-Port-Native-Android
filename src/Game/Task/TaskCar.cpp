@@ -1458,6 +1458,10 @@ CTask *CTaskComplexEnterCarAsDriverTimed::CreateFirstSubTask(CPed *pPed)
     if (m_iTime >= 0)
         m_timer.Set(CTimer::GetTimeInMilliseconds(), m_iTime);
     CTaskComplexEnterCarAsDriver *p = new CTaskComplexEnterCarAsDriver(m_pTargetVehicle);
+#if defined(PLATFORM_LINUX)
+    if (!p)  // v1.0.0: a full pool gives NULL (operator new is throw())
+        return NULL;
+#endif
     p->SetMoveState(m_iMoveState);
     return p;
 }
@@ -1471,6 +1475,10 @@ CTask *CTaskComplexEnterCarAsDriverTimed::ControlSubTask(CPed *pPed)
         !pPed->m_nPedFlags.bInVehicle && m_pTargetVehicle->pDriver == NULL)
     {
         CTaskSimpleCarSetPedInAsDriver *p = new CTaskSimpleCarSetPedInAsDriver(m_pTargetVehicle, NULL);
+#if defined(PLATFORM_LINUX)
+        if (!p)  // v1.0.0: a full pool gives NULL (operator new is throw())
+            return NULL;
+#endif
         p->SetIsWarpingPedIntoCar();
         return p;
     }

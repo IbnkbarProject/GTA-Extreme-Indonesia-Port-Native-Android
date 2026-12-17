@@ -34,6 +34,14 @@ enum CarZoomLevel
     ZOOM_FIVE,
 };
 
+#if defined(PLATFORM_LINUX)
+// driverview.asi's seventh car zoom, after the cinematic one: a first person view from the driver's head
+#define PORT_ZOOM_DRIVER 6
+#define PORT_ZOOM_IS_FIRST_PERSON(zoom) ((zoom) == ZOOM_ZERO || (zoom) == PORT_ZOOM_DRIVER)
+// the driver view is what is on screen: in the car, first person and not looking to a side or back
+bool PortDriverViewActive();
+#endif
+
 // SetZoomValueCamStringScript's ZoomVal: the DWARF's anonymous enum (camera.h:48)
 enum
 {

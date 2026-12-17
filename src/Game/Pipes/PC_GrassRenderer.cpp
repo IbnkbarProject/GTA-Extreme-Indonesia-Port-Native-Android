@@ -106,6 +106,11 @@ static void SetMaterialColourAndTexture(RpAtomic *pAtomic, RwRGBA color, RwTextu
 // Android's body. The alpha is an if/else, as libGTASA's rows have it (the test at 291, the fade at 297; Android stores
 // srcAlpha first and then overwrites it, reported as gtasa-android-matching#2423). The history is in the journals,
 // 2026-11-07 to 2026-11-18, and the symptoms they cite.
+#if defined(PLATFORM_LINUX)
+extern "C" void PortPerfGrassBudget(float *, float *, int *);
+static int grassDraws;
+void PortResetGrassCount() { grassDraws = 0; }
+#endif
 RwBool CGrassRenderer::DrawTriPlants(PPTriPlant *triPlants, RwInt32 numTriPlants, RpAtomic **plantModelsTab,
                                      RwMatrix *pLTM)
 {
@@ -116,6 +121,12 @@ RwBool CGrassRenderer::DrawTriPlants(PPTriPlant *triPlants, RwInt32 numTriPlants
     // Android's file the header's `TriIdx++` keeps its `++` column and a single step at the end of the body its own
     // line; only two steps, merged into one, take the keyword's column (a step-less `for` gives the same rows). On PC
     // the two steps keep the three induction pointers apart, as the original's; Android's `for` merges them
+#if defined(PLATFORM_LINUX)
+    float distanceScale, density;
+    int budget;
+    PortPerfGrassBudget(&distanceScale, &density, &budget);
+    const CVector forward = TheCamera.m_cameraMatrix.GetForward();
+#endif
     TriIdx = 0;
     while (TriIdx < numTriPlants)
     {
@@ -125,6 +136,17 @@ RwBool CGrassRenderer::DrawTriPlants(PPTriPlant *triPlants, RwInt32 numTriPlants
         const CVector *v2 = &pCurrTriPlant->V2;
         const CVector *v3 = &pCurrTriPlant->V3;
 
+#if defined(PLATFORM_LINUX)
+        if (grassDraws >= budget) break;
+        // A triangle crosses the camera plane if even one vertex is in front.
+        if (DotProduct(*v1 - m_vecCameraPos, forward) < 0 &&
+            DotProduct(*v2 - m_vecCameraPos, forward) < 0 &&
+            DotProduct(*v3 - m_vecCameraPos, forward) < 0)
+        {
+            TriIdx++;
+            continue;
+        }
+#endif
         CVector diff = pCurrTriPlant->center - m_vecCameraPos;
         const float dist = diff.Magnitude();
 
@@ -138,6 +160,9 @@ RwBool CGrassRenderer::DrawTriPlants(PPTriPlant *triPlants, RwInt32 numTriPlants
             farDist = m_farDist * 0.5f;
         }
 
+#if defined(PLATFORM_LINUX)
+        farDist *= distanceScale;
+#endif
         const float farFadeLimit = farDist + GRASS_FAR_FADE_DIST;
 
         if (dist > farFadeLimit)
@@ -176,8 +201,13 @@ RwBool CGrassRenderer::DrawTriPlants(PPTriPlant *triPlants, RwInt32 numTriPlants
 
         SetMaterialColourAndTexture(pAtomic, PCcolour, pCurrTriPlant->texture_ptr);
 
+#if defined(PLATFORM_LINUX)
+        const int32 count = (int32)(pCurrTriPlant->num_plants * density + 0.5f);
+        for (int32 i = 0; i < count && grassDraws < budget; i++)
+#else
         const int32 count = pCurrTriPlant->num_plants;
         for (int32 i = 0; i < count; i++)
+#endif
         {
             const float s = CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
             const float t = CGeneral::GetRandomNumberInRange(0.0f, 1.0f);
@@ -218,6 +248,9 @@ RwBool CGrassRenderer::DrawTriPlants(PPTriPlant *triPlants, RwInt32 numTriPlants
 
             RwMatrixUpdate(pRwMatrix);
 
+#if defined(PLATFORM_LINUX)
+            grassDraws++;
+#endif
             RpAtomicRender(pAtomic);
         }
         TriIdx++;

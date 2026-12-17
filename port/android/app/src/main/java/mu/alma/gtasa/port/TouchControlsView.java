@@ -1,15 +1,12 @@
 package mu.alma.gtasa.port;
 
-import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.text.InputType;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -18,35 +15,34 @@ import android.widget.EditText;
 import org.libsdl.app.SDLActivity;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
- * The on-screen PlayStation pad, drawn over SDL's surface.
+ * The on-screen controls, drawn over SDL’s surface. GTA Mobile uses cached context icons and Classic PS
+ * uses the original PlayStation layout from HudLayoutManager with the stick, D-pad, L1/L2/L3
+ * on the left, △ ○ × □ and R1/R2/R3 on the right, Camera and Pause at the top, the mod dock down the left edge.
  *
- * The port attaches a virtual SDL game controller at start ("Phone Controls"), so GTA San
- * Andreas runs in its console (joypad) mode even with no controller in the phone. This view
- * feeds that controller:
+ * The port attaches a virtual SDL game controller at start ("Phone Controls"), independently of the camera
+ * input method. Every button here presses what the game's joypad configuration binds (ControllerConfig.cpp's
+ * InitDefaultControlConfigJoyPad): Cross fires and skips a cutscene, Square sprints and accelerates, Triangle jumps
+ * and brakes, Circle enters and exits, R1 aims and pulls the handbrake, L1 answers the phone, L2/R2 cycle weapons and
+ * look (yaw an aircraft) left and right, both together look behind in a vehicle, L3 ducks and honks (rings a bicycle's
+ * bell), R3 looks behind on foot and works an aircraft's landing gear, Select changes the camera, Start pauses.
  *
- *  - the left stick is the pad's left stick (analog movement; the value is scaled by where
- *    the thumb is, so a small push walks and a full push sprints),
- *  - the right stick is the pad's right stick: the camera turns while it is held off centre,
- *    exactly as on a PlayStation,
- *  - the face buttons are the PlayStation diamond: Triangle (jump / handbrake), Circle
- *    (enter / exit a vehicle), Cross (fire / accelerate) and Square (sprint / brake),
- *  - L1/R1 and L2/R2 sit where a DualShock's shoulders do: L2/R2 cycle weapons on foot and
- *    look left/right in a vehicle, R1 aims or pulls the handbrake, L1 answers the phone or
- *    fires the alternate weapon,
- *  - Start pauses, Select changes the camera, L3 ducks or sounds the horn, R3 looks behind.
+ *  - The left thumb's stick floats: it appears where the thumb lands in its half of the screen, clear of the
+ *    minimap. The other half is the camera: a drag turns it as a mouse would.
+ *  - A dock down the left edge holds what GTA Extreme Indonesia adds: the eye (hide everything but itself), the CLEO
+ *    menu, the cheat menu and the keyboard panel (with an amber dot while a DYOM mission pack runs). There is no skin
+ *    key: the L1+L2 and L1+R2 shoulders open skin_o's wardrobe as on a real pad.
+ *  - The D-pad is always there; a script's menu or a conversation reads it (and its keyboard arrows).
+ *  - The game's menus are touched directly; a settings screen also gets a small arrow cluster and ENTER, which step
+ *    an option and confirm it (Resolution's). No other menu screen shows anything.
+ *  - With a physical gamepad (GamepadMonitor) the controls can hide themselves; a tap brings them back.
  *
- * The game's own Controller Setup menu therefore works, and the pad changes only its labels
- * between foot and vehicle. In a menu the overlay sends the arrow keys and Enter/Escape that
- * the PC front-end already understands, so navigation is the same as before.
- *
- * The pad follows the game: in a vehicle Cross accelerates, Square brakes, Triangle pulls the
- * handbrake, Circle exits and R1 is the handbrake, while L2/R2 look sideways. In a menu the
- * shoulder and stick buttons disappear so a stray tap can't press a game control. A new
- * touch, a lost pointer, the activity pausing, losing focus or being hidden all release every
- * button and centre every stick, so a missed ACTION_UP can't leave CJ walking.
+ * A new touch, a lost pointer, the activity pausing, losing focus or being hidden, and a context change all release
+ * what they no longer show, so a missed ACTION_UP can't leave CJ walking.
  */
 public class TouchControlsView extends View implements Runnable {
 
@@ -66,16 +62,6 @@ public class TouchControlsView extends View implements Runnable {
     private static final int TRIGGER_RELEASED = -32768;
     private static final int TRIGGER_PRESSED = 32767;
 
-    // the PlayStation symbols drawn inside the face buttons, and the D-pad's arrows
-    private static final int SYMBOL_NONE = 0, SYMBOL_TRIANGLE = 1, SYMBOL_CIRCLE = 2,
-            SYMBOL_CROSS = 3, SYMBOL_SQUARE = 4, SYMBOL_UP = 5, SYMBOL_RIGHT = 6,
-            SYMBOL_DOWN = 7, SYMBOL_LEFT = 8;
-
-    // what the game's default pad configuration makes of each (ControllerConfig.cpp's
-    // InitDefaultControlConfigJoyPad): Cross fires, Square sprints/accelerates, Triangle
-    // jumps/brakes, Circle enters and exits, R1 aims/handbrakes, L2 and R2 cycle weapons and
-    // look left and right, Select changes the camera, Start pauses, L3 ducks/honks and R3
-    // looks behind.
     private static final float STICK_DEAD = 0.30f;   // the game's own pad dead zone
     private static final float MENU_ON = 0.34f;
     private static final float MENU_OFF = 0.22f;
@@ -88,67 +74,167 @@ public class TouchControlsView extends View implements Runnable {
             {KeyEvent.KEYCODE_DPAD_RIGHT},
     };
 
-    private static final class Control {
-        final String label;
-        String menuLabel;          // what the front-end calls it, or null for the same label
-        final int padButton;       // -1 for a trigger axis
-        final int triggerAxis;     // -1 for a button
-        final int menuKey;         // 0: not used in the front-end
-        final float nx, ny, nr;    // position and radius, as fractions of the screen
-        final int symbol;          // a PlayStation face symbol, or SYMBOL_NONE
-        final boolean pill;        // shoulders and Start/Select are rounded bars
+    // what a dock button does instead of pressing the pad
+    static final int ACT_NONE = 0, ACT_CHEATS = 1, ACT_CLEO = 2, ACT_KEYBOARD = 4, ACT_EYE = 5;
+    /** v1.0.0 (v41): DYOM_CAM's NAIK / TURUN: Square and the stick up / down while held (DyomCamControls). */
+    static final int ACT_DYOM_HEIGHT = 6;
 
-        boolean showInVehicle = true;
-        boolean showOnFoot = true;
-        boolean showInMenu = false;
-        boolean alwaysKey = false;  // a front-end key in play too (the pause button)
-        boolean opensCheats = false;  // the CHEATS pill: opens the cheat panel, presses nothing
+    /** A settings arrow held down steps again after this, then every REPEAT_MS. */
+    private static final long REPEAT_DELAY_MS = 420, REPEAT_MS = 110;
 
-        float x, y, r;
+    static final class Control {
+        final String id;           // HudLayoutManager's
+        final int padButton;       // -1 for none
+        final int triggerAxis;     // -1 for none
+        int[] axes;                // both triggers at once (look behind in a vehicle), or null
+        final int menuKey;         // an Android key code (the settings keys, Start's Escape), 0 for none
+        boolean alwaysKey;         // sends menuKey in play too (the pause button, a settings key)
+        boolean repeat;            // the key steps again while it is held (a settings arrow)
+        int action = ACT_NONE;
+        final int icon;            // TouchIcons's, 0 for a text label
+        String label;
+
+        float x, y, r, pressure;
+        long animationTime;
         int pointerId = -1;
         boolean pressed;
+        // what the press sent, so its release undoes exactly that even if the screen changed in between
+        // (the map opened under a held OK, a script menu closed under a held arrow): no key is left down
+        long downTime;
+        int sentKey;           // an Android key code, 0 for none
+        int sentPad = -1;      // a pad button, -1 for none
+        int sentAxis = -1;     // a trigger axis, -1 for none
+        int[] sentAxes;        // a trigger chord, null for none
+        int sentVk;            // a Windows virtual key for a script menu, 0 for none
+        boolean holdBrief;     // a short tap is held MIN_PRESS_MS so a script's loop sees it
+        int repeatToken;
 
-        Control(String label, int padButton, int triggerAxis, int menuKey, float nx, float ny, float nr,
-                int symbol, boolean pill) {
-            this.label = label;
+        Control(String id, int padButton, int triggerAxis, int menuKey, int icon) {
+            this.id = id;
             this.padButton = padButton;
             this.triggerAxis = triggerAxis;
             this.menuKey = menuKey;
-            this.nx = nx;
-            this.ny = ny;
-            this.nr = nr;
-            this.symbol = symbol;
-            this.pill = pill;
+            this.icon = icon;
         }
 
-        boolean visible(boolean inVehicle, boolean frontend) {
-            return frontend ? showInMenu : (inVehicle ? showInVehicle : showOnFoot);
-        }
-
-        String label(boolean frontend) {
-            return frontend && menuLabel != null ? menuLabel : label;
+        boolean sameBinding(Control o) {
+            return id.equals(o.id) && padButton == o.padButton && triggerAxis == o.triggerAxis
+                    && menuKey == o.menuKey && action == o.action;
         }
     }
 
-    private final float scale;
-    private final float opacity;
-    private final float lookSensitivity;
-    private final boolean invertLookX;
-    private final boolean invertLookY;
+    // v1.0.0: the size, look and style follow the in-game settings (InGameSettingsDialog), so none is final
+    private float scale;
+    // Phase 7E: the launcher's HUD Android (the game's radar top left): the pad's left side moves around it
+    private boolean hudAndroid;
+    private boolean mobile, steeringButtons;
+    private TouchIconAtlas atlas;
+    // v1.0.0: the display cutout's safe insets, as fractions of the view: left, right, top, bottom
+    private final float[] safeInsets = new float[4];
+    private final android.content.SharedPreferences prefs;
+    private View surface;
+    private final int[] overlayOrigin = new int[2], surfaceOrigin = new int[2];
 
+    void setSurface(View view) { surface = view; }
+    boolean overlayOpen() { return openMenu() != null || (toolbar != null && toolbar.keyboardOpen()); }
+
+    private float normalized(float value, int axis) {
+        if (surface == null) return value / Math.max(1, axis == 0 ? getWidth() : getHeight());
+        getLocationInWindow(overlayOrigin);
+        surface.getLocationInWindow(surfaceOrigin);
+        return HudLayoutManager.surface(value, overlayOrigin[axis], surfaceOrigin[axis],
+                axis == 0 ? surface.getWidth() : surface.getHeight());
+    }
+
+    private boolean mouseDragging;
+    private float mouseStartX, mouseStartY;
+
+    void mouseMenu(float x, float y, boolean wasDown, boolean down) {
+        getLocationInWindow(overlayOrigin);
+        x -= overlayOrigin[0];
+        y -= overlayOrigin[1];
+        if (down && !wasDown) {
+            mouseStartX = x;
+            mouseStartY = y;
+            mouseDragging = false;
+        }
+        if (down && !mouseDragging && Math.abs(x-mouseStartX) > tapSlop()
+                && Math.abs(x-mouseStartX) > Math.abs(y-mouseStartY)) {
+            mouseDragging = true;
+            menuPoint(MENU_DRAG_BEGIN, x, y);
+        } else if (wasDown && !down) {
+            // A quick press/release needs the full click sequence, even between game frames.
+            if (mouseDragging) menuPoint(MENU_RELEASE, x, y);
+            else if (Math.hypot(x-mouseStartX, y-mouseStartY) <= 2*tapSlop())
+                menuPoint(MENU_CLICK, x, y);
+            mouseDragging = false;
+        } else menuPoint(MENU_HOVER, x, y);
+    }
+
+    void menuPoint(int action, float x, float y) {
+        float nx = normalized(x, 0), ny = normalized(y, 1);
+        if (nx < 0 || ny < 0 || nx > 1 || ny > 1) {
+            nativeMenuPointer(MENU_CANCEL, 0, 0);
+            return;
+        }
+        nativeMenuPointer(action, nx, ny);
+    }
+
+    // Phase 7E: the launcher's "Tombol Keyboard / DYOM" (on unless turned off)
+    private boolean keyboardButton = true;
+    private float opacity;
+    private float lookSensitivity;
+    private boolean invertLookX;
+    private boolean invertLookY;
+    private final float density;
+
+    // the KEY panel (DYOM's keys) and the CLEO menu's source, or null when the launcher switched them off
+    private ModToolbar toolbar;
+    private ModToolbar.Host toolbarHost;
+
+    // the CHEAT and CLEO menus (GtaMenu): while one is open it has every finger
+    private final GtaMenu cheatMenu;
+    private GtaMenu cleoMenu;
+
+    private boolean cleoMenuPlaced;
+    // a script's own menu is open (CREATE_MENU: GTA IND's cheat menu, mission selector, vehicle
+    // spawner, skin_o's wardrobe): the D-pad pops in, and its arrows also hold the keyboard's arrow
+    // keys, which Cheat Indonesia's sub-pages read
+    private boolean scriptMenu;
+
+    // a cutscene (the game's, or a script's widescreen one such as DYOM's): only the eye and SKIP
+    private boolean cutscene;
+    // v1.0.0: the eye tapped during a cutscene brings the whole pad and the left dock back until the cutscene ends or
+    // the eye is tapped again, so no script screen the game reports as a cutscene can leave the player without controls
+    private boolean cutsceneOverride;
+    // the eye hid everything but itself
+    private boolean userHidden;
+
+    // a dark notice at the bottom (a pack that is off)
+    private String toastText;
+    private long toastUntil;
+
+    /** The shortest press the game is sure to see: two frames at 15 fps. */
+    private static final long MIN_PRESS_MS = 140;
+    /** How long a CLEO pad combo (L1+L2) is held: skin_o reads both pressed, then waits for L2 to go. */
+    static final long PAD_COMBO_MS = 400;
+
+    // what is on the screen now, built by rebuildControls() from the context
     private final List<Control> controls = new ArrayList<Control>();
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint symbolPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path symbolPath = new Path();
-    private final RectF pillRect = new RectF();
 
-    // the left stick: it appears where the thumb lands, inside the screen
+    // the movement stick: it appears where the thumb lands, inside its half of the screen
     private float stickX, stickY, stickRadius, knobX, knobY;
     private float stickHomeX, stickHomeY;
     private float stickOriginX, stickOriginY;
+    // v1.0.0 (v44): the stick is the left half's, always (its slot can't be moved: HudLayoutManager.layout)
+    private static final boolean stickOnRight = false;
     private int stickPointer = -1;
+    // Phase 7I: the left stick hides while no thumb is on it and fades out where the thumb left it (StickFade)
+    private final StickFade stickFade = new StickFade();
     private int leftAxisX, leftAxisY;
     private final boolean[] directionHeld = new boolean[4];
 
@@ -165,89 +251,381 @@ public class TouchControlsView extends View implements Runnable {
 
     private int leftTrigger = TRIGGER_RELEASED, rightTrigger = TRIGGER_RELEASED;
 
-    private boolean inVehicle;
-    private boolean frontend;
-    private boolean mapScreen;
-    // a conversation is waiting for a yes/no answer (the pad's D-pad right/left)
-    private boolean conversation;
+    // the game's state (the 0x8001 message's bits)
+    private boolean inVehicle;     // 1
+    private boolean frontend;      // 2
+    private boolean mapScreen;     // 4
+    private boolean conversation;  // 8: a yes/no answer (the pad's D-pad right/left)
+    private boolean inSettings;    // 128: a settings screen of the menus
+    private boolean hasFirearm;    // 256: the attack button is a bullet, not a fist
+    private boolean inAircraft;    // 512
+    private boolean onBicycle;     // 1024
+    private boolean nearVehicle;   // 2048: Phase 7G, on foot with a vehicle in reach (GTA Mobile's Enter)
+    private boolean phoneActive;   // 4096: Phase 7G, the phone rings or a call is on (GTA Mobile's phone)
+    private boolean dyomCam;       // 8192: v1.0.0 (v41), DYOM's camera / placing screen (GTA Mobile's DYOM_CAM)
+    private boolean dyomTyping;    // 16384: v1.0.0 (v41), DYOM takes a text (the keyboard's Y / N only type)
+    // v1.0.0 (v41): DYOM_CAM's pad (DyomCamControls): whether the set is up, NAIK / TURUN held, the stick's own axes,
+    // the drag's stick, and the Circle / Square it holds now
+    private boolean dyomCamOn, dyomUp, dyomDown, dyomCircle, dyomSquare;
+    private int stickAxisX, stickAxisY;
+    private final DyomCamControls dyomDrag = new DyomCamControls();
+
+    // a physical gamepad (GamepadMonitor): with auto-hide on the controls step aside until a tap
+    private boolean autoHide = true;
+    private boolean gamepadConnected;
+    private boolean gamepadHidden, fadingOut;
 
     // a tap that may be the minimap's waypoint: where it landed and when
     private int tapPointer = -1;
     private float tapDownX, tapDownY;
     private long tapDownTime;
 
-    /** Drawn on the overlay so a screenshot tells this build from an older one. */
-    private static final String BUILD_TAG = "PS PAD 1.0.6";
+    // ---- the game's own menus (title, pause, map): a finger, not the pad ----
+    // menu_touch.h's actions for nativeMenuPointer
+    static final int MENU_HOVER = 0, MENU_DRAG_BEGIN = 1, MENU_CLICK = 2, MENU_RELEASE = 3, MENU_CANCEL = 4;
+    /** The map's own row (its legend and keys) starts here: 388 of the map screen's 448 (MAP_WINDOW_BOTTOM). */
+    static final float MAP_ROW_TOP = 388f / 448f;
+    // the launcher's on-screen controls switch: off leaves only the menus' touch (a physical pad plays)
+    private boolean padEnabled = true;
+    // not in play yet (the start-up, the splash, the intro videos, a loading screen): the overlay draws nothing and a
+    // tap is ENTER, which skips a video. True until the game's first state message, so nothing flashes before it
+    private boolean notInPlay = true;
+    private int skipPointer = -1;
+    // the finger on a menu: where it landed, and whether it became a sideways drag (a slider)
+    private int menuPointer = -1;
+    private float menuDownX, menuDownY;
+    private boolean menuDragging, menuMoved;
+    // the map: one finger pans, two pinch
+    private int mapPointerA = -1, mapPointerB = -1;
+    private float mapLastAX, mapLastAY, mapLastBX, mapLastBY;
+
+    /** Phase 7E: the HUD style the game draws (before the view is laid out). */
+    void setHudAndroid(boolean android) {
+        hudAndroid = android;
+        requestLayout();
+    }
+
+    /** Phase 7E: whether the dock shows the keyboard (DYOM) button (before the view is laid out). */
+    void setKeyboardButton(boolean shown) {
+        keyboardButton = shown;
+        requestLayout();
+    }
 
     public TouchControlsView(Context context, float scale, float opacity, float lookSensitivity,
                              boolean invertLookX, boolean invertLookY) {
         super(context);
+        prefs = context.getSharedPreferences(LauncherSettings.PREFS, Context.MODE_PRIVATE);
+        mobile = !LauncherSettings.CLASSIC.equals(prefs.getString(LauncherSettings.STYLE, LauncherSettings.MOBILE));
+        steeringButtons = LauncherSettings.BUTTONS.equals(prefs.getString(LauncherSettings.STEER, LauncherSettings.ANALOG));
+        atlas = mobile ? new TouchIconAtlas(context) : null;
         this.scale = scale;
         this.opacity = opacity;
         this.lookSensitivity = lookSensitivity;
         this.invertLookX = invertLookX;
         this.invertLookY = invertLookY;
+        this.density = Math.max(1f, context.getResources().getDisplayMetrics().density);
 
         setClickable(true);
         setFocusable(false);
 
-        // the face buttons, bottom right, in the PlayStation diamond. Their position is set in
-        // onSizeChanged so the four stay an even diamond on every screen shape.
-        Control cross = add("CROSS", PAD_A, -1, KeyEvent.KEYCODE_ENTER, 0f, 0f, 0.070f,
-                SYMBOL_CROSS, false);
-        cross.showInMenu = true;
-        cross.menuLabel = "OK";
-        Control circle = add("CIRCLE", PAD_B, -1, KeyEvent.KEYCODE_ESCAPE, 0f, 0f, 0.060f,
-                SYMBOL_CIRCLE, false);
-        circle.showInMenu = true;
-        circle.menuLabel = "BACK";
-        add("SQUARE", PAD_X, -1, 0, 0f, 0f, 0.060f, SYMBOL_SQUARE, false);
-        add("TRIANGLE", PAD_Y, -1, 0, 0f, 0f, 0.060f, SYMBOL_TRIANGLE, false);
-
-        // shoulders and triggers, at the top corners where index fingers rest: L1/R1 are
-        // the upper bumpers, L2/R2 the triggers below them, as on a DualShock
-        add("L1", PAD_LEFT_SHOULDER, -1, 0, 0.075f, 0.105f, 0.040f, SYMBOL_NONE, true);
-        add("L2", -1, AXIS_TRIGGER_LEFT, 0, 0.075f, 0.220f, 0.040f, SYMBOL_NONE, true);
-        add("R2", -1, AXIS_TRIGGER_RIGHT, 0, 0.925f, 0.220f, 0.040f, SYMBOL_NONE, true);
-        add("R1", PAD_RIGHT_SHOULDER, -1, 0, 0.925f, 0.105f, 0.040f, SYMBOL_NONE, true);
-
-        // Select and Start, in the middle, as on the pad
-        add("SELECT", PAD_BACK, -1, 0, 0.455f, 0.085f, 0.034f, SYMBOL_NONE, true);
-        Control start = add("START", PAD_START, -1, KeyEvent.KEYCODE_ESCAPE, 0.545f, 0.085f,
-                0.034f, SYMBOL_NONE, true);
-        start.showInMenu = true;
-        start.alwaysKey = true;
-        start.menuLabel = "PAUSE";
-
-        // The D-pad is what the PC game uses for conversations (right = yes, left = no),
-        // group commands, and its front-end. It also gives the menus touch navigation.
-        Control dup = add("UP", PAD_DPAD_UP, -1, KeyEvent.KEYCODE_DPAD_UP, 0f, 0f, 0.050f,
-                SYMBOL_UP, false);
-        Control dright = add("RIGHT", PAD_DPAD_RIGHT, -1, KeyEvent.KEYCODE_DPAD_RIGHT, 0f, 0f, 0.050f,
-                SYMBOL_RIGHT, false);
-        Control ddown = add("DOWN", PAD_DPAD_DOWN, -1, KeyEvent.KEYCODE_DPAD_DOWN, 0f, 0f, 0.050f,
-                SYMBOL_DOWN, false);
-        Control dleft = add("LEFT", PAD_DPAD_LEFT, -1, KeyEvent.KEYCODE_DPAD_LEFT, 0f, 0f, 0.050f,
-                SYMBOL_LEFT, false);
-        dup.showInMenu = dright.showInMenu = ddown.showInMenu = dleft.showInMenu = true;
-
-        // pressing a stick: L3 ducks on foot and sounds the horn in a vehicle, R3 looks behind
-        add("L3", PAD_LEFT_STICK, -1, 0, 0.285f, 0.600f, 0.040f, SYMBOL_NONE, false);
-        add("R3", PAD_RIGHT_STICK, -1, 0, 0.700f, 0.940f, 0.036f, SYMBOL_NONE, false);
-
-        // the cheat panel, top centre: it opens a list of the game's own cheat codes
-        Control cheats = add("CHEATS", -1, -1, 0, 0.5f, 0.182f, 0.033f, SYMBOL_NONE, true);
-        cheats.opensCheats = true;
-
         labelPaint.setTextAlign(Paint.Align.CENTER);
-        labelPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        labelPaint.setTypeface(Typeface.DEFAULT_BOLD);
+
+        cheatMenu = new GtaMenu(menuHost(), "CHEAT MENU", " — GTA IND");
+        GtaMenu.fillCheats(cheatMenu, CHEATS);
+        cheatMenu.place.load(prefs.getString(LauncherSettings.KEY_PLACE_CHEAT, null));
     }
 
-    private Control add(String label, int padButton, int triggerAxis, int menuKey, float nx, float ny, float nr,
-                        int symbol, boolean pill) {
-        Control control = new Control(label, padButton, triggerAxis, menuKey, nx, ny, nr, symbol, pill);
-        controls.add(control);
-        return control;
+    /**
+     * v1.0.0: the display cutout's safe insets (fractions of the view: left, right, top, bottom). The pad's slots
+     * keep clear of them and the panels' headers stay inside; all zero (no notch) leaves the layout as it was.
+     */
+    void setSafeInsets(float[] fractions) {
+        boolean same = true;
+        for (int i = 0; i < 4; i++) {
+            float v = fractions != null && fractions.length > i ? Math.max(0f, Math.min(0.25f, fractions[i])) : 0f;
+            same &= safeInsets[i] == v;
+            safeInsets[i] = v;
+        }
+        if (same)
+            return;
+        cheatMenu.setSafeInsets(safeInsets);
+        if (cleoMenu != null)
+            cleoMenu.setSafeInsets(safeInsets);
+        if (toolbar != null)
+            toolbar.setSafeInsets(safeInsets);
+        rebuildControls();
+    }
+
+    float[] safeInsets() {
+        return safeInsets.clone();
+    }
+
+    /**
+     * v1.0.0: the in-game settings' live part: the controls' size, opacity, the camera's sensitivity and inversion,
+     * the style (GTA Mobile or classic) and the steering. The look also goes to the physical mouse (the caller).
+     * v1.0.0 (v43): and the HUD style (Gaya HUD): the pad's slots and the radar's safe zone are laid out again for it
+     * at once (rebuildControls below), so nothing lands on the radar's new corner.
+     */
+    void applyLiveSettings(float scale, float opacity, float lookSensitivity, boolean invertX, boolean invertY,
+                           boolean mobileStyle, boolean buttons, boolean androidHud) {
+        releaseAll();
+        this.hudAndroid = androidHud;
+        this.scale = scale;
+        this.opacity = opacity;
+        this.lookSensitivity = lookSensitivity;
+        this.invertLookX = invertX;
+        this.invertLookY = invertY;
+        if (mobileStyle && atlas == null)
+            atlas = new TouchIconAtlas(getContext());
+        this.mobile = mobileStyle;
+        this.steeringButtons = buttons;
+        if (toolbar != null)
+            toolbar.setScale(scale);
+        cheatMenu.setSize(getWidth(), getHeight(), scale);
+        if (cleoMenu != null)
+            cleoMenu.setSize(getWidth(), getHeight(), scale);
+        rebuildControls();
+    }
+
+    /** v1.0.0: the keyboard panel's mode (ModToolbar.KB_COMPACT or KB_QWERTY), live. */
+    void setKeyboardMode(String mode) {
+        if (toolbar != null)
+            toolbar.setKeyboardMode(mode);
+        invalidate();
+    }
+
+    /** What a row of the CHEAT or CLEO menu does. */
+    private GtaMenu.Host menuHost() {
+        return new GtaMenu.Host() {
+            @Override
+            public void run(GtaMenu.Item item) {
+                runMenuItem(item);
+            }
+
+            @Override
+            public void hold(GtaMenu.Item item, boolean down) {
+                for (int vk : item.keys) {
+                    if (down)
+                        GameActivity.nativePulseKeyCombo(new int[]{vk}, ModToolbar.PULSE_FRAMES);
+                    GameActivity.nativeSetVirtualKey(vk, down);
+                }
+                invalidate();
+            }
+
+            @Override
+            public void packOff(GtaMenu.Item item) {
+                showToast(GtaMenu.packOffMessage(item.pack));
+            }
+
+            @Override
+            public void closed() {
+                invalidate();
+            }
+
+            @Override
+            public void placementChanged(GtaMenu menu) {
+                String key = menu == cheatMenu ? LauncherSettings.KEY_PLACE_CHEAT : LauncherSettings.KEY_PLACE_CLEO;
+                prefs.edit().putString(key, menu.place.save()).apply();
+                invalidate();
+            }
+
+            @Override
+            public void openSettings() {
+                closeMenus();
+                if (getContext() instanceof GameActivity)
+                    ((GameActivity) getContext()).showInGameSettings();
+            }
+        };
+    }
+
+    private void runMenuItem(GtaMenu.Item item) {
+        switch (item.kind) {
+            case GtaMenu.CHEAT:
+                // the menu stays: several cheats can go in a row, each row says AKTIF for a moment
+                nativeCheat(item.word);
+                GtaMenu open = openMenu();
+                if (open != null) {
+                    open.flash(item, SystemClock.uptimeMillis());
+                    postDelayed(this::invalidate, 1900);
+                }
+                break;
+            case GtaMenu.KEYS:
+                // the script's own menu or action comes up: the panel goes first
+                closeMenus();
+                GameActivity.nativePulseKeyCombo(item.keys, pulseFrames(item.label));
+                break;
+            case GtaMenu.PADS:
+                closeMenus();
+                final int[] pads = item.pads;
+                for (int pad : pads)
+                    scriptPad(pad, true);
+                postDelayed(() -> {
+                    for (int pad : pads)
+                        scriptPad(pad, false);
+                }, PAD_COMBO_MS);
+                break;
+            case GtaMenu.TYPE_CODE:
+                closeMenus();
+                showCheatCodeEntry();
+                break;
+            case GtaMenu.TOGGLE:
+                // v1.0.0: the Madara jump (salto.cs), for this session only: off again at the next start
+                if (GtaMenu.MADARA_LABEL.equals(item.label)) {
+                    boolean on = !item.on;
+                    try {
+                        GameActivity.nativeSetMadaraJump(on);
+                        item.on = GameActivity.nativeGetMadaraJump();
+                    } catch (UnsatisfiedLinkError e) {
+                        item.on = false;
+                    }
+                    showToast(item.on ? "Madara Loncat Tinggi AKTIF (sampai game ditutup)"
+                            : "Madara Loncat Tinggi MATI");
+                }
+                break;
+            default:
+                break;
+        }
+        invalidate();
+    }
+
+    /** A shortcut held for a time ("Abort mission (hold 3 s)") is pulsed that long; others 8 frames. */
+    static int pulseFrames(String label) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("hold (\\d+) ?s").matcher(label.toLowerCase());
+        if (m.find())
+            return Math.min(600, Integer.parseInt(m.group(1)) * 45);
+        return ModToolbar.PULSE_FRAMES;
+    }
+
+    private GtaMenu openMenu() {
+        if (cheatMenu.isOpen())
+            return cheatMenu;
+        if (cleoMenu != null && cleoMenu.isOpen())
+            return cleoMenu;
+        return null;
+    }
+
+    private void openGtaMenu(GtaMenu menu) {
+        closeMenus();
+        // everything the pad and the toolbar hold goes before the menu takes the screen
+        releaseAll();
+        if (getContext() instanceof GameActivity) ((GameActivity)getContext()).releaseMouse();
+        menu.setSize(getWidth(), getHeight(), scale);
+        menu.open(0);
+        invalidate();
+    }
+
+    private void closeMenus() {
+        cheatMenu.close();
+        if (cleoMenu != null)
+            cleoMenu.close();
+    }
+
+    /** The CLEO pill: the menu is built again from controls_cleo.ini and the packs that are on now. */
+    void openCleoMenu() {
+        if (toolbarHost == null || frontend)
+            return;
+        if (cleoMenu == null)
+            cleoMenu = new GtaMenu(menuHost(), "CLEO MENU", " \u2014 GTA IND");
+        if (!cleoMenuPlaced) {
+            cleoMenu.place.load(prefs.getString(LauncherSettings.KEY_PLACE_CLEO, null));
+            cleoMenu.setSafeInsets(safeInsets);
+            cleoMenu.setSettingsButton(getContext() instanceof GameActivity);
+            cleoMenuPlaced = true;
+        }
+        Set<String> offPacks = new HashSet<String>();
+        ModControls.Config config = toolbarHost.shortcuts(offPacks);
+        GtaMenu.fillCleo(cleoMenu, config, offPacks, toolbarHost.cleoExtras(config, offPacks));
+        openGtaMenu(cleoMenu);
+        if (!config.errors.isEmpty())
+            showToast(ModControls.FILE + ": " + config.errors.size() + " baris tidak dikenal ("
+                    + config.errors.get(0) + ")");
+    }
+
+    void showToast(String text) {
+        toastText = text;
+        toastUntil = SystemClock.uptimeMillis() + 2500;
+        invalidate();
+        postDelayed(this::invalidate, 2600);
+    }
+
+    /** Adds the keyboard toolbar; host takes the keys, pad() brings pad buttons back here. */
+    void setToolbar(ModToolbar.Host host) {
+        toolbarHost = host;
+        toolbar = new ModToolbar(host, scale);
+        // v1.0.0: the last layout (RINGKAS or QWERTY) and place, clear of a notch
+        toolbar.setKeyboardMode(prefs.getString(LauncherSettings.KEY_KB_MODE, ModToolbar.KB_COMPACT));
+        toolbar.place.load(prefs.getString(LauncherSettings.KEY_PLACE_KEYBOARD, null));
+        toolbar.setSafeInsets(safeInsets);
+        toolbar.setDyomTyping(dyomTyping);
+        toolbar.setSize(getWidth(), getHeight());
+        // the dock's CLEO and keyboard buttons need it
+        rebuildControls();
+    }
+
+    /**
+     * Phase 7H: an SDL pad button as the scripts number it (00E1, ModControls), or -1. Every touch pad button is
+     * written into the pad state too (Pad.cpp), as the shoulders were: skin_o.cs's skin screen tests Cross, Circle,
+     * Square, Triangle, L3 and R3 itself, and a PC gta_sa.set binds no joypad button. SDL's A, B, X and Y are the
+     * game's Cross, Circle, Square and Triangle (its JOYBUTTON 2, 1, 3 and 4).
+     */
+    static int scriptButtonOf(int sdlPad) {
+        switch (sdlPad) {
+            case PAD_A: return ModControls.CROSS;
+            case PAD_B: return ModControls.CIRCLE;
+            case PAD_X: return ModControls.SQUARE;
+            case PAD_Y: return ModControls.TRIANGLE;
+            case PAD_LEFT_STICK: return ModControls.L3;
+            case PAD_RIGHT_STICK: return ModControls.R3;
+            case PAD_LEFT_SHOULDER: return ModControls.L1;
+            case PAD_RIGHT_SHOULDER: return ModControls.R1;
+            case PAD_DPAD_UP: return ModControls.DPAD_UP;
+            case PAD_DPAD_DOWN: return ModControls.DPAD_DOWN;
+            case PAD_DPAD_LEFT: return ModControls.DPAD_LEFT;
+            case PAD_DPAD_RIGHT: return ModControls.DPAD_RIGHT;
+            default: return -1;
+        }
+    }
+
+    /** A pad button by the scripts' number (ModControls), for the toolbar. */
+    void scriptPad(int button, boolean down) {
+        if ((button >= ModControls.L1 && button <= ModControls.DPAD_RIGHT) ||
+                (button >= ModControls.SQUARE && button <= ModControls.R3))
+            nativeScriptPad(button, down);
+        switch (button) {
+            case ModControls.L2:
+                setAxis(AXIS_TRIGGER_LEFT, down ? TRIGGER_PRESSED : TRIGGER_RELEASED);
+                return;
+            case ModControls.R2:
+                setAxis(AXIS_TRIGGER_RIGHT, down ? TRIGGER_PRESSED : TRIGGER_RELEASED);
+                return;
+            case ModControls.L1: nativePadButton(PAD_LEFT_SHOULDER, down); return;
+            case ModControls.R1: nativePadButton(PAD_RIGHT_SHOULDER, down); return;
+            case ModControls.DPAD_UP: nativePadButton(PAD_DPAD_UP, down); return;
+            case ModControls.DPAD_DOWN: nativePadButton(PAD_DPAD_DOWN, down); return;
+            case ModControls.DPAD_LEFT: nativePadButton(PAD_DPAD_LEFT, down); return;
+            case ModControls.DPAD_RIGHT: nativePadButton(PAD_DPAD_RIGHT, down); return;
+            case ModControls.SQUARE: nativePadButton(PAD_X, down); return;
+            case ModControls.TRIANGLE: nativePadButton(PAD_Y, down); return;
+            case ModControls.CROSS: nativePadButton(PAD_A, down); return;
+            case ModControls.CIRCLE: nativePadButton(PAD_B, down); return;
+            case ModControls.L3: nativePadButton(PAD_LEFT_STICK, down); return;
+            case ModControls.R3: nativePadButton(PAD_RIGHT_STICK, down); return;
+            default:
+                break;
+        }
+    }
+
+    /** The mission pack that runs, 0 for the game itself: it marks the DYOM pill. */
+    void setMissionPack(int id) {
+        if (toolbar != null) {
+            toolbar.setMissionPack(id);
+            invalidate();
+        }
+    }
+
+    void cheat(String word) {
+        nativeCheat(word);
     }
 
     // ---- cheats ----------------------------------------------------------
@@ -366,74 +744,21 @@ public class TouchControlsView extends View implements Runnable {
         return count;
     }
 
-    private void showCheats() {
-        String[] labels = new String[CHEAT_GROUPS.length];
-        for (int i = 0; i < CHEAT_GROUPS.length; i++)
-            labels[i] = CHEAT_GROUPS[i] + " (" + cheatCount(i) + ")";
-        new AlertDialog.Builder(getContext())
-                .setTitle("Cheats")
-                .setItems(labels, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        showCheatGroup(which);
-                    }
-                })
-                .setNeutralButton("Type a code", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        showCheatCodeEntry();
-                    }
-                })
-                .setNegativeButton("Close", null)
-                .show();
-    }
-
-    private void showCheatGroup(final int group) {
-        final List<String[]> items = new ArrayList<String[]>();
-        final List<String> labels = new ArrayList<String>();
-        for (String[] cheat : CHEATS) {
-            if (Integer.parseInt(cheat[2]) == group) {
-                items.add(cheat);
-                labels.add(cheat[0] + "  \u2014  " + cheat[1]);
-            }
-        }
-        new AlertDialog.Builder(getContext())
-                .setTitle(CHEAT_GROUPS[group])
-                .setItems(labels.toArray(new String[labels.size()]),
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                nativeCheat(items.get(which)[1]);
-                            }
-                        })
-                .setNeutralButton("Back", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        showCheats();
-                    }
-                })
-                .setNegativeButton("Close", null)
-                .show();
-    }
-
     private void showCheatCodeEntry() {
-        final EditText input = new EditText(getContext());
-        input.setSingleLine(true);
-        input.setHint("INEEDSOMEHELP");
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        new AlertDialog.Builder(getContext())
-                .setTitle("Cheat code")
-                .setMessage("Type a PC San Andreas cheat code, for example INEEDSOMEHELP. "
-                        + "The game types it for you and shows its usual message.")
-                .setView(input)
-                .setPositiveButton("Enter", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        nativeCheat(input.getText().toString());
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+        // v1.0.0: the game's activity shows it, with the game told a dialog is typing (so the focus change is no
+        // pause) and Back kept from the game for a moment after it closes
+        if (getContext() instanceof GameActivity) {
+            ((GameActivity) getContext()).showCheatEntry();
+            return;
+        }
+        GtaDialog dialog = new GtaDialog(getContext(), "Ketik Kode Cheat");
+        dialog.message("Kode cheat PC San Andreas, misalnya INEEDSOMEHELP. Game mengetiknya untuk kamu "
+                + "dan menampilkan pesan cheat seperti biasa.");
+        final EditText input = dialog.input("INEEDSOMEHELP", GtaDialog.CODE_INPUT);
+        dialog.button("Batal", false, null);
+        dialog.button("Masukkan", true, () -> nativeCheat(input.getText().toString()));
+        dialog.show(true);
+        input.requestFocus();
     }
 
     private static native void nativePadAxis(int axis, int value);
@@ -443,70 +768,385 @@ public class TouchControlsView extends View implements Runnable {
     /** A cheat code, typed into the game as if it came from the keyboard. */
     private static native void nativeCheat(String code);
 
+    /** v1.0.0: nativeCheat for GameActivity's cheat entry. */
+    static void typeCheat(String code) {
+        nativeCheat(code);
+    }
+
+    /**
+     * A shoulder button straight into the pad state CLEO reads (4 L1, 5 L2, 6 R1, 7 R2; -1 lets all
+     * go), whatever gta_sa.set binds the joypad's buttons to (src/Game/Core/Pad.cpp).
+     */
+    private static native void nativeScriptPad(int button, boolean down);
+
     /** A tap on the minimap: 0 to 1 across the screen, placed by the game. */
     private static native void nativeRadarTap(float x, float y);
+
+    /** A tap on the map screen: 0 to 1 across the screen; the waypoint goes there, or a tap on it clears it. */
+    private static native void nativeMapTap(float x, float y);
+
+    /** A finger on the game's menus (MENU_HOVER ... MENU_CANCEL), 0 to 1 across the screen. */
+    private static native void nativeMenuPointer(int action, float x, float y);
+
+    /**
+     * The map screen's pan (dx, dy: 0 to 1 view fractions the finger moved) and pinch (zoom: the span's ratio, 1 for
+     * none, around cx, cy).
+     */
+    private static native void nativeMapGesture(float dx, float dy, float zoom, float cx, float cy);
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        float unit = Math.min(w, h);
+        if (toolbar != null)
+            toolbar.setSize(w, h);
+        cheatMenu.setSize(w, h, scale);
+        if (cleoMenu != null)
+            cleoMenu.setSize(w, h, scale);
+        rebuildControls();
+    }
 
-        stickRadius = unit * 0.140f * scale;
-        stickHomeX = w * 0.165f;
-        stickHomeY = h * 0.725f;
-        if (stickPointer == -1) {
-            stickX = stickHomeX;
-            stickY = stickHomeY;
-            knobX = stickX;
-            knobY = stickY;
+    /** What the right-hand arc shows now. */
+    /** A cutscene the overlay steps aside for: not while the eye brought the controls back (v1.0.0). */
+    boolean cutsceneShown() {
+        return cutscene && !cutsceneOverride;
+    }
+
+    int playContext() {
+        if (cutsceneShown())
+            return HudLayoutManager.CUTSCENE;
+        // v1.0.0 (v41): DYOM's camera screen (its script holds the pad too: bit 16) has its own set
+        if (mobile && dyomCam) return HudLayoutManager.DYOM_CAM;
+        if (mobile && (scriptMenu || conversation)) return HudLayoutManager.DPAD;
+        if (inAircraft)
+            return HudLayoutManager.AIR;
+        if (onBicycle)
+            return HudLayoutManager.BIKE;
+        if (inVehicle)
+            return HudLayoutManager.VEHICLE;
+        return HudLayoutManager.FOOT;
+    }
+
+    /** The settings screens' arrows and ENTER are drawn and pressed. */
+    private boolean settingsNavShown() {
+        return frontend && inSettings && padEnabled && !gamepadHidden;
+    }
+
+    /**
+     * The controls for the screen as it is now: the PS pad (or the cutscene's eye and SKIP), a settings screen's
+     * keys; none on other menu screens or before play. A button
+     * held through the change keeps its finger if the new set has it too; any other is let go.
+     */
+    void rebuildControls() {
+        int w = getWidth(), h = getHeight();
+        // v1.0.0 (v41): out of DYOM_CAM, everything it held lets go (Circle, Square, the stick)
+        boolean camNow = !frontend && !notInPlay && playContext() == HudLayoutManager.DYOM_CAM;
+        if (dyomCamOn && !camNow) {
+            dyomCamOn = false;
+            releaseDyomCam();
         }
-
-        // the D-pad, low and a little right of the movement stick: the radar keeps the
-        // bottom-left corner, and it is easy to reach without covering the stick
-        float dpadCx = w * 0.360f;
-        float dpadCy = h * 0.830f;
-        float dpadOffset = unit * 0.075f;
-        for (Control c : controls) {
-            if (c.padButton >= PAD_DPAD_UP && c.padButton <= PAD_DPAD_LEFT) {
-                c.x = dpadCx;
-                c.y = dpadCy;
-                if (c.padButton == PAD_DPAD_UP)
-                    c.y -= dpadOffset;
-                else if (c.padButton == PAD_DPAD_RIGHT)
-                    c.x += dpadOffset;
-                else if (c.padButton == PAD_DPAD_DOWN)
-                    c.y += dpadOffset;
-                else
-                    c.x -= dpadOffset;
-                c.r = unit * 0.050f * scale;
+        if (stickPointer != -1 && !stickShown()) releaseStick();
+        List<Control> next = new ArrayList<Control>();
+        if (w > 0 && h > 0) {
+            if (frontend) {
+                if (inSettings)
+                    addSlots(next, HudLayoutManager.SETTINGS, w, h);
+            } else if (!notInPlay) {
+                addSlots(next, playContext(), w, h);
             }
         }
-
-        // the PlayStation diamond: Triangle top, Circle right, Cross bottom, Square left
-        float faceCx = w * 0.850f;
-        float faceCy = h * 0.700f;
-        float faceOffset = unit * 0.124f;
-
-        for (Control c : controls) {
-            if (c.padButton >= PAD_DPAD_UP && c.padButton <= PAD_DPAD_LEFT)
+        for (Control old : controls) {
+            if (old.pointerId == -1 && !old.pressed)
                 continue;
-            if (c.symbol != SYMBOL_NONE) {
-                c.x = faceCx;
-                c.y = faceCy;
-                if (c.symbol == SYMBOL_TRIANGLE)
-                    c.y -= faceOffset;
-                else if (c.symbol == SYMBOL_CIRCLE)
-                    c.x += faceOffset;
-                else if (c.symbol == SYMBOL_CROSS)
-                    c.y += faceOffset;
-                else if (c.symbol == SYMBOL_SQUARE)
-                    c.x -= faceOffset;
-            } else {
-                c.x = w * c.nx;
-                c.y = h * c.ny;
+            Control same = null;
+            for (Control c : next) {
+                if (c.sameBinding(old)) {
+                    same = c;
+                    break;
+                }
             }
-            c.r = unit * c.nr * scale;
+            if (same != null) {
+                same.pointerId = old.pointerId;
+                same.pressed = old.pressed;
+                same.downTime = old.downTime;
+                same.sentKey = old.sentKey;
+                same.sentPad = old.sentPad;
+                same.sentAxis = old.sentAxis;
+                same.sentAxes = old.sentAxes;
+                same.sentVk = old.sentVk;
+                same.holdBrief = old.holdBrief;
+                same.repeatToken = old.repeatToken;
+            } else {
+                release(old);
+                old.pointerId = -1;
+            }
         }
+        controls.clear();
+        controls.addAll(next);
+        if (camNow && !dyomCamOn) {
+            dyomCamOn = true;
+            applyDyomCam();
+        }
+        invalidate();
+    }
+
+    // ---- v1.0.0 (v41): DYOM's camera screen ------------------------------------------------------------------------
+
+    /** The pad as DYOM_CAM's touch has it now (DyomCamControls.resolve): the left stick, Circle and Square. */
+    private void applyDyomCam() {
+        if (!dyomCamOn)
+            return;
+        DyomCamControls.Pad pad = DyomCamControls.resolve(stickPointer != -1, stickAxisX, stickAxisY, dyomUp,
+                dyomDown, dyomDrag.dragX(), dyomDrag.dragY());
+        setAxis(AXIS_LEFT_X, pad.x);
+        setAxis(AXIS_LEFT_Y, pad.y);
+        setDyomPad(pad.circle, pad.square);
+    }
+
+    /** Circle (PED_FIREWEAPON, 00E1 17) and Square (PED_JUMPING, 14), to the joypad and the scripts' pad state. */
+    private void setDyomPad(boolean circle, boolean square) {
+        if (circle != dyomCircle) {
+            dyomCircle = circle;
+            nativePadButton(PAD_B, circle);
+            nativeScriptPad(ModControls.CIRCLE, circle);
+        }
+        if (square != dyomSquare) {
+            dyomSquare = square;
+            nativePadButton(PAD_X, square);
+            nativeScriptPad(ModControls.SQUARE, square);
+        }
+    }
+
+    /** Leaving DYOM_CAM: nothing it held stays down. */
+    private void releaseDyomCam() {
+        dyomUp = false;
+        dyomDown = false;
+        dyomDrag.end();
+        if (stickPointer != -1)
+            releaseStick();
+        stickAxisX = 0;
+        stickAxisY = 0;
+        setDyomPad(false, false);
+        setAxis(AXIS_LEFT_X, 0);
+        setAxis(AXIS_LEFT_Y, 0);
+    }
+
+    /** The stick's axes: straight to the pad, or through DYOM_CAM's resolve. */
+    private void setStickAxes(int x, int y) {
+        stickAxisX = x;
+        stickAxisY = y;
+        if (dyomCamOn) {
+            applyDyomCam();
+            return;
+        }
+        setAxis(AXIS_LEFT_X, x);
+        setAxis(AXIS_LEFT_Y, y);
+    }
+
+    private void addSlots(List<Control> out, int context, int w, int h) {
+        List<HudLayoutManager.Slot> slots = HudLayoutManager.layout(context, w, h, scale, hudAndroid,
+                mobile, steeringButtons, prefs.getString(HudLayoutManager.key(mobile, context), ""));
+        // v1.0.0: clear of a notch (no change without one)
+        HudLayoutManager.insetSlots(slots, w, safeInsets[0] * w, safeInsets[1] * w);
+        for (HudLayoutManager.Slot slot : slots) {
+            if (slot.id.equals(HudLayoutManager.STICK)) {
+                stickRadius = slot.r;
+                stickHomeX = slot.x;
+                stickHomeY = slot.y;
+                if (stickPointer == -1 && !stickFade.animating()) {  // Phase 7I: a fading ring stays put
+                    stickX = stickHomeX;
+                    stickY = stickHomeY;
+                    knobX = stickX;
+                    knobY = stickY;
+                }
+                continue;
+            }
+            if (!HudLayoutManager.shown(mobile, context, slot.id, nearVehicle, phoneActive, false))
+                continue;
+            Control c = bind(slot.id);
+            if (c == null)
+                continue;
+            c.x = slot.x;
+            c.y = slot.y;
+            c.r = slot.r;
+            out.add(c);
+        }
+    }
+
+    private static Control padControl(String id, int button, int icon) {
+        return new Control(id, button, -1, 0, icon);
+    }
+
+    private static Control trigger(String id, int axis, int icon) {
+        return new Control(id, -1, axis, 0, icon);
+    }
+
+    private static Control keyControl(String id, int key, int icon, boolean repeat) {
+        Control c = new Control(id, -1, -1, key, icon);
+        c.alwaysKey = true;
+        c.repeat = repeat;
+        return c;
+    }
+
+    private static Control actionControl(String id, int action, int icon) {
+        Control c = new Control(id, -1, -1, 0, icon);
+        c.action = action;
+        return c;
+    }
+
+    private static Control labelled(Control c, String label) {
+        c.label = label;
+        return c;
+    }
+
+    /**
+     * A layout id as a control here: the dock's CLEO and keyboard buttons only with the mod toolbar on, the keyboard
+     * also only with the launcher's "Tombol Keyboard / DYOM" on (HudLayoutManager.dockShown).
+     */
+    Control bind(String id) {
+        if (!HudLayoutManager.dockShown(id, toolbarHost != null, toolbar != null, keyboardButton))
+            return null;
+        return binding(id);
+    }
+
+    /** A layout id as a control: what it presses (the game's joypad bindings) and its icon; null for none. */
+    static Control binding(String id) {
+        switch (id) {
+            // top centre
+            case HudLayoutManager.LEFT: return padControl(id, -1, TouchIcons.ARROW_LEFT);
+            case HudLayoutManager.RIGHT: return padControl(id, -1, TouchIcons.ARROW_RIGHT);
+            case "radio": return padControl(id, PAD_DPAD_UP, TouchIcons.RADIO);
+            case HudLayoutManager.BEHIND: {
+                Control behind = padControl(id, -1, TouchIcons.LOOK_BEHIND);
+                behind.axes = new int[]{AXIS_TRIGGER_LEFT, AXIS_TRIGGER_RIGHT};
+                return behind;
+            }
+            case HudLayoutManager.CAMERA: return padControl(id, PAD_BACK, TouchIcons.CAMERA);
+            case HudLayoutManager.PAUSE: {
+                Control c = new Control(id, PAD_START, -1, KeyEvent.KEYCODE_ESCAPE, TouchIcons.PAUSE);
+                c.alwaysKey = true;
+                return c;
+            }
+            // the dock
+            case HudLayoutManager.EYE: return actionControl(id, ACT_EYE, TouchIcons.EYE);
+            case HudLayoutManager.CLEO: return actionControl(id, ACT_CLEO, TouchIcons.BOLT);
+            case HudLayoutManager.CHEAT: return actionControl(id, ACT_CHEATS, TouchIcons.STAR);
+            case HudLayoutManager.KEYBOARD: return actionControl(id, ACT_KEYBOARD, TouchIcons.KEYBOARD);
+            // a cutscene: Cross skips it
+            case HudLayoutManager.SKIP: return padControl(id, PAD_A, TouchIcons.SKIP);
+            // v1.0.0 (v41): DYOM's camera screen: NAIK / TURUN (Square with the stick), PILIH (Cross, PED_SPRINT),
+            // BATAL (Triangle, PC's F: VEHICLE_ENTER_EXIT, and the key F)
+            case HudLayoutManager.DYOM_UP:
+            case HudLayoutManager.DYOM_DOWN:
+                return labelled(actionControl(id, ACT_DYOM_HEIGHT, 0), HudLayoutManager.dyomLabel(id));
+            case HudLayoutManager.DYOM_SELECT:
+                return labelled(padControl(id, PAD_A, 0), HudLayoutManager.dyomLabel(id));
+            case HudLayoutManager.DYOM_CANCEL:
+                return labelled(padControl(id, PAD_Y, 0), HudLayoutManager.dyomLabel(id));
+            // the D-pad
+            case HudLayoutManager.DPAD_UP: return padControl(id, PAD_DPAD_UP, TouchIcons.ARROW_UP);
+            case HudLayoutManager.DPAD_DOWN: return padControl(id, PAD_DPAD_DOWN, TouchIcons.ARROW_DOWN);
+            case HudLayoutManager.DPAD_LEFT: return padControl(id, PAD_DPAD_LEFT, TouchIcons.ARROW_LEFT);
+            case HudLayoutManager.DPAD_RIGHT: return padControl(id, PAD_DPAD_RIGHT, TouchIcons.ARROW_RIGHT);
+            // a settings screen
+            case HudLayoutManager.NAV_LEFT:
+                return keyControl(id, KeyEvent.KEYCODE_DPAD_LEFT, TouchIcons.ARROW_LEFT, true);
+            case HudLayoutManager.NAV_UP: return keyControl(id, KeyEvent.KEYCODE_DPAD_UP, TouchIcons.ARROW_UP, true);
+            case HudLayoutManager.NAV_DOWN:
+                return keyControl(id, KeyEvent.KEYCODE_DPAD_DOWN, TouchIcons.ARROW_DOWN, true);
+            case HudLayoutManager.NAV_RIGHT:
+                return keyControl(id, KeyEvent.KEYCODE_DPAD_RIGHT, TouchIcons.ARROW_RIGHT, true);
+            case HudLayoutManager.NAV_ENTER: return keyControl(id, KeyEvent.KEYCODE_ENTER, TouchIcons.ENTER_KEY, false);
+            // the PS pad
+            case HudLayoutManager.CROSS: return padControl(id, PAD_A, TouchIcons.SYM_CROSS);
+            case HudLayoutManager.CIRCLE: return padControl(id, PAD_B, TouchIcons.SYM_CIRCLE);
+            case HudLayoutManager.SQUARE: return padControl(id, PAD_X, TouchIcons.SYM_SQUARE);
+            case HudLayoutManager.TRIANGLE: return padControl(id, PAD_Y, TouchIcons.SYM_TRIANGLE);
+            case HudLayoutManager.L1: return labelled(padControl(id, PAD_LEFT_SHOULDER, 0), "L1");
+            case HudLayoutManager.R1: return labelled(padControl(id, PAD_RIGHT_SHOULDER, 0), "R1");
+            case HudLayoutManager.L2: return labelled(trigger(id, AXIS_TRIGGER_LEFT, 0), "L2");
+            case HudLayoutManager.R2: return labelled(trigger(id, AXIS_TRIGGER_RIGHT, 0), "R2");
+            case HudLayoutManager.L3: return labelled(padControl(id, PAD_LEFT_STICK, 0), "L3");
+            case HudLayoutManager.R3: return labelled(padControl(id, PAD_RIGHT_STICK, 0), "R3");
+            default:
+                return null;
+        }
+    }
+
+    Control controlById(String id) {
+        for (int i = 0; i < controls.size(); i++) {
+            Control c = controls.get(i);
+            if (c.id.equals(id))
+                return c;
+        }
+        return null;
+    }
+
+    /** The eye hid everything but itself, or a gamepad hid everything. */
+    boolean controlsHidden() {
+        return !frontend && (userHidden || gamepadHidden);
+    }
+
+    /** The eye: hidden controls come back, shown ones go (all but the eye). */
+    void toggleControls() {
+        boolean wasHidden = controlsHidden();
+        userHidden = !userHidden;
+        afterHiddenChange(wasHidden);
+    }
+
+    /** Whatever went out of sight lets go of every key, stick and latch it held. */
+    private void afterHiddenChange(boolean wasHidden) {
+        if (!wasHidden && controlsHidden()) {
+            closeMenus();
+            releaseAll();
+        }
+        invalidate();
+    }
+
+    // ---- a physical gamepad (GamepadMonitor) -------------------------------------------------------------------
+
+    /** The launcher's "Auto-hide with gamepad". */
+    void setGamepadAutoHide(boolean on) {
+        autoHide = on;
+        setGamepadHidden(autoHide && gamepadConnected);
+    }
+
+    /** A gamepad was connected (the controls step aside) or the last one went (they come back at once). */
+    void setGamepadConnected(boolean connected) {
+        gamepadConnected = connected;
+        setGamepadHidden(autoHide && connected);
+    }
+
+    /** A gamepad's key or stick moved: the controls a tap brought back step aside again. */
+    void onGamepadInput() {
+        if (autoHide)
+            setGamepadHidden(true);
+    }
+
+    boolean gamepadHidden() {
+        return gamepadHidden;
+    }
+
+    private void setGamepadHidden(boolean hide) {
+        if (hide == gamepadHidden)
+            return;
+        boolean wasHidden = controlsHidden();
+        gamepadHidden = hide;
+        animate().cancel();
+        fadingOut = hide;
+        animate().alpha(hide ? 0f : 1f).setDuration(140).withEndAction(() -> {
+            fadingOut = false;
+            invalidate();
+        }).start();
+        if (hide) {
+            // a settings key a finger holds goes too
+            for (Control c : controls) {
+                if (c.pointerId != -1 || c.pressed) {
+                    release(c);
+                    c.pointerId = -1;
+                }
+            }
+        }
+        afterHiddenChange(wasHidden);
     }
 
     // A touch can end without an ACTION_UP: the system takes the gesture, the activity goes
@@ -527,249 +1167,331 @@ public class TouchControlsView extends View implements Runnable {
 
     // ---- drawing ---------------------------------------------------------
 
+    /**
+     * What is drawn now (and takes a finger): nothing before play, on a menu screen other than a settings one, with
+     * the on-screen controls off or a gamepad's auto-hide; only the eye while the eye hid the rest.
+     */
+    List<Control> shownControls() {
+        List<Control> out = new ArrayList<Control>();
+        if (frontend) {
+            if (settingsNavShown())
+                out.addAll(controls);
+            return out;
+        }
+        if (notInPlay || !padEnabled || gamepadHidden)
+            return out;
+        if (userHidden) {
+            Control eye = controlById(HudLayoutManager.EYE);
+            if (eye != null)
+                out.add(eye);
+            return out;
+        }
+        out.addAll(controls);
+        return out;
+    }
+
+    /** The stick is drawn (in play, shown, not in a cutscene). */
+    boolean stickShown() {
+        return !frontend && !notInPlay && padEnabled && !gamepadHidden && !userHidden
+                && playContext() != HudLayoutManager.CUTSCENE
+                && !HudLayoutManager.arrows(mobile, playContext(), steeringButtons);
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        int a = (int) (opacity * 255f);
-
-        // the left stick; the camera has no ring, so nothing covers the view
-        drawStick(canvas, stickX, stickY, stickRadius, knobX, knobY, 0.42f, a);
-
-        // the buttons
-        for (Control c : controls) {
-            if (!c.visible(inVehicle, frontend))
-                continue;
-            int accent = accentColor(c);
-            int ar = Color.red(accent), ag = Color.green(accent), ab = Color.blue(accent);
-
-            // dark buttons with the PlayStation colour on the rim and the symbol, as on the pad
-            int fillAlpha = (int) (a * (c.pressed ? 0.62f : 0.38f));
-            fill.setStyle(Paint.Style.FILL);
-            fill.setColor(Color.argb(fillAlpha, 16, 18, 22));
-            drawShape(canvas, c, fill);
-
-            border.setStyle(Paint.Style.STROKE);
-            border.setStrokeWidth(Math.max(2f, c.r * 0.075f));
-            border.setColor(Color.argb(c.pressed ? a : (int) (a * 0.88f), ar, ag, ab));
-            drawShape(canvas, c, border);
-
-            if (c.symbol != SYMBOL_NONE && (!frontend || isDpad(c))) {
-                drawSymbol(canvas, c, accent, a);
-            } else {
-                String label = c.label(frontend);
-                if (frontend && mapScreen && c.padButton == PAD_B)
-                    label = "MARK";
-                drawLabel(canvas, c, label, a);
+        long now = SystemClock.uptimeMillis();
+        if (stickShown() || (fadingOut && !frontend && !notInPlay && !userHidden && padEnabled
+                && playContext() != HudLayoutManager.CUTSCENE
+                && !HudLayoutManager.arrows(mobile, playContext(), steeringButtons)))
+            drawStick(canvas);
+        if (padEnabled && (!gamepadHidden || fadingOut) && (frontend ? inSettings : !notInPlay)) {
+            for (int i = 0; i < controls.size(); i++) {
+                Control c = controls.get(i);
+                if (frontend || !userHidden || c.action == ACT_EYE) drawControl(canvas, c);
             }
         }
+        if (frontend || notInPlay || !padEnabled || gamepadHidden)
+            return;
 
-        // A conversation asks the pad for yes (right) or no (left). Say so on the D-pad,
-        // since that is the one moment its arrows are not movement.
-        if (conversation && !frontend) {
-            drawConversationLabel(canvas, PAD_DPAD_RIGHT, "YES", 0xFF9BE59B, a);
-            drawConversationLabel(canvas, PAD_DPAD_LEFT, "NO", 0xFFFF9B9B, a);
+        // v1.0.0 (v41): no YES / NO under the D-pad any more (D-pad right / left still answer)
+
+        int a = (int) (opacity * 255f);
+        if (toolbar != null && !userHidden && !(mobile && cutsceneShown()))
+            toolbar.draw(canvas, fill, border, labelPaint, a);
+        GtaMenu menu = openMenu();
+        if (menu != null) {
+            menu.draw(canvas, fill, labelPaint, now);
+            restoreLabelPaint();
         }
+        if (toastText != null && now < toastUntil) {
+            GtaMenu.drawToast(canvas, fill, labelPaint, toastText, getWidth(), getHeight());
+            restoreLabelPaint();
+        }
+    }
 
-        // a small build tag, so a screenshot shows which controls are running
-        labelPaint.setTextAlign(Paint.Align.LEFT);
-        labelPaint.setTextSize(Math.max(16f, getWidth() * 0.020f));
-        labelPaint.setColor(Color.argb((int) (a * 0.62f), 156, 204, 101));
-        canvas.drawText(BUILD_TAG, getWidth() * 0.022f, getHeight() * 0.985f, labelPaint);
+    private void restoreLabelPaint() {
+        labelPaint.setTypeface(Typeface.DEFAULT_BOLD);
         labelPaint.setTextAlign(Paint.Align.CENTER);
     }
 
-    private void drawStick(Canvas canvas, float cx, float cy, float radius, float kx, float ky,
-                           float knobScale, int a) {
-        fill.setStyle(Paint.Style.FILL);
-        fill.setColor(Color.argb((int) (a * 0.26f), 10, 12, 14));
-        canvas.drawCircle(cx, cy, radius, fill);
-        border.setStyle(Paint.Style.STROKE);
-        border.setStrokeWidth(Math.max(2f, radius * 0.045f));
-        border.setColor(Color.argb((int) (a * 0.52f), 235, 238, 240));
-        canvas.drawCircle(cx, cy, radius, border);
-        fill.setColor(Color.argb((int) (a * 0.62f), 240, 243, 245));
-        canvas.drawCircle(kx, ky, radius * knobScale, fill);
-    }
-
-    private void drawShape(Canvas canvas, Control c, Paint paint) {
-        if (c.pill) {
-            float halfW = c.r * 1.45f;
-            pillRect.set(c.x - halfW, c.y - c.r, c.x + halfW, c.y + c.r);
-            canvas.drawRoundRect(pillRect, c.r, c.r, paint);
-        } else {
-            canvas.drawCircle(c.x, c.y, c.r, paint);
-        }
-    }
-
-    private static boolean isDpad(Control c) {
-        return c.padButton >= PAD_DPAD_UP && c.padButton <= PAD_DPAD_LEFT;
-    }
-
-    private Control controlForButton(int padButton) {
-        for (Control c : controls) {
-            if (c.padButton == padButton)
-                return c;
-        }
-        return null;
-    }
-
-    private void drawConversationLabel(Canvas canvas, int padButton, String text, int color, int a) {
-        Control c = controlForButton(padButton);
-        if (c == null)
+    /** Off: in play the overlay draws nothing and lets every touch through; the menus still take a finger. */
+    void setPadEnabled(boolean enabled) {
+        if (padEnabled == enabled)
             return;
-        labelPaint.setTextSize(Math.max(20f, c.r * 0.82f));
-        labelPaint.setColor(color);
-        labelPaint.setAlpha(a);
-        canvas.drawText(text, c.x, c.y + c.r * 2.05f, labelPaint);
-        labelPaint.setAlpha(255);
+        padEnabled = enabled;
+        if (!enabled && !frontend)
+            releaseAll();
+        invalidate();
     }
 
-    /** Draws the PlayStation symbol: Triangle, Circle, Cross or Square. */
-    private void drawSymbol(Canvas canvas, Control c, int color, int a) {
-        symbolPaint.setStyle(Paint.Style.STROKE);
-        symbolPaint.setStrokeWidth(Math.max(2f, c.r * (isDpad(c) ? 0.17f : 0.105f)));
-        symbolPaint.setStrokeCap(Paint.Cap.ROUND);
-        symbolPaint.setStrokeJoin(Paint.Join.ROUND);
-        symbolPaint.setColor(Color.argb(a, Color.red(color), Color.green(color), Color.blue(color)));
+    /** The icon a control shows now: the eye strikes out while the controls are hidden. */
+    int iconFor(Control c) {
+        if (c.action == ACT_EYE)
+            return userHidden ? TouchIcons.EYE_OFF : TouchIcons.EYE;
+        return c.icon;
+    }
 
-        float s = c.r * (isDpad(c) ? 0.60f : 0.50f);
-        switch (c.symbol) {
-            case SYMBOL_TRIANGLE:
-                symbolPath.reset();
-                symbolPath.moveTo(c.x, c.y - s * 1.05f);
-                symbolPath.lineTo(c.x + s * 0.95f, c.y + s * 0.62f);
-                symbolPath.lineTo(c.x - s * 0.95f, c.y + s * 0.62f);
-                symbolPath.close();
-                canvas.drawPath(symbolPath, symbolPaint);
-                break;
-            case SYMBOL_CIRCLE:
-                canvas.drawCircle(c.x, c.y, s * 0.92f, symbolPaint);
-                break;
-            case SYMBOL_CROSS:
-                canvas.drawLine(c.x - s * 0.72f, c.y - s * 0.72f, c.x + s * 0.72f, c.y + s * 0.72f,
-                        symbolPaint);
-                canvas.drawLine(c.x + s * 0.72f, c.y - s * 0.72f, c.x - s * 0.72f, c.y + s * 0.72f,
-                        symbolPaint);
-                break;
-            case SYMBOL_SQUARE:
-                canvas.drawRect(c.x - s * 0.70f, c.y - s * 0.70f, c.x + s * 0.70f, c.y + s * 0.70f,
-                        symbolPaint);
-                break;
-            case SYMBOL_UP:
-                canvas.drawLine(c.x - s * 0.78f, c.y + s * 0.32f, c.x, c.y - s * 0.42f, symbolPaint);
-                canvas.drawLine(c.x, c.y - s * 0.42f, c.x + s * 0.78f, c.y + s * 0.32f, symbolPaint);
-                break;
-            case SYMBOL_RIGHT:
-                canvas.drawLine(c.x - s * 0.32f, c.y - s * 0.78f, c.x + s * 0.42f, c.y, symbolPaint);
-                canvas.drawLine(c.x + s * 0.42f, c.y, c.x - s * 0.32f, c.y + s * 0.78f, symbolPaint);
-                break;
-            case SYMBOL_DOWN:
-                canvas.drawLine(c.x - s * 0.78f, c.y - s * 0.32f, c.x, c.y + s * 0.42f, symbolPaint);
-                canvas.drawLine(c.x, c.y + s * 0.42f, c.x + s * 0.78f, c.y - s * 0.32f, symbolPaint);
-                break;
-            case SYMBOL_LEFT:
-                canvas.drawLine(c.x + s * 0.32f, c.y - s * 0.78f, c.x - s * 0.42f, c.y, symbolPaint);
-                canvas.drawLine(c.x - s * 0.42f, c.y, c.x + s * 0.32f, c.y + s * 0.78f, symbolPaint);
-                break;
-            default:
-                break;
+    /** A glass button: the disc (smaller and ringed while pressed, green-ringed while its panel is open), its icon. */
+    private void drawControl(Canvas canvas, Control c) {
+        float r = c.r * TouchIcons.pressScale(c.pressed);
+        boolean active = c.action == ACT_KEYBOARD && toolbar != null && toolbar.keyboardOpen();
+        int ring = c.pressed ? 0xFFFFFFFF : active ? 0xFF7FD68C : 0;
+        boolean spriteDrawn = false;
+        if (mobile && !frontend && playContext() != HudLayoutManager.DPAD) {
+            long now = SystemClock.uptimeMillis();
+            float step = Math.max(1, Math.min(32, now - c.animationTime)) / 95f;
+            c.animationTime = now;
+            c.pressure = c.pressed ? Math.min(1f, c.pressure+step) : Math.max(0f, c.pressure-step);
+            if (c.pressure > 0 && c.pressure < 1) postInvalidateOnAnimation();
+            r = c.r * (1f - .1f * c.pressure);
+            // Phase 7G: the GTA Mobile icons at TouchIconAtlas.spriteAlpha (at least 0.80), crisp at any opacity.
+            // Phase 7H: L1 on foot is STATS (a label on glass), or the phone with an amber pulsing ring on a call
+            String face = HudLayoutManager.l1Face(true, playContext(), c.id, phoneActive);
+            if ("stats".equals(face)) {
+                TouchIcons.glass(canvas, fill, c.x, c.y, r, density, opacity, c.pressed ? 0xffffc65b : ring);
+                drawLabel(canvas, "STATS", c.x, c.y, r);
+                return;
+            }
+            int phoneRing = ring;
+            if ("phone".equals(face) && !c.pressed) {
+                long pulse = SystemClock.uptimeMillis() % 1200L;
+                int alpha = (int) (110 + 145 * Math.abs(600L - pulse) / 600f);
+                phoneRing = (alpha << 24) | 0x00E8A234;
+                postInvalidateOnAnimation();
+            }
+            spriteDrawn = atlas.draw(canvas, HudLayoutManager.sprite(playContext(), c.id, hasFirearm),
+                    c.x, c.y, r, TouchIconAtlas.spriteAlpha(opacity), c.pressed ? 0xffffc65b : phoneRing);
+        }
+        if (!spriteDrawn) {
+            TouchIcons.glass(canvas, fill, c.x, c.y, r, density, opacity, ring);
+            int icon = iconFor(c);
+            if (icon != 0) {
+                TouchIcons.drawOutlined(canvas, symbolPaint, icon, c.x, c.y, r * 0.5f, density, opacity, 0xFFF5F7F8);
+            } else if (c.label != null) {
+                drawLabel(canvas, c.label, c.x, c.y, r);
+            }
+        }
+        if (c.action == ACT_KEYBOARD && toolbar != null && toolbar.missionPack() > 0) {
+            // DYOM runs: an amber dot on the keyboard
+            fill.setStyle(Paint.Style.FILL);
+            fill.setColor(0xFFE8A234);
+            canvas.drawCircle(c.x + r * 0.70f, c.y - r * 0.70f, r * 0.22f, fill);
         }
     }
 
-    private void drawLabel(Canvas canvas, Control c, String label, int a) {
-        float maxWidth = c.pill ? c.r * 2.55f : c.r * 1.55f;
-        float textSize = Math.min(c.r * 1.05f, maxWidth / (0.60f * Math.max(1, label.length())));
-        textSize = Math.max(c.r * 0.42f, textSize);
-        labelPaint.setTextSize(textSize);
-        labelPaint.setColor(Color.argb(a, 245, 247, 248));
-        Paint.FontMetrics f = labelPaint.getFontMetrics();
-        canvas.drawText(label, c.x, c.y - (f.ascent + f.descent) * 0.5f, labelPaint);
+    /** The floating stick: a large glass ring and a bright knob. */
+    private void drawStick(Canvas canvas) {
+        // Phase 7I: hidden while idle, faded after a release; a redraw is asked for only while the fade runs
+        float fade = stickFade.update(SystemClock.uptimeMillis());
+        if (stickFade.animating())
+            postInvalidateOnAnimation();
+        else if (!stickFade.held() && stickPointer == -1 && (stickX != stickHomeX || stickY != stickHomeY)) {
+            // the fade is over: back home for the next time
+            stickX = stickHomeX;
+            stickY = stickHomeY;
+            knobX = stickX;
+            knobY = stickY;
+        }
+        if (fade <= StickFade.INVISIBLE)
+            return;
+        float o = opacity * fade;
+        TouchIcons.glass(canvas, fill, stickX, stickY, stickRadius, density, o * 0.8f, 0);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(TouchIcons.scaleAlpha(0xCC000000, o));
+        canvas.drawCircle(knobX, knobY, stickRadius * 0.42f + 1.25f * density, fill);
+        fill.setColor(TouchIcons.scaleAlpha(0xFFF3F5F6, Math.min(1f, opacity + 0.15f) * fade));
+        canvas.drawCircle(knobX, knobY, stickRadius * 0.42f, fill);
     }
 
-    /**
-     * Mobile San Andreas' buttons are one colour: a white ring and a white symbol on a
-     * dark translucent disc. The shoulders, Start and Select stay a little dimmer.
-     */
-    private int accentColor(Control c) {
-        switch (c.symbol) {
-            case SYMBOL_TRIANGLE:
-            case SYMBOL_CIRCLE:
-            case SYMBOL_CROSS:
-            case SYMBOL_SQUARE:
-                return 0xFFF3F5F6;
-            default:
-                break;
-        }
-        switch (c.padButton) {
-            case PAD_DPAD_UP:
-            case PAD_DPAD_RIGHT:
-            case PAD_DPAD_DOWN:
-            case PAD_DPAD_LEFT:
-                return 0xFFD7DEE2;
-            case PAD_LEFT_SHOULDER:
-            case PAD_RIGHT_SHOULDER:
-                return 0xFFB8C0C6;
-            case PAD_START:
-                return 0xFFE8ECEE;
-            case PAD_BACK:
-                return 0xFFA9B4BB;
-            default:
-                return 0xFF8FA0AC;
-        }
+    private void drawLabel(Canvas canvas, String label, float x, float y, float r) {
+        labelPaint.setTextSize(Math.max(10f * density, r * 0.62f));
+        float baseline = y - (labelPaint.ascent() + labelPaint.descent()) * 0.5f;
+        labelPaint.setStyle(Paint.Style.STROKE);
+        labelPaint.setStrokeWidth(Math.max(1.5f * density, r * 0.08f));
+        labelPaint.setColor(TouchIcons.scaleAlpha(0xB0000000, opacity));
+        canvas.drawText(label, x, baseline, labelPaint);
+        labelPaint.setStyle(Paint.Style.FILL);
+        labelPaint.setColor(TouchIcons.scaleAlpha(0xFFF5F7F8, Math.min(1f, opacity * 1.6f + 0.2f)));
+        canvas.drawText(label, x, baseline, labelPaint);
     }
 
     // ---- the game's state ------------------------------------------------
 
-    /**
-     * Called when the game starts or stops a vehicle and when a menu opens or closes.
-     * The pad changes with it, and a menu releases everything so a direction held when the
-     * menu opened cannot move CJ behind it.
-     */
-    public void setGameState(boolean vehicle, boolean menu, boolean map, boolean talk) {
-        if (vehicle != inVehicle) {
-            for (Control c : controls) {
-                if (c.pressed && !c.visible(vehicle, frontend)) {
-                    release(c);
-                    c.pointerId = -1;
-                }
-            }
-            inVehicle = vehicle;
+    /** The 0x8001 message: GameActivity hands its bits over as the game sent them (osw_linux.cpp). */
+    public void setGameStateBits(int state) {
+        setGameState((state & 1) != 0, (state & 2) != 0, (state & 4) != 0, (state & 8) != 0, (state & 16) != 0,
+                (state & 32) != 0, (state & 64) != 0, (state & 128) != 0, (state & 256) != 0, (state & 512) != 0,
+                (state & 1024) != 0);
+        setContextBits((state & 2048) != 0, (state & 4096) != 0);
+        setDyomBits((state & 8192) != 0, (state & 16384) != 0);
+    }
+
+    /** v1.0.0 (v41): bits 8192 (DYOM's camera screen: DYOM_CAM) and 16384 (DYOM takes a text). */
+    public void setDyomBits(boolean cam, boolean typing) {
+        if (typing != dyomTyping) {
+            dyomTyping = typing;
+            if (toolbar != null)
+                toolbar.setDyomTyping(typing);
             invalidate();
         }
+        if (cam != dyomCam) {
+            dyomCam = cam;
+            rebuildControls();
+        }
+    }
+
+    boolean dyomTyping() {
+        return dyomTyping;
+    }
+
+    /** Phase 7G: bits 2048 (a vehicle in reach) and 4096 (the phone): GTA Mobile's Enter and phone follow them. */
+    public void setContextBits(boolean vehicleNear, boolean phone) {
+        if (vehicleNear == nearVehicle && phone == phoneActive)
+            return;
+        nearVehicle = vehicleNear;
+        phoneActive = phone;
+        if (mobile)
+            rebuildControls();
+    }
+
+    boolean enterShown() {
+        return controlById(HudLayoutManager.MOBILE_ENTER) != null;
+    }
+
+    boolean phoneShown() {
+        return controlById(HudLayoutManager.MOBILE_PHONE) != null;
+    }
+
+    public void setGameState(boolean vehicle, boolean menu, boolean map, boolean talk, boolean scriptMenuOpen,
+                             boolean cutsceneNow) {
+        setGameState(vehicle, menu, map, talk, scriptMenuOpen, cutsceneNow, false, false, false, false, false);
+    }
+
+    /**
+     * notPlaying: bit 64 (the start-up, splash, intro videos and loading screens); settings: 128, a settings screen
+     * of the menus; firearm: 256; aircraft: 512 (a plane or a helicopter); bicycle: 1024.
+     */
+    public void setGameState(boolean vehicle, boolean menu, boolean map, boolean talk, boolean scriptMenuOpen,
+                             boolean cutsceneNow, boolean notPlaying, boolean settings, boolean firearm,
+                             boolean aircraft, boolean bicycle) {
+        boolean relayout = false;
+        if (notPlaying != notInPlay) {
+            if (notPlaying)
+                releaseAll();
+            endSkipTap();
+            notInPlay = notPlaying;
+            relayout = true;
+        }
+        if (scriptMenuOpen != scriptMenu) {
+            // a held arrow the new set still has keeps the key it sent until its finger lifts
+            scriptMenu = scriptMenuOpen;
+            relayout = true;
+        }
+        if (cutsceneNow != cutscene) {
+            if (mobile && cutsceneNow) releaseAll();
+            endSkipTap();
+            cutscene = cutsceneNow;
+            cutsceneOverride = false;
+            relayout = true;
+        }
+        if (vehicle != inVehicle || aircraft != inAircraft || bicycle != onBicycle) {
+            inVehicle = vehicle;
+            inAircraft = aircraft;
+            onBicycle = bicycle;
+            relayout = true;
+        }
         if (menu != frontend) {
+            closeMenus();
             releaseAll();
             frontend = menu;
-            invalidate();
+            resetFrontendTouches(true);
+            relayout = true;
+        }
+        if (settings != inSettings) {
+            inSettings = settings;
+            relayout = true;
         }
         if (map != mapScreen) {
             mapScreen = map;
+            tapPointer = -1;
+            resetFrontendTouches(true);
             invalidate();
         }
         if (talk != conversation) {
             conversation = talk;
+            relayout = true;
+        }
+        if (firearm != hasFirearm) {
+            hasFirearm = firearm;
             invalidate();
         }
+        if (relayout)
+            rebuildControls();
     }
 
     // ---- touch -----------------------------------------------------------
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        // before play: a tap anywhere is ENTER, which skips the splash and the intro videos; nothing else is drawn
+        // or pressed
+        if (notInPlay && !frontend) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN && skipPointer == -1) {
+                skipPointer = event.getPointerId(event.getActionIndex());
+                SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_ENTER);
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                endSkipTap();
+            }
+            return true;
+        }
+        // a gamepad hid the controls: a tap on the screen brings them back (in play the tap does nothing else; in a
+        // menu it is still the menu's)
+        if (gamepadHidden && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            setGamepadHidden(false);
+            if (!frontend)
+                return true;
+        }
+        if (!padEnabled && !frontend)
+            return false;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 // A down starts a gesture. Anything still marked held is a touch Android never
                 // sent the end of: let it go before this one starts, or a lost up leaves CJ
                 // walking on his own.
-                releaseAll();
+                releaseTouches();
                 pointerDown(event, event.getActionIndex());
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
                 pointerDown(event, event.getActionIndex());
                 break;
             case MotionEvent.ACTION_MOVE:
-                pointerMove(event);
-                releaseLostPointers(event);
-                break;
+                // a camera drag draws nothing: only the stick's knob and a scrolled menu need a frame,
+                // so a drag no longer redraws the whole overlay at the touch rate
+                if (pointerMove(event) | releaseLostPointers(event))
+                    invalidate();
+                return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
                 pointerUp(event, event.getActionIndex());
@@ -785,51 +1507,108 @@ public class TouchControlsView extends View implements Runnable {
         return true;
     }
 
-    private void pointerDown(MotionEvent event, int index) {
-        int id = event.getPointerId(index);
-        float x = event.getX(index);
-        float y = event.getY(index);
-
-        // a button under the finger, nearest first
+    /** The shown button under a finger, nearest first, or null. */
+    private Control hitControl(float x, float y) {
         Control hit = null;
         float best = Float.MAX_VALUE;
-        for (Control c : controls) {
-            if (!c.visible(inVehicle, frontend))
-                continue;
+        for (Control c : shownControls()) {
             float distance = hitDistance(c, x, y);
             if (distance <= 1.15f && distance < best) {
                 hit = c;
                 best = distance;
             }
         }
+        return hit;
+    }
+
+    /** True if x is in the movement stick's half of the screen. */
+    private boolean inStickHalf(float x) {
+        return inStickHalf(x, getWidth());
+    }
+
+    /** v1.0.0 (v44): the whole left half of a w wide screen is the stick's (the dock's buttons are asked first). */
+    static boolean inStickHalf(float x, float w) {
+        return x < w * 0.50f;
+    }
+
+    /**
+     * v1.0.0 (v44): where a thumb landing at x, y in the stick's half puts the stick on a w x h screen: its directions
+     * count from the thumb ({originX, originY} = {x, y}), and its ring is drawn there too, only kept on the screen
+     * (never sent back home: near the radar or the edge the ring jumped away from the thumb). {originX, originY,
+     * ringX, ringY}
+     */
+    static float[] stickPlacement(float x, float y, float w, float h, float radius) {
+        float ringX = Math.max(radius * 0.35f, Math.min(x, w * 0.52f));
+        float ringY = Math.max(radius * 0.35f, Math.min(y, h - radius * 0.35f));
+        return new float[] {x, y, ringX, ringY};
+    }
+
+    private void pointerDown(MotionEvent event, int index) {
+        int id = event.getPointerId(index);
+        float x = event.getX(index);
+        float y = event.getY(index);
+
+        // an open menu has every finger, wherever it lands
+        GtaMenu menu = openMenu();
+        if (menu != null) {
+            menu.pointerDown(id, x, y);
+            return;
+        }
+
+        // the game's menus: a settings screen's keys first; otherwise a finger is the mouse, two pinch the map
+        if (frontend) {
+            Control key = hitControl(x, y);
+            if (key != null) {
+                if (key.pointerId == -1 && press(key))
+                    key.pointerId = id;
+                return;
+            }
+            frontendDown(id, x, y, event.getEventTime());
+            return;
+        }
+
+        // the toolbar's KEY panel is drawn on top, so it is asked first; a finger on it does nothing else
+        if (!(mobile && cutsceneShown()) && !controlsHidden() && toolbar != null && toolbar.pointerDown(id, x, y))
+            return;
+
+        // a button under the finger (only the eye while the controls are hidden)
+        Control hit = hitControl(x, y);
         if (hit != null) {
             if (hit.pointerId == -1 && press(hit))
                 hit.pointerId = id;
             return;
         }
+        if (controlsHidden())
+            return;
+        // Phase 7H: in a cutscene a tap off the buttons does nothing (only SKIP skips): GTA Mobile's tap-anywhere
+        // skip ended cutscenes by accident
+        if (mobile && cutsceneShown())
+            return;
 
-        // the left part of the screen is the movement stick: it appears where the thumb lands,
-        // so it can be kept off the radar at the bottom left
+        // a touch that does not move at the left is also the minimap's waypoint tap (the game takes it only on the
+        // radar itself)
         if (x < getWidth() * 0.45f) {
-            // a touch that does not move is also the minimap's waypoint tap; the game
-            // takes it only on the radar itself
-            if (!frontend) {
-                tapPointer = id;
-                tapDownX = x;
-                tapDownY = y;
-                tapDownTime = event.getEventTime();
-            }
-            if (stickPointer == -1) {
+            tapPointer = id;
+            tapDownX = x;
+            tapDownY = y;
+            tapDownTime = event.getEventTime();
+        }
+
+        // the stick's half of the screen: it appears where the thumb lands, so it can be kept off the radar
+        if (inStickHalf(x)) {
+            if (stickPointer == -1 && stickShown()) {
                 stickPointer = id;
-                stickX = Math.max(stickRadius * 0.7f,
-                        Math.min(x, getWidth() * 0.45f - stickRadius * 0.3f));
-                stickY = Math.max(stickRadius * 0.7f,
-                        Math.min(y, getHeight() - stickRadius * 0.7f));
-                // directions count from the ring the thumb can see, not from a clamped point
-                stickOriginX = stickX;
-                stickOriginY = stickY;
+                // v1.0.0 (v44): under the thumb, wherever it lands in the left half (no jump home near the radar)
+                float[] at = stickPlacement(x, y, getWidth(), getHeight(), stickRadius);
+                stickOriginX = at[0];
+                stickOriginY = at[1];
+                stickX = at[2];
+                stickY = at[3];
                 knobX = stickX;
                 knobY = stickY;
+                stickFade.press();  // Phase 7I: shown at once under the thumb
+                applyDyomCam();     // v1.0.0 (v41): DYOM_CAM: Circle with the stick (the camera moves)
+                invalidate();
                 // a direction a lost touch left held goes with the new one
                 for (int d = 0; d < 4; d++)
                     setMenuDirection(d, false);
@@ -837,9 +1616,8 @@ public class TouchControlsView extends View implements Runnable {
             return;
         }
 
-        // everything else in the right part of the screen is the camera: drag anywhere,
-        // as on mobile San Andreas, and nothing is drawn under the thumb
-        if (!frontend && lookPointer == -1) {
+        // everything else is the camera: drag anywhere, as on mobile, and nothing is drawn under the thumb
+        if (lookPointer == -1) {
             lookPointer = id;
             beginLook(x, y);
         }
@@ -851,32 +1629,76 @@ public class TouchControlsView extends View implements Runnable {
     }
 
     private static float hitDistance(Control c, float x, float y) {
-        float dx = x - c.x;
-        float dy = y - c.y;
-        if (c.pill) {
-            float halfW = c.r * 1.45f;
-            return Math.max(Math.abs(dx) / halfW, Math.abs(dy) / c.r);
-        }
-        return (float) Math.hypot(dx, dy) / c.r;
+        return (float) Math.hypot(x - c.x, y - c.y) / c.r;
     }
 
-    private void pointerMove(MotionEvent event) {
+    /** True when something drawn moved. */
+    private boolean pointerMove(MotionEvent event) {
+        if (frontend)
+            return frontendMove(event);
+        boolean changed = false;
+        GtaMenu menu = openMenu();
         for (int i = 0; i < event.getPointerCount(); i++) {
             int id = event.getPointerId(i);
             float x = event.getX(i);
             float y = event.getY(i);
-            if (id == stickPointer) {
+            if (HudLayoutManager.arrows(mobile, playContext(), steeringButtons)) {
+                Control left = controlById(HudLayoutManager.LEFT), right = controlById(HudLayoutManager.RIGHT);
+                if (left != null && right != null && (left.pointerId == id || right.pointerId == id)) {
+                    Control current = left.pointerId == id ? left : right;
+                    Control target = hitDistance(left,x,y) < hitDistance(right,x,y) ? left : right;
+                    if (target != current && target.pointerId == -1) {
+                        release(current);
+                        current.pointerId = -1;
+                        press(target);
+                        target.pointerId = id;
+                        changed = true;
+                    }
+                    continue;
+                }
+            }
+            boolean slid = id == tapPointer && Math.hypot(x - tapDownX, y - tapDownY) > tapSlop();
+            if (menu != null && menu.owns(id)) {
+                changed |= menu.pointerMove(id, x, y);
+            } else if (toolbar != null && toolbar.owns(id)) {
+                // v1.0.0: the keyboard panel's header drag; a finger on a key stays where it is
+                changed |= toolbar.pointerMove(id, x, y);
+            } else if (id == stickPointer) {
+                float oldX = knobX, oldY = knobY;
                 updateStick(x, y);
-                if (id == tapPointer && Math.hypot(x - tapDownX, y - tapDownY) > tapSlop())
-                    tapPointer = -1;
+                changed |= oldX != knobX || oldY != knobY;
             } else if (id == lookPointer) {
                 updateLook(x, y);
             }
+            if (slid)
+                tapPointer = -1;
         }
+        return changed;
     }
 
     private void pointerUp(MotionEvent event, int index) {
+        if (event.getPointerId(index) == skipPointer) endSkipTap();
         int id = event.getPointerId(index);
+        if (frontend) {
+            for (Control c : controls) {
+                if (c.pointerId == id) {
+                    release(c);
+                    c.pointerId = -1;
+                    return;
+                }
+            }
+            frontendUp(id, event.getX(index), event.getY(index), event.getEventTime(), event);
+            return;
+        }
+        GtaMenu menu = openMenu();
+        if (menu != null && menu.owns(id)) {
+            menu.pointerUp(id, event.getX(index), event.getY(index));
+            return;
+        }
+        if (toolbar != null && toolbar.owns(id)) {
+            toolbar.pointerUp(id, event.getX(index), event.getY(index));
+            return;
+        }
         for (Control c : controls) {
             if (c.pointerId == id) {
                 release(c);
@@ -890,10 +1712,10 @@ public class TouchControlsView extends View implements Runnable {
             if (event.getEventTime() - tapDownTime < 350 &&
                 Math.hypot(x - tapDownX, y - tapDownY) <= tapSlop() &&
                 getWidth() > 0 && getHeight() > 0)
-                nativeRadarTap(x / getWidth(), y / getHeight());
+                nativeRadarTap(normalized(x, 0), normalized(y, 1));
         }
         if (id == stickPointer)
-            releaseStick();
+            releaseStick(true);
         if (id == lookPointer)
             releaseLook();
     }
@@ -903,31 +1725,89 @@ public class TouchControlsView extends View implements Runnable {
      * Android can lose one when a system gesture or a second window takes over. Releasing
      * it here keeps a direction or a button from staying held forever.
      */
-    private void releaseLostPointers(MotionEvent event) {
+    private boolean releaseLostPointers(MotionEvent event) {
+        boolean changed = false;
         for (Control c : controls) {
             if (c.pointerId != -1 && event.findPointerIndex(c.pointerId) == -1) {
                 release(c);
                 c.pointerId = -1;
+                changed = true;
             }
         }
-        if (stickPointer != -1 && event.findPointerIndex(stickPointer) == -1)
-            releaseStick();
+        if (frontend) {
+            if (menuPointer != -1 && event.findPointerIndex(menuPointer) == -1) {
+                if (menuDragging)
+                    nativeMenuPointer(MENU_RELEASE, 0f, 0f);
+                menuPointer = -1;
+                menuDragging = false;
+            }
+            if (mapPointerB != -1 && event.findPointerIndex(mapPointerB) == -1)
+                mapPointerB = -1;
+            if (mapPointerA != -1 && event.findPointerIndex(mapPointerA) == -1) {
+                mapPointerA = mapPointerB;
+                mapLastAX = mapLastBX;
+                mapLastAY = mapLastBY;
+                mapPointerB = -1;
+            }
+            return changed;
+        }
+        GtaMenu menu = openMenu();
+        if (menu != null) {
+            for (int id : menu.ownedPointers()) {
+                if (event.findPointerIndex(id) == -1) {
+                    menu.pointerLost(id);
+                    changed = true;
+                }
+            }
+        }
+        if (toolbar != null) {
+            for (int id : toolbar.ownedPointers()) {
+                if (event.findPointerIndex(id) == -1) {
+                    toolbar.pointerUp(id);
+                    changed = true;
+                }
+            }
+        }
+        if (stickPointer != -1 && event.findPointerIndex(stickPointer) == -1) {
+            releaseStick(true);
+            changed = true;
+        }
         if (lookPointer != -1 && event.findPointerIndex(lookPointer) == -1)
             releaseLook();
+        return changed;
     }
 
     private void releaseStick() {
+        releaseStick(false);
+    }
+
+    /**
+     * Phase 7I: fade, a thumb lifted: the ring stays where it was and fades out (drawStick), its knob back in the
+     * middle; otherwise (a pause, a menu, the stick no longer shown) it is gone at once, back home.
+     */
+    private void releaseStick(boolean fade) {
         stickPointer = -1;
-        stickX = stickHomeX;
-        stickY = stickHomeY;
-        knobX = stickX;
-        knobY = stickY;
+        if (fade) {
+            stickFade.release(SystemClock.uptimeMillis());
+            knobX = stickX;
+            knobY = stickY;
+            invalidate();
+        } else {
+            stickFade.reset();
+            stickX = stickHomeX;
+            stickY = stickHomeY;
+            knobX = stickX;
+            knobY = stickY;
+        }
+        stickAxisX = 0;
+        stickAxisY = 0;
         if (frontend) {
             for (int d = 0; d < 4; d++)
                 setMenuDirection(d, false);
         } else {
             setAxis(AXIS_LEFT_X, 0);
             setAxis(AXIS_LEFT_Y, 0);
+            applyDyomCam();  // v1.0.0 (v41): DYOM_CAM: Circle lets go, the drag may turn
         }
     }
 
@@ -942,6 +1822,8 @@ public class TouchControlsView extends View implements Runnable {
         if (lookAccX != 0f || lookAccY != 0f)
             sendLookMouse(lookAccX, lookAccY);
         lookAccX = lookAccY = 0f;
+        dyomDrag.end();
+        applyDyomCam();  // v1.0.0 (v41): DYOM_CAM: the drag's stick centres
         // the right stick is no longer the camera, but leave it centred for an older
         // game state or a pad that still reads it
         setAxis(AXIS_RIGHT_X, 0);
@@ -950,45 +1832,179 @@ public class TouchControlsView extends View implements Runnable {
 
     private boolean press(Control c) {
         c.pressed = true;
-        if (c.opensCheats) {
-            showCheats();
-        } else if (c.alwaysKey) {
-            SDLActivity.onNativeKeyDown(c.menuKey);
+        c.downTime = SystemClock.uptimeMillis();
+        c.sentKey = 0;
+        c.sentPad = -1;
+        c.sentAxis = -1;
+        c.sentAxes = null;
+        c.sentVk = 0;
+        c.holdBrief = false;
+        c.repeatToken++;
+        switch (c.action) {
+            case ACT_CHEATS:
+                openGtaMenu(cheatMenu);
+                return true;
+            case ACT_CLEO:
+                openCleoMenu();
+                return true;
+            case ACT_EYE:
+                // v1.0.0: in a cutscene the eye is the way back to the controls (and away from them again)
+                if (cutscene && !userHidden) {
+                    cutsceneOverride = !cutsceneOverride;
+                    showToast(cutsceneOverride ? "Kontrol ditampilkan selama cutscene" : "Kontrol disembunyikan (cutscene)");
+                    rebuildControls();
+                    return true;
+                }
+                toggleControls();
+                return true;
+            case ACT_KEYBOARD:
+                if (toolbar != null)
+                    toolbar.toggleKeyboard();
+                invalidate();
+                return true;
+            case ACT_DYOM_HEIGHT:
+                if (HudLayoutManager.DYOM_UP.equals(c.id))
+                    dyomUp = true;
+                else
+                    dyomDown = true;
+                applyDyomCam();
+                return true;
+            default:
+                break;
+        }
+        if (HudLayoutManager.LEFT.equals(c.id) || HudLayoutManager.RIGHT.equals(c.id)) {
+            setAxis(AXIS_LEFT_X, HudLayoutManager.LEFT.equals(c.id) ? -32767 : 32767);
+            return true;
+        }
+        if (c.alwaysKey) {
+            c.sentKey = c.menuKey;
         } else if (frontend) {
-            // on the map screen Circle marks the waypoint, as the pad's does there;
-            // Start still backs out of the map
-            if (mapScreen && c.padButton == PAD_B)
-                nativePadButton(PAD_B, true);
-            else if (c.menuKey != 0)
-                SDLActivity.onNativeKeyDown(c.menuKey);
+            if (c.menuKey != 0)
+                c.sentKey = c.menuKey;
+        } else if (c.axes != null) {
+            c.sentAxes = c.axes;
         } else if (c.triggerAxis != -1) {
-            setAxis(c.triggerAxis, TRIGGER_PRESSED);
-        } else {
-            nativePadButton(c.padButton, true);
+            c.sentAxis = c.triggerAxis;
+        } else if (c.padButton != -1) {
+            c.sentPad = c.padButton;
+            if (scriptMenu) {
+                // a script menu's loop must see a quick tap, and its arrows read the keyboard too
+                c.holdBrief = true;
+                c.sentVk = scriptMenuKey(c.padButton);
+            }
+        }
+        if (c.sentPad != -1 && HudLayoutManager.DYOM_CANCEL.equals(c.id)) {
+            // v1.0.0 (v41): DYOM's "F to cancel" (VEHICLE_ENTER_EXIT: Triangle); the key F goes too
+            c.sentVk = 'F';
+            c.holdBrief = true;
+        } else if (c.sentPad != -1 && HudLayoutManager.DYOM_SELECT.equals(c.id)) {
+            c.holdBrief = true;  // a quick tap is still seen by DYOM's loop
+        }
+        if (c.sentKey != 0) {
+            SDLActivity.onNativeKeyDown(c.sentKey);
+            if (c.repeat)
+                scheduleRepeat(c, c.sentKey, c.repeatToken, REPEAT_DELAY_MS);
+        }
+        if (c.sentPad != -1) {
+            nativePadButton(c.sentPad, true);
+            int scriptButton = scriptButtonOf(c.sentPad);
+            if (scriptButton != -1)
+                nativeScriptPad(scriptButton, true);
+        }
+        if (c.sentAxis != -1) {
+            setAxis(c.sentAxis, TRIGGER_PRESSED);
+            nativeScriptPad(c.sentAxis == AXIS_TRIGGER_LEFT ? ModControls.L2 : ModControls.R2, true);
+        }
+        if (c.sentAxes != null) {
+            for (int axis : c.sentAxes)
+                setAxis(axis, TRIGGER_PRESSED);
+        }
+        if (c.sentVk != 0) {
+            GameActivity.nativePulseKeyCombo(new int[]{c.sentVk}, ModToolbar.PULSE_FRAMES);
+            GameActivity.nativeSetVirtualKey(c.sentVk, true);
         }
         return true;
     }
 
+    /** A held settings arrow steps again: the key goes up and down while the same press holds it. */
+    private void scheduleRepeat(final Control c, final int key, final int token, long delay) {
+        postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!c.pressed || c.sentKey != key || c.repeatToken != token)
+                    return;
+                SDLActivity.onNativeKeyUp(key);
+                SDLActivity.onNativeKeyDown(key);
+                postDelayed(this, REPEAT_MS);
+            }
+        }, delay);
+    }
+
+    /** The keyboard arrow a D-pad button also holds in a script menu, or 0. */
+    static int scriptMenuKey(int padButton) {
+        switch (padButton) {
+            case PAD_DPAD_UP: return ModControls.VK_UP;
+            case PAD_DPAD_DOWN: return ModControls.VK_DOWN;
+            case PAD_DPAD_LEFT: return ModControls.VK_LEFT;
+            case PAD_DPAD_RIGHT: return ModControls.VK_RIGHT;
+            default: return 0;
+        }
+    }
+
+    /** Undoes what press() sent, whatever the screen is now; a brief script-menu tap is held MIN_PRESS_MS. */
     private void release(Control c) {
         if (!c.pressed)
             return;
-        if (c.opensCheats) {
-            c.pressed = false;
+        c.pressed = false;
+        c.repeatToken++;
+        if (HudLayoutManager.LEFT.equals(c.id) || HudLayoutManager.RIGHT.equals(c.id)) {
+            Control other = controlById(HudLayoutManager.LEFT.equals(c.id) ? HudLayoutManager.RIGHT : HudLayoutManager.LEFT);
+            setAxis(AXIS_LEFT_X, other != null && other.pressed ? (HudLayoutManager.LEFT.equals(other.id) ? -32767 : 32767) : 0);
             return;
         }
-        if (c.alwaysKey) {
-            SDLActivity.onNativeKeyUp(c.menuKey);
-        } else if (frontend) {
-            if (mapScreen && c.padButton == PAD_B)
-                nativePadButton(PAD_B, false);
-            else if (c.menuKey != 0)
-                SDLActivity.onNativeKeyUp(c.menuKey);
-        } else if (c.triggerAxis != -1) {
-            setAxis(c.triggerAxis, TRIGGER_RELEASED);
-        } else {
-            nativePadButton(c.padButton, false);
+        if (c.action == ACT_DYOM_HEIGHT) {
+            if (HudLayoutManager.DYOM_UP.equals(c.id))
+                dyomUp = false;
+            else
+                dyomDown = false;
+            applyDyomCam();
+            return;
         }
-        c.pressed = false;
+        if (c.action != ACT_NONE)
+            return;
+        final int key = c.sentKey, pad = c.sentPad, axis = c.sentAxis, vk = c.sentVk;
+        final int[] axes = c.sentAxes;
+        c.sentKey = 0;
+        c.sentPad = -1;
+        c.sentAxis = -1;
+        c.sentAxes = null;
+        c.sentVk = 0;
+        Runnable up = () -> {
+            if (key != 0)
+                SDLActivity.onNativeKeyUp(key);
+            if (pad != -1) {
+                nativePadButton(pad, false);
+                int scriptButton = scriptButtonOf(pad);
+                if (scriptButton != -1)
+                    nativeScriptPad(scriptButton, false);
+            }
+            if (axis != -1) {
+                setAxis(axis, TRIGGER_RELEASED);
+                nativeScriptPad(axis == AXIS_TRIGGER_LEFT ? ModControls.L2 : ModControls.R2, false);
+            }
+            if (axes != null) {
+                for (int a : axes)
+                    setAxis(a, TRIGGER_RELEASED);
+            }
+            if (vk != 0)
+                GameActivity.nativeSetVirtualKey(vk, false);
+        };
+        long left = MIN_PRESS_MS - (SystemClock.uptimeMillis() - c.downTime);
+        if (c.holdBrief && left > 0)
+            postDelayed(up, left);
+        else
+            up.run();
+        c.holdBrief = false;
     }
 
     private void updateStick(float x, float y) {
@@ -1017,12 +2033,10 @@ public class TouchControlsView extends View implements Runnable {
         // the pad's own dead zone is 0.3 of the radius in CapturePad; below it the stick is
         // centred, and the knob still follows the thumb so the pad feels alive
         if (length < STICK_DEAD) {
-            setAxis(AXIS_LEFT_X, 0);
-            setAxis(AXIS_LEFT_Y, 0);
+            setStickAxes(0, 0);
             return;
         }
-        setAxis(AXIS_LEFT_X, (int) (shownX * 32767f));
-        setAxis(AXIS_LEFT_Y, (int) (shownY * 32767f));
+        setStickAxes((int) (shownX * 32767f), (int) (shownY * 32767f));
     }
 
     private void updateLook(float x, float y) {
@@ -1058,6 +2072,12 @@ public class TouchControlsView extends View implements Runnable {
         if (lookPointer == -1) {
             lookTicking = false;
             return;
+        }
+        // v1.0.0 (v41): DYOM_CAM: the drag also turns DYOM's camera, as the left stick alone (its "cursor keys")
+        if (dyomCamOn) {
+            dyomDrag.frame(lookAccX, lookAccY, SystemClock.uptimeMillis(), Math.min(getWidth(), getHeight()),
+                    lookSensitivity);
+            applyDyomCam();
         }
         // This frame's drag, as relative mouse motion. The game's mouse camera turns a
         // pixel of mouse at a time, so quick swipes and slow ones behave the same way
@@ -1136,8 +2156,159 @@ public class TouchControlsView extends View implements Runnable {
         }
     }
 
+    /** The skip tap's ENTER goes up (its finger lifted, or play started under it). */
+    private void endSkipTap() {
+        if (skipPointer != -1) {
+            skipPointer = -1;
+            SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_ENTER);
+        }
+    }
+
     /** Releases everything: called when the game pauses, loses focus, or opens a menu. */
     public void releaseAll() {
+        endSkipTap();
+        if (toolbar != null)
+            toolbar.releaseAll();
+        // a pause, a lost focus or the game's menu: an open CHEAT or CLEO menu goes with its keys
+        closeMenus();
+        releaseTouches();
+    }
+
+    // ---- the game's menus and map, by touch ----------------------------------
+
+    /**
+     * Forgets the fingers on the menus. cancel: also let the game's button go now (the menu or the map changed under
+     * a finger); a new touch does not cancel, so a quick second tap never cuts the first one's click short.
+     */
+    private void resetFrontendTouches(boolean cancel) {
+        boolean wasDragging = menuDragging;
+        menuPointer = -1;
+        menuDragging = false;
+        menuMoved = false;
+        mapPointerA = mapPointerB = -1;
+        if (cancel || wasDragging)
+            nativeMenuPointer(MENU_CANCEL, 0f, 0f);
+    }
+
+    private void frontendDown(int id, float x, float y, long time) {
+        int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
+        if (mapScreen) {
+            if (mapPointerA == -1) {
+                mapPointerA = id;
+                mapLastAX = x;
+                mapLastAY = y;
+                // a touch that does not move is a tap: the waypoint, or the map's own row below it
+                tapPointer = id;
+                tapDownX = x;
+                tapDownY = y;
+                tapDownTime = time;
+            } else if (mapPointerB == -1) {
+                mapPointerB = id;
+                mapLastBX = x;
+                mapLastBY = y;
+                tapPointer = -1;  // two fingers are a pinch, never a tap
+            }
+            return;
+        }
+        if (menuPointer == -1) {
+            menuPointer = id;
+            menuDownX = x;
+            menuDownY = y;
+            menuDragging = false;
+            menuMoved = false;
+            menuPoint(MENU_HOVER, x, y);
+        }
+    }
+
+    private boolean frontendMove(MotionEvent event) {
+        int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
+        float slop = tapSlop();
+        if (mapScreen) {
+            int ia = mapPointerA == -1 ? -1 : event.findPointerIndex(mapPointerA);
+            int ib = mapPointerB == -1 ? -1 : event.findPointerIndex(mapPointerB);
+            if (ia != -1 && ib != -1) {
+                float ax = event.getX(ia), ay = event.getY(ia), bx = event.getX(ib), by = event.getY(ib);
+                MapGesture g = MapGesture.pinch(mapLastAX, mapLastAY, mapLastBX, mapLastBY, ax, ay, bx, by, w, h);
+                if (g != null)
+                    nativeMapGesture(g.dx, g.dy, g.zoom, g.cx, g.cy);
+                mapLastAX = ax;
+                mapLastAY = ay;
+                mapLastBX = bx;
+                mapLastBY = by;
+            } else if (ia != -1) {
+                float ax = event.getX(ia), ay = event.getY(ia);
+                if (tapPointer == mapPointerA && Math.hypot(ax - tapDownX, ay - tapDownY) > slop)
+                    tapPointer = -1;
+                if (tapPointer != mapPointerA && (ax != mapLastAX || ay != mapLastAY)) {
+                    // the whole way from the last sent place, so the slop a tap allows is not lost from a pan
+                    nativeMapGesture((ax - mapLastAX) / w, (ay - mapLastAY) / h, 1f, 0f, 0f);
+                    mapLastAX = ax;
+                    mapLastAY = ay;
+                }
+            }
+            return false;
+        }
+        if (menuPointer == -1)
+            return false;
+        int i = event.findPointerIndex(menuPointer);
+        if (i == -1)
+            return false;
+        float x = event.getX(i), y = event.getY(i);
+        float dx = x - menuDownX, dy = y - menuDownY;
+        if (!menuDragging && !menuMoved && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.2f) {
+            // sideways: a slider (brightness, volumes, draw distance, mouse speed) follows the held button
+            menuDragging = true;
+            menuPoint(MENU_DRAG_BEGIN, x, y);
+            return false;
+        }
+        if (!menuDragging && Math.hypot(dx, dy) > slop * 2f)
+            menuMoved = true;  // a slide over the list: the cursor follows, and lifting picks nothing
+        menuPoint(MENU_HOVER, x, y);
+        return false;
+    }
+
+    private void frontendUp(int id, float x, float y, long time, MotionEvent event) {
+        int w = Math.max(1, getWidth()), h = Math.max(1, getHeight());
+        if (mapScreen) {
+            if (id == tapPointer) {
+                tapPointer = -1;
+                if (time - tapDownTime < 350 && Math.hypot(x - tapDownX, y - tapDownY) <= tapSlop()) {
+                    if (normalized(y, 1) >= MAP_ROW_TOP)
+                        menuPoint(MENU_CLICK, x, y);  // the map screen's own entries
+                    else
+                        nativeMapTap(normalized(x, 0), normalized(y, 1));
+                }
+            }
+            if (id == mapPointerB) {
+                mapPointerB = -1;
+            } else if (id == mapPointerA) {
+                // the second finger, if any, carries the pan on from where it is now
+                mapPointerA = mapPointerB;
+                mapLastAX = mapLastBX;
+                mapLastAY = mapLastBY;
+                mapPointerB = -1;
+            }
+            return;
+        }
+        if (id != menuPointer)
+            return;
+        menuPointer = -1;
+        if (menuDragging)
+            menuPoint(MENU_RELEASE, x, y);
+        else if (!menuMoved)
+            menuPoint(MENU_CLICK, x, y);
+        menuDragging = false;
+        menuMoved = false;
+    }
+
+    /** What fingers hold; the toolbar's latched SHIFT and CTRL stay down. */
+    private void releaseTouches() {
+        resetFrontendTouches(false);
+        if (toolbar != null)
+            toolbar.releaseHeld();
+        GtaMenu menu = openMenu();
+        if (menu != null)
+            menu.resetTouches();
         for (Control c : controls) {
             if (c.pointerId != -1 || c.pressed) {
                 release(c);
@@ -1151,6 +2322,7 @@ public class TouchControlsView extends View implements Runnable {
             setMenuDirection(d, false);
         setAxis(AXIS_TRIGGER_LEFT, TRIGGER_RELEASED);
         setAxis(AXIS_TRIGGER_RIGHT, TRIGGER_RELEASED);
+        nativeScriptPad(-1, false);
         invalidate();
     }
 }

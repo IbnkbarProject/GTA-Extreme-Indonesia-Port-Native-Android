@@ -1,3 +1,6 @@
+#if defined(PLATFORM_LINUX)
+extern "C" void PortLimitsApplyStreamingMemory(void);
+#endif
 #include "FileLoader.h"
 #if defined(GTA_FIXES)
 #include <string>
@@ -1032,8 +1035,19 @@ void CFileLoader::LoadCollisionFile(const char *pFilename, uint8 level)
                     pColModel = &pModel->GetColModel();
                 else
                 {
+#if defined(PLATFORM_LINUX)
+                    // the outer pColModel, which the loads below use; NULL: the pool is full, the model goes without
+                    pColModel = new CColModel;
+                    if (pColModel == NULL)
+                    {
+                        fprintf(stderr, "[colstore] the CColModel pool is full: %s has no collision\n", colModelName);
+                        continue;
+                    }
+                    pModel->SetColModel(pColModel, true);
+#else
                     CColModel *pColModel = new CColModel;
                     pModel->SetColModel(pColModel, true);
+#endif
                 }
 
                 switch (iCollType)
@@ -1110,8 +1124,30 @@ bool CFileLoader::LoadCollisionFileFirstTime(uint8 *pBuffer, uint32 size, uint8 
 
             if (pModel->DoesItOwnTheColModel())
             {
+#if defined(PLATFORM_LINUX)
+                // a model that has its collision already (a second .col names it: a mod's file beside the one it
+                // replaces, a pack that repeats a model) keeps its CColModel and takes the new volumes: PC's `new`
+                // leaked the old one into a pool v7.1 fills to its last few places. NULL: the pool is full
+                CColModel *pColModel;
+                if (pModel->HasColModel())
+                {
+                    pColModel = &pModel->GetColModel();
+                    pColModel->RemoveCollisionVolumes();
+                }
+                else
+                    pColModel = new CColModel;
+                if (pColModel == NULL)
+                {
+                    static int32 sFullLogs;
+                    if (sFullLogs++ < 20)
+                        fprintf(stderr, "[colstore] the CColModel pool is full: %s (model %d) has no collision\n",
+                                colModelName, (int)index);
+                }
+                else
+#else
                 CColModel *pColModel = new CColModel;
-
+#endif
+                {
                 switch (iCollType)
                 {
                 case COLLTYPE1:
@@ -1128,6 +1164,7 @@ bool CFileLoader::LoadCollisionFileFirstTime(uint8 *pBuffer, uint32 size, uint8 
                 pColModel->SetLevel(level);
                 pModel->SetColModel(pColModel, true);
                 CColAccel::addCacheCol(index, *pColModel);
+                }
             }
         }
 
@@ -1148,6 +1185,20 @@ static void AddBuildingInstancesToWorld(uint32 extra)
     for (i = 0; i < gNumLoadedBuildings; i++)
     {
         pEntity = gpLoadedBuildings[i];
+#if defined(PLATFORM_LINUX)
+        // Phase 7H: a full pool leaves an instance out as NULL, keeping its slot for the LOD indexes; it is
+        // skipped, and a building whose LOD was left out has none
+        if (!pEntity)
+            continue;
+        if (pEntity->GetLodIndex() != -1)
+        {
+            pEntity->SetLod(gpLoadedBuildings[pEntity->GetLodIndex()]);
+            if (pEntity->GetLod())
+                pEntity->GetLod()->AddLodChild();
+        }
+        else
+            pEntity->SetLod(NULL);
+#else
         if (pEntity->GetLodIndex() != -1)
         {
             pEntity->SetLod(gpLoadedBuildings[pEntity->GetLodIndex()]);
@@ -1155,6 +1206,7 @@ static void AddBuildingInstancesToWorld(uint32 extra)
         }
         else
             pEntity->SetLod(NULL);
+#endif
     }
 
     // extra: the related IPLs' instances SetupRelatedIpls put after this file's
@@ -1166,6 +1218,10 @@ static void AddBuildingInstancesToWorld(uint32 extra)
                 CColAccel::addIPLEntity(gpLoadedBuildings, gNumLoadedBuildings, i);
 
             pEntity = gpLoadedBuildings[i];
+#if defined(PLATFORM_LINUX)
+            if (!pEntity)  // Phase 7H: left out by a full pool
+                continue;
+#endif
 
             if (pEntity->GetNumLodChildren() > 0 ||
                 CModelInfo::GetModelInfo(pEntity->GetModelIndex())->GetLodDistance() > 300.0f)
@@ -1205,6 +1261,10 @@ static void AddBuildingInstancesToWorld(uint32 extra)
     for (i = 0; i < gNumLoadedBuildings; i++)
     {
         pEntity = gpLoadedBuildings[i];
+#if defined(PLATFORM_LINUX)
+        if (!pEntity)  // Phase 7H: left out by a full pool
+            continue;
+#endif
         CWorld::Add(pEntity);
     }
 }
@@ -2336,7 +2396,12 @@ void CStreaming::LoadCdDirectory()
     // original bug: the name is read before the bound is tested, so with all eight images in use it reads past
     // ms_files
     i = 0;
+#if defined(PLATFORM_LINUX)
+    // v1.0.0 (v42): the bound first, so all NUM_STREAMING_FILES in use reads nothing past ms_files
+    while (i < NUM_STREAMING_FILES && ms_files[i].m_name[0] != '\0')
+#else
     while (ms_files[i].m_name[0] != '\0' && i < NUM_STREAMING_FILES)
+#endif
     {
         if (ms_files[i].m_bRegister
 #if defined(PLATFORM_LINUX)
@@ -2380,7 +2445,14 @@ void CStreaming::LoadCdDirectory(const char *pDirName, int32 imgIndex)
             CFileMgr::Read(fid, (char *)&info, sizeof(info));
 
             if (info.size > ms_streamingBufferSize)
+            {
                 ms_streamingBufferSize = info.size;
+#if defined(PLATFORM_LINUX)
+                // named in the buffer's log line (CStreaming::Init)
+                strncpy(gPortLargestStreamedFile, info.name, sizeof(gPortLargestStreamedFile) - 1);
+                gPortLargestStreamedFile[sizeof(gPortLargestStreamedFile) - 1] = '\0';
+#endif
+            }
 
             info.name[sizeof(info.name) - 1] = '\0';
             pDot = strchr(info.name, '.');
@@ -2421,6 +2493,18 @@ void CStreaming::LoadCdDirectory(const char *pDirName, int32 imgIndex)
                 index = CColStore::FindColSlot(info.name);
                 if (index == -1)
                     index = CColStore::AddColSlot(info.name);
+#if defined(PLATFORM_LINUX)
+                // -1: the store is full (AddColSlot logged it). -1 + RESOURCE_ID_COL is a TXD's id
+                if (index == -1)
+                {
+                    isValid = false;
+                    index = 0;
+                }
+                else if (ms_aInfoForModel[index + RESOURCE_ID_COL].GetCdPosnAndSize(posn, size))
+                    fprintf(stderr, "[colstore] %s.col: the copy read first is kept (ModLoader's image is read first), "
+                                    "%s's is left out\n",
+                            info.name, pDirName);
+#endif
                 index += RESOURCE_ID_COL;
             }
             else if (!strnicmp(pDot + 1, "IPL", 3))
@@ -2437,7 +2521,18 @@ void CStreaming::LoadCdDirectory(const char *pDirName, int32 imgIndex)
             }
             else if (!strnicmp(pDot + 1, "IFP", 3))
             {
+#if defined(PLATFORM_LINUX)
+                // -1: all NUM_ANIM_BLOCKS in use (RegisterAnimBlock logged it); -1 + RESOURCE_ID_IFP is a path region's id
+                index = CAnimManager::RegisterAnimBlock(info.name);
+                if (index == -1)
+                {
+                    isValid = false;
+                    index = 0;
+                }
+                index += RESOURCE_ID_IFP;
+#else
                 index = CAnimManager::RegisterAnimBlock(info.name) + RESOURCE_ID_IFP;
+#endif
             }
             else if (!strnicmp(pDot + 1, "RRR", 3))
             {
@@ -2854,12 +2949,33 @@ void CStreaming::Init2()
     if (ms_streamingBufferSize & 1)
         ms_streamingBufferSize++;
 
+#if defined(PLATFORM_LINUX)
+    // Each channel gets the whole largest file (PortStreamingBufferSectors), not half: GTA IND v7.1 has 12 files
+    // past half of its largest (Luxvile_Skr1.txd, 7324 sectors), the BSOR trees' 3756-sector TXDs among them, and
+    // every load of one took the big-model path, which stops channel 1 and the catch-up until it ends. Still one
+    // block of two halves, so the big-model path (a file read across both) and GetStreamingBufferSize (the clothes
+    // builder's scratch, the whole block) keep their meaning
+    {
+        int32 largest = ms_streamingBufferSize;
+        ms_streamingBufferSize = PortStreamingBufferSectors(largest);
+        ms_pStreamingBuffer[0] = (char *)CMemoryMgr::MallocAlign(2 * ms_streamingBufferSize * CDSTREAM_SECTOR_SIZE,
+                                                                 CDSTREAM_SECTOR_SIZE, 0);
+        ms_pStreamingBuffer[1] = ms_pStreamingBuffer[0] + ms_streamingBufferSize * CDSTREAM_SECTOR_SIZE;
+        fprintf(stderr, "[streaming] buffers 2 x %d sectors (%.1f MB in all); largest file %s, %d sectors\n",
+                (int)ms_streamingBufferSize, 2.0 * ms_streamingBufferSize * CDSTREAM_SECTOR_SIZE / 1048576.0,
+                gPortLargestStreamedFile[0] ? gPortLargestStreamedFile : "?", (int)largest);
+    }
+#else
     // two buffers (one per channel) of half the largest file's sectors each, rounded up to even; sectors are 2048 bytes
     ms_pStreamingBuffer[0] = (char *)CMemoryMgr::MallocAlign(ms_streamingBufferSize * CDSTREAM_SECTOR_SIZE, CDSTREAM_SECTOR_SIZE, 0);
     ms_streamingBufferSize /= 2;
     ms_pStreamingBuffer[1] = ms_pStreamingBuffer[0] + ms_streamingBufferSize * CDSTREAM_SECTOR_SIZE;
+#endif
 
     ms_memoryAvailable = STREAMING_DEFAULT_MEMORY;
+#if defined(PLATFORM_LINUX)
+    PortLimitsApplyStreamingMemory();
+#endif
     desiredNumVehiclesLoaded = STREAMING_DEFAULT_VEHICLES_LOADED;
 
     ms_rwObjectInstances.Init(NUM_RW_OBJECT_INSTANCES);

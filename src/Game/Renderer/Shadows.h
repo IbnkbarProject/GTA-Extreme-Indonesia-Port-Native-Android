@@ -27,10 +27,19 @@ enum
 // CShadows' arrays: the shadows stored to be rendered this frame, the static shadows, the permanent ones (oil, blood)
 // and the polygon bunches the static shadows are cut into, with each bunch's greatest number of points. Real names
 // unknown: Android has the literals
+#if defined(PLATFORM_LINUX)
+#define MAX_STORED_SHADOWS 128
+#else
 #define MAX_STORED_SHADOWS 48  // real name unknown
+#endif
 #define MAX_STATIC_SHADOWS 48  // real name unknown
+#if defined(PLATFORM_LINUX)
+#define MAX_PERMANENT_SHADOWS 128
+#define MAX_POLYBUNCHES 960
+#else
 #define MAX_PERMANENT_SHADOWS 48  // real name unknown
 #define MAX_POLYBUNCHES 360  // real name unknown
+#endif
 #define MAX_POLYBUNCH_POINTS 7  // real name unknown
 // ShadowIndexList: a fan of 8 triangles over a polygon bunch's points, 3 indices each. Real names unknown
 #define NUM_SHADOW_FAN_TRIANGLES 8  // real name unknown

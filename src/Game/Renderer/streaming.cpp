@@ -185,6 +185,372 @@ static int32 gGtaIntImageIndex;  // not in Android's
 // the player's modloader folder (platform/modloader.cpp): the image of its loose models, or -1
 extern "C" const char *PortModLoaderImageName();
 static int32 gModLoaderImageIndex = -1;
+
+// Models whose file can't be used. ConvertBufferToObject requests a model again whenever its file fails to load,
+// so a broken file was read for ever: GTA IND v7.1's gta3.img has bmyap.dff (16) and bmybar.dff (176) as 2 KB
+// stubs, an empty clump of version 0 that RwStreamFindChunk refuses, and each request of them kept a streaming
+// channel busy. A model joins after two failed loads in a row, or at once when the ped check refuses its clump
+// (CFileLoader::LoadClumpFile); then it is never requested again, so LOAD_ALL_MODELS_NOW can't wait on it.
+static uint8 gPortModelFailures[RESOURCE_ID_TXD];
+#define PORT_MODEL_BROKEN 0xFF
+#define PORT_MODEL_FAILURES_ALLOWED 2
+
+bool PortStreamingModelBroken(int32 index)
+{
+    return index >= 0 && index < RESOURCE_ID_TXD && gPortModelFailures[index] == PORT_MODEL_BROKEN;
+}
+
+void PortStreamingMarkBroken(int32 index, const char *why)
+{
+    if (index < 0 || index >= RESOURCE_ID_TXD || gPortModelFailures[index] == PORT_MODEL_BROKEN)
+        return;
+    gPortModelFailures[index] = PORT_MODEL_BROKEN;
+    fprintf(stderr, "[streaming] model %d is broken (%s): not requested again\n", (int)index, why);
+}
+
+// a load of a model's file failed (true) or worked (false); true when it now counts as broken
+static bool PortStreamingNoteLoad(int32 index, bool failed)
+{
+    if (index < 0 || index >= RESOURCE_ID_TXD || gPortModelFailures[index] == PORT_MODEL_BROKEN)
+        return index >= 0 && index < RESOURCE_ID_TXD && gPortModelFailures[index] == PORT_MODEL_BROKEN;
+    if (!failed)
+    {
+        gPortModelFailures[index] = 0;
+        return false;
+    }
+    if (++gPortModelFailures[index] >= PORT_MODEL_FAILURES_ALLOWED)
+    {
+        gPortModelFailures[index] = 0;
+        PortStreamingMarkBroken(index, "its file failed to load twice");
+        return true;
+    }
+    return false;
+}
+#endif
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/near_request.h"
+#include <sched.h>
+unsigned long long PortNanoseconds();  // platform/osw_linux.cpp (platform.h)
+static CStreaming::PortEvictions gPortEvictions;
+
+void CStreaming::PortTakeEvictions(PortEvictions *out)
+{
+    *out = gPortEvictions;
+    memset(&gPortEvictions, 0, sizeof(gPortEvictions));
+}
+
+// PC takes one of the two channels' reads a frame (LoadRequestedModels alternates them): its disc and disk reads took
+// about a frame. Flash reads end in well under that (cdstream_linux.cpp reads on its own thread), so after a load,
+// a teleport or a fast drive the request list sat backed up while the reads waited for frames: the "textures take
+// seconds to pop in" of port baru 4.log, with the memory far from full and nothing evicted. With PORT_CATCHUP_BACKLOG
+// or more requests waiting, this takes more finished reads in the same frame, the way LoadAllRequestedModels does,
+// for at most PORT_CATCHUP_BUDGET_NS of the frame and PORT_CATCHUP_PASSES passes, so a backlog costs a few
+// milliseconds a frame instead of seconds of pop-in (#fix5)
+// Phase 7B: from one waiting request (a building and its TXD no longer wait a frame each), and a pass waits up to
+// 1.5 ms for Android's FUSE read to end: at 200 us port baru 7.log's catch-up gave up with 0 extra loads while
+// laeJeffers04 stayed on its LOD. The whole of it stays inside 4 ms a frame
+#define PORT_CATCHUP_BACKLOG 1
+#define PORT_CATCHUP_PASSES 12
+#define PORT_CATCHUP_BUDGET_NS 4000000ULL  // 4 ms
+#define PORT_CATCHUP_WAIT_NS 1500000ULL    // a pass waits this long at most for a read to end
+
+static bool PortChannelReady(int32 ch, bool idle)
+{
+    // idle (a new read can start) or its read has ended (255 and 250: still reading)
+    int32 cd;
+    if (idle)
+        return true;
+    cd = CdStreamGetStatus(ch);
+    return cd != 255 && cd != 250;
+}
+
+void CStreaming::PortStreamingCatchUp()
+{
+    if (ms_disableStreaming || ms_bLoadingBigModel || ms_numModelsRequested < PORT_CATCHUP_BACKLOG)
+        return;
+    unsigned long long start = PortNanoseconds();
+    uint32 passes = 0;
+    for (int32 pass = 0; pass < PORT_CATCHUP_PASSES; pass++)
+    {
+        if (ms_bLoadingBigModel || ms_numModelsRequested <= 0)
+            break;
+        // both channels mid-read: wait a little for one (the reader thread is fast), never past the budget
+        unsigned long long waitStart = PortNanoseconds();
+        while (!PortChannelReady(0, ms_channel[0].status == STATUS_IDLE) &&
+               !PortChannelReady(1, ms_channel[1].status == STATUS_IDLE))
+        {
+            unsigned long long now = PortNanoseconds();
+            if (now - start > PORT_CATCHUP_BUDGET_NS || now - waitStart > PORT_CATCHUP_WAIT_NS)
+                goto done;
+            sched_yield();
+        }
+        if (PortNanoseconds() - start > PORT_CATCHUP_BUDGET_NS)
+            break;
+        LoadRequestedModels();
+        passes++;
+    }
+done:
+    if (passes)
+    {
+        gPortEvictions.catchUpFrames++;
+        gPortEvictions.catchUpLoads += passes;
+    }
+}
+
+char gPortLargestStreamedFile[24];
+
+// Phase 7C. PurgeRequestList ends every Update and drops each request not flagged to stay, so the request list is
+// empty whenever the [perf] line reads it, and 7B's per-request clock started again with each frame's re-request:
+// "0 now" and "requested over 2 s: none" while laeJeffers04 waited half a minute. The first request's time is kept
+// until the model loads (gPortFirstRequestedAt, never cleared by the purge), and the last one's says whether the game
+// still wants the model (gPortLastRequestedAt, refreshed by every RequestModel call)
+extern CRenderer::PortRenderStats gPortRenderStats;  // Renderer.cpp
+static uint32 gPortFirstRequestedAt[NUM_RESOURCE_IDS];
+static uint32 gPortLastRequestedAt[NUM_RESOURCE_IDS];
+// a request asked for again within this long survives the end-of-frame purge (see PurgeRequestList)
+#define PORT_PURGE_KEEP_MS 250
+// the renderer's loading priority may hold back the scene's requests this long, then Update asks for them anyway
+#define PORT_PRIORITY_FAIR_MS 500
+#define PORT_REFUSALS_LOGGED 20
+
+static uint32 PortNow()
+{
+    return CTimer::m_snTimeInMillisecondsNonClipped;
+}
+
+static void PortNoteRequested(int32 index)
+{
+    uint32 now = PortNow() | 1;  // 0 means "not requested"
+    gPortLastRequestedAt[index] = now;
+    if (gPortFirstRequestedAt[index] == 0)
+        gPortFirstRequestedAt[index] = now;
+}
+
+// Phase 7G: the near-camera tier (port/linux/platform/near_request.h): requests within 80 m of the player that have a
+// LOD, and the TXDs they wait for. Set while AddModelsToRequestList scans, cleared when the file loads or is removed
+static uint8 gPortNearRequest[NUM_RESOURCE_IDS];
+static bool gPortMarkNear;
+static float gPortNearX, gPortNearY;
+static int gPortNearPicksLogged;
+
+static void PortNoteLoaded(int32 index)
+{
+    gPortFirstRequestedAt[index] = 0;
+    gPortNearRequest[index] = 0;
+}
+
+static void PortMaybeMarkNear(CEntity *pEntity)
+{
+    if (!gPortMarkNear)
+        return;
+    if (PortIsNearRequest(pEntity->GetLod() != NULL, pEntity->GetPosition().x - gPortNearX,
+                          pEntity->GetPosition().y - gPortNearY))
+        gPortNearRequest[pEntity->GetModelIndex()] = 1;
+}
+
+// a read the streamer threw away, with why: the first PORT_REFUSALS_LOGGED of a run are logged
+static void PortNoteRefusal(int32 index, const char *why)
+{
+    static int logged;
+    if (logged >= PORT_REFUSALS_LOGGED)
+        return;
+    logged++;
+    fprintf(stderr, "[streaming] refused %d (%s)%s\n", (int)index, why,
+            logged == PORT_REFUSALS_LOGGED ? "; no more refusals are logged" : "");
+}
+
+bool CStreaming::PortModelLoadable(int32 index)
+{
+    return !PortStreamingModelBroken(index) && IsObjectInCdImage(index);
+}
+
+void CStreaming::PortStuckRequests(char *out, int size, uint32 minMs)
+{
+    struct Stuck
+    {
+        int32 index;
+        uint32 age;
+    } worst[4];
+    int found = 0;
+    int total = 0;
+    uint32 now = PortNow();
+    out[0] = '\0';
+    for (int32 index = 0; index < NUM_RESOURCE_IDS; index++)
+    {
+        uint32 first = gPortFirstRequestedAt[index];
+        if (first == 0)
+            continue;
+        if (ms_aInfoForModel[index].GetStatus() == STRINFO_LOADED)
+        {
+            gPortFirstRequestedAt[index] = 0;
+            continue;
+        }
+        // no longer wanted (the camera moved on): not stuck, forget it
+        if ((int32)(now - gPortLastRequestedAt[index]) > 500)
+        {
+            gPortFirstRequestedAt[index] = 0;
+            continue;
+        }
+        // signed throughout: a stamp is the clock | 1, a millisecond ahead of an even clock in the frame it was made
+        uint32 age = (int32)(now - first) > 0 ? now - first : 0;
+        if (age < minMs)
+            continue;
+        total++;
+        // the four oldest, oldest first
+        int at;
+        if (found < 4)
+            at = found++;
+        else if (age > worst[3].age)
+            at = 3;
+        else
+            continue;
+        worst[at].index = index;
+        worst[at].age = age;
+        for (int i = at; i > 0 && worst[i].age > worst[i - 1].age; i--)
+        {
+            Stuck swap = worst[i];
+            worst[i] = worst[i - 1];
+            worst[i - 1] = swap;
+        }
+    }
+    int used = 0;
+    for (int i = 0; i < found && used < size - 1; i++)
+    {
+        int32 index = worst[i].index;
+        const char *reason = "waiting for a channel";
+        int32 status = ms_aInfoForModel[index].GetStatus();
+        if (status == STRINFO_NOTLOADED)
+            reason = "purged and re-requested";
+        else if (status == STRINFO_LOADING || status == STRINFO_LOADING_LARGEFILE)
+            reason = "reading";
+        else if (ms_bLoadingBigModel)
+            reason = "big model in progress";
+        else if (ms_numPriorityRequests != 0 && !ms_aInfoForModel[index].IsFlagSet(STRFLAG_PRIORITY_LOAD))
+            reason = "priority queue";
+        if (index < RESOURCE_ID_TXD && status != STRINFO_LOADING)
+        {
+            CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(index);
+            int32 txd = pModelInfo->GetTexDictionary() + RESOURCE_ID_TXD;
+            int32 anim = pModelInfo->GetAnimFileIndex();
+            if (ms_aInfoForModel[txd].GetStatus() != STRINFO_LOADED)
+                reason = "txd not loaded";
+            else if (anim != -1 && ms_aInfoForModel[anim + RESOURCE_ID_IFP].GetStatus() != STRINFO_LOADED)
+                reason = "anim not loaded";
+        }
+        used += snprintf(out + used, size - used, "%s%d (%s, %.1f s)", i ? ", " : "", (int)index, reason,
+                         worst[i].age / 1000.0f);
+    }
+    if (total > found && used < size - 1)
+        snprintf(out + used, size - used, " and %d more", total - found);
+}
+
+int CStreaming::PortLodWatch(char *out, int size, const CVector &posn, float radius)
+{
+    struct Watch
+    {
+        CEntity *pEntity;
+        float dist;
+    } near_[4];
+    int found = 0;
+    out[0] = '\0';
+    int32 x0 = MAX((Int32)CMaths::Floor((posn.x - radius) / 50.0f + 60.0f), 0);
+    int32 y0 = MAX((Int32)CMaths::Floor((posn.y - radius) / 50.0f + 60.0f), 0);
+    int32 x1 = MIN((Int32)CMaths::Floor((posn.x + radius) / 50.0f + 60.0f), NUM_SECTORS_X - 1);
+    int32 y1 = MIN((Int32)CMaths::Floor((posn.y + radius) / 50.0f + 60.0f), NUM_SECTORS_Y - 1);
+    for (int32 sy = y0; sy <= y1; sy++)
+    {
+        for (int32 sx = x0; sx <= x1; sx++)
+        {
+            CSector &sector = CWorld::GetSector(sx, sy);
+            // Phase 7G note: SA's CSector has only these two lists (every building and dummy it touches; III/VC's
+            // separate single-sector lists do not exist here), so nothing is missed
+            CPtrList *lists[2] = {&sector.GetOverlapBuildingPtrList(), &sector.GetOverlapDummyPtrList()};
+            for (int l = 0; l < 2; l++)
+            {
+                for (CPtrNode *pNode = lists[l]->GetHeadPtr(); pNode; pNode = pNode->GetNextPtr())
+                {
+                    CEntity *pEntity = (CEntity *)pNode->GetPtr();
+                    if (!pEntity->GetLod() || !pEntity->IsInCurrentArea() || !pEntity->m_nFlags.bIsVisible)
+                        continue;
+                    CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(pEntity->GetModelIndex());
+                    bool showing = HasModelLoaded(pEntity->GetModelIndex()) && pEntity->GetRwObject() &&
+                                   pModelInfo->GetAlpha() == MI_ALPHA_OPAQUE;
+                    if (showing)
+                        continue;
+                    CVector d = pEntity->GetPosition() - posn;
+                    float dist = d.Magnitude();
+                    if (dist > radius || dist > pModelInfo->GetLodDistance())
+                        continue;
+                    // the same entity is in the lists of every sector it overlaps
+                    bool seen = false;
+                    for (int i = 0; i < found; i++)
+                        seen |= near_[i].pEntity == pEntity;
+                    if (seen)
+                        continue;
+                    int at;
+                    if (found < 4)
+                        at = found++;
+                    else if (dist < near_[3].dist)
+                        at = 3;
+                    else
+                        continue;
+                    near_[at].pEntity = pEntity;
+                    near_[at].dist = dist;
+                    for (int i = at; i > 0 && near_[i].dist < near_[i - 1].dist; i--)
+                    {
+                        Watch swap = near_[i];
+                        near_[i] = near_[i - 1];
+                        near_[i - 1] = swap;
+                    }
+                }
+            }
+        }
+    }
+    int used = 0;
+    for (int i = 0; i < found && used < size - 1; i++)
+    {
+        CEntity *pEntity = near_[i].pEntity;
+        int32 id = pEntity->GetModelIndex();
+        CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(id);
+        int32 txd = pModelInfo->GetTexDictionary() + RESOURCE_ID_TXD;
+        // IsEntityOccluded counts what it hides for [perf]: this look must not add to that
+        CRenderer::PortRenderStats saved = gPortRenderStats;
+        bool occluded = pEntity->IsEntityOccluded();
+        gPortRenderStats = saved;
+        uint32 first = gPortFirstRequestedAt[id];
+        used += snprintf(out + used, size - used,
+                         "[lod-watch] %d: stream %d txd %d model-rw %d entity-rw %d alpha %d onscreen %d occluded %d "
+                         "dist %.1f lodDist %.0f ipl %d requested %.1f s ago\n",
+                         (int)id, (int)ms_aInfoForModel[id].GetStatus(), (int)ms_aInfoForModel[txd].GetStatus(),
+                         pModelInfo->GetRwObject() != NULL, pEntity->GetRwObject() != NULL, (int)pModelInfo->GetAlpha(),
+                         (int)pEntity->GetIsOnScreen(), (int)occluded, near_[i].dist, pModelInfo->GetLodDistance(),
+                         (int)pEntity->GetIplIndex(), first ? (int32)(PortNow() - first) / 1000.0f : -1.0f);
+    }
+    // Phase 7E: why 7D's New-Game log stayed silent in Jefferson. The walk above only finds HD buildings that are
+    // instanced: when the stream IPL holding them is not loaded there are none in the sectors, only their LODs (which
+    // have no LOD themselves and are skipped), and nothing was said. Each exterior IPL whose bounding box holds the
+    // player and is not loaded is named now
+    int missing = 0;
+    if (CIplStore::ms_pPool)
+    {
+        for (int32 i = 1; i < CIplStore::GetSize() && used < size - 1; i++)
+        {
+            IplDef *pDef = CIplStore::ms_pPool->GetSlot(i);
+            if (!pDef || pDef->interior || pDef->loaded)
+                continue;
+            float minX = MIN(pDef->bb.left, pDef->bb.right), maxX = MAX(pDef->bb.left, pDef->bb.right);
+            float minY = MIN(pDef->bb.top, pDef->bb.bottom), maxY = MAX(pDef->bb.top, pDef->bb.bottom);
+            if (posn.x < minX - radius || posn.x > maxX + radius || posn.y < minY - radius || posn.y > maxY + radius)
+                continue;
+            missing++;
+            used += snprintf(out + used, size - used,
+                             "[lod-watch] stream IPL %d (%.18s) not loaded within %.0f m: required %d, ignored %d; its "
+                             "HD buildings are not in the world, so only their LODs draw\n",
+                             (int)i, pDef->name, radius, (int)pDef->required, (int)pDef->ignore);
+        }
+    }
+    return found + missing;
+}
 #endif
 static CLink<CEntity *> *pCurrentRenderLink;
 uint32 CStreaming::ms_memoryAvailable = 25600000;
@@ -307,6 +673,44 @@ void CStreaming::InitImageList()
 // and [edx + eax] here. The cracked exe jumps into .HOODLUM at this function's start, so the protection rewrote these bytes
 int32 CStreaming::AddImageToList(const char *pImageName, bool bRegisterFiles)
 {
+#if defined(PLATFORM_LINUX)
+    // v1.0.0 (v42): an image named twice keeps its one slot (case aside, as the game's file names), an image CdStream
+    // cannot open takes none, and a full list is said rather than silently becoming gta3.img's (index 0)
+    // v1.0.0 (v43): CFileLoader::LoadLine leaves a gta.dat line's CR LF as trailing spaces ("MODELS\BOROBUDUR.IMG "):
+    // a local copy loses them and trailing dots (as Win32 does), so the duplicate check, CdStreamOpen (and ModLoader's
+    // lookup behind it), ms_files and the log all see the clean name
+    char trimmedName[256];
+    strncpy(trimmedName, pImageName ? pImageName : "", sizeof(trimmedName) - 1);
+    trimmedName[sizeof(trimmedName) - 1] = '\0';
+    for (size_t len = strlen(trimmedName); len > 0 && ((unsigned char)trimmedName[len - 1] <= ' ' || trimmedName[len - 1] == '.'); len--)
+        trimmedName[len - 1] = '\0';
+    pImageName = trimmedName;
+    for (int32 j = 0; j < NUM_STREAMING_FILES; j++)
+    {
+        if (ms_files[j].m_name[0] != '\0' && strcasecmp(ms_files[j].m_name, pImageName) == 0)
+            return j;
+    }
+    for (int32 i = 0; i < NUM_STREAMING_FILES; i++)
+    {
+        if (ms_files[i].m_name[0] == '\0')
+        {
+            int32 lsn = CdStreamOpen(pImageName, false);
+            if (i > 0 && lsn == 0)
+            {
+                fprintf(stderr, "[streaming] AddImageToList: failed to open %s\n", pImageName);
+                ms_files[i].m_name[0] = '\0';
+                return 0;
+            }
+            strncpy(ms_files[i].m_name, pImageName, sizeof(ms_files[i].m_name) - 1);
+            ms_files[i].m_name[sizeof(ms_files[i].m_name) - 1] = '\0';
+            ms_files[i].m_lsn = lsn;
+            ms_files[i].m_bRegister = bRegisterFiles;
+            return i;
+        }
+    }
+    fprintf(stderr, "[streaming] AddImageToList: image list full (%d), cannot add %s\n", NUM_STREAMING_FILES, pImageName);
+    return 0;
+#else
     for (int32 i = 0; i < NUM_STREAMING_FILES; i++)
     {
         if (ms_files[i].m_name[0] == '\0')
@@ -318,6 +722,7 @@ int32 CStreaming::AddImageToList(const char *pImageName, bool bRegisterFiles)
         }
     }
     return 0;
+#endif
 }
 
 void CStreaming::Shutdown()
@@ -386,7 +791,28 @@ void CStreaming::Update()
     float height = TheCamera.CalculateGroundHeight(0);
     height = TheCamera.GetPosition().z - height;
 
+#if defined(PLATFORM_LINUX)
+    // The renderer's loading priority (a building in front of the camera is not loaded) stops these requests until it
+    // clears; while it holds, ScanSectorList asks only for unoccluded buildings in its priority sectors, the others
+    // only when nothing at all is waiting. One that never clears (a model nothing can load in view) kept the rest of
+    // the street on its LODs. After PORT_PRIORITY_FAIR_MS of it the scene is requested anyway: flash reads keep up
+    bool portPriority = CRenderer::IsLoadingPriority();
+    {
+        static uint32 prioritySince;
+        if (!portPriority)
+            prioritySince = 0;
+        else if (prioritySince == 0)
+            prioritySince = PortNow() | 1;
+        else if ((int32)(PortNow() - prioritySince) > PORT_PRIORITY_FAIR_MS)
+        {
+            portPriority = false;
+            gPortEvictions.priorityFairFrames++;
+        }
+    }
+    if (!ms_disableStreaming && !portPriority)
+#else
     if (!ms_disableStreaming && !CRenderer::IsLoadingPriority())
+#endif
     {
         if (height < 50.0f)
         {
@@ -416,6 +842,11 @@ void CStreaming::Update()
     }
 
     LoadRequestedModels();
+#if defined(PLATFORM_LINUX)
+    PortStreamingCatchUp();
+    if (ms_numModelsRequested > gPortEvictions.pendingPeak)
+        gPortEvictions.pendingPeak = ms_numModelsRequested;
+#endif
 
     const CVector playerPosn = FindPlayerCoors();
 
@@ -436,6 +867,11 @@ void CStreaming::Update()
         CIplStore::EnsureIplsAreInMemory(playerPosn);
     }
 
+#if defined(PLATFORM_LINUX)
+    gPortEvictions.pendingBeforePurge = ms_numModelsRequested;
+    if (ms_numModelsRequested > gPortEvictions.pendingBeforePurgePeak)
+        gPortEvictions.pendingBeforePurgePeak = ms_numModelsRequested;
+#endif
     if (ms_bEnableRequestListPurge)
         PurgeRequestList();
 }
@@ -453,7 +889,21 @@ void CStreaming::PurgeRequestList()
         pPrev = pToDelete->GetPrev();
         if (!pToDelete->IsFlagSet(STRFLAG_DONTDELETE | STRFLAG_MISSION_REQUIRED | STRFLAG_FORCE_LOAD |
                                   STRFLAG_PRIORITY_LOAD))
+#if defined(PLATFORM_LINUX)
+        {
+            // Only what the game stopped asking for goes. PC's purge drops every request each frame and counts on the
+            // next frame asking again; when it doesn't (the loading priority above, a building judged occluded), a
+            // model waiting for its TXD lost its place, and the TXD read in flight was thrown away when it ended
+            // (ConvertBufferToObject's IsTxdUsedByRequestedModels): another trip of the read order up to the end of
+            // gta3.img, where GTA IND keeps jeffers4_lae.txd and laeroads2s.txd
+            if ((int32)(PortNow() - gPortLastRequestedAt[index]) < PORT_PURGE_KEEP_MS)
+                gPortEvictions.purgeKept++;
+            else
+                RemoveModel(index);
+        }
+#else
             RemoveModel(index);
+#endif
         pToDelete = pPrev;
     }
 }
@@ -564,6 +1014,12 @@ void CStreaming::AddModelsToRequestList(const CVector &posn, uint32 reqFlag)
     nTop = MIN((Int32)CMaths::Floor(MaxY / 50.0f + 60.0f), NUM_SECTORS_Y - 1);
 
     CWorld::AdvanceCurrentScanCode();
+#if defined(PLATFORM_LINUX)
+    // Phase 7G: what this scan asks for on the main map is the near tier (GetNextFileOnCd)
+    gPortMarkNear = CGame::currArea == AREA_MAIN_MAP;
+    gPortNearX = posn.x;
+    gPortNearY = posn.y;
+#endif
 
     nDistY = nBottom - nMiddleY;
     for (LoopY = nBottom; LoopY <= nTop; LoopY++)
@@ -592,6 +1048,9 @@ void CStreaming::AddModelsToRequestList(const CVector &posn, uint32 reqFlag)
         }
         nDistY++;
     }
+#if defined(PLATFORM_LINUX)
+    gPortMarkNear = false;
+#endif
 }
 
 void CStreaming::ProcessEntitiesInSectorList(CPtrList &list, float CenterX, float CenterY, float MinX, float MinY,
@@ -635,6 +1094,9 @@ void CStreaming::ProcessEntitiesInSectorList(CPtrList &list, float CenterX, floa
                     if (pModelInfo->GetRwObject() && !pEntity->GetRwObject())
                         pEntity->CreateRwObject();
                     RequestModel(pEntity->GetModelIndex(), reqFlag);
+#if defined(PLATFORM_LINUX)
+                    PortMaybeMarkNear(pEntity);
+#endif
                 }
             }
         }
@@ -672,6 +1134,9 @@ void CStreaming::ProcessEntitiesInSectorList(CPtrList &list, uint32 reqFlag)
             if (pModelInfo->GetRwObject() && !pEntity->GetRwObject())
                 pEntity->CreateRwObject();
             RequestModel(pEntity->GetModelIndex(), reqFlag);
+#if defined(PLATFORM_LINUX)
+            PortMaybeMarkNear(pEntity);
+#endif
         }
     }
 }
@@ -770,6 +1235,12 @@ void CStreaming::RequestModel(int32 index, int32 flags)
     // so RequestAnimations' copy comes out in the head run, as the original's (407120). C2 deletes it: the same bytes
     if (0)
         RequestIpl(index, flags);
+#if defined(PLATFORM_LINUX)
+    if (PortStreamingModelBroken(index))
+        return;
+    if (ms_aInfoForModel[index].GetStatus() != STRINFO_LOADED)
+        PortNoteRequested(index);
+#endif
     if (ms_aInfoForModel[index].GetStatus() == STRINFO_LOADREQUESTED)
     {
         if ((flags & STRFLAG_PRIORITY_LOAD) && !ms_aInfoForModel[index].IsFlagSet(STRFLAG_PRIORITY_LOAD))
@@ -829,6 +1300,9 @@ void CStreaming::RequestModel(int32 index, int32 flags)
 
 void CStreaming::RemoveModel(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    gPortNearRequest[index] = 0;  // Phase 7G: a removed request leaves the near tier (FlushRequestList comes here too)
+#endif
     if (ms_aInfoForModel[index].GetStatus() == STRINFO_NOTLOADED)
         return;
 
@@ -1000,6 +1474,10 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
                 }
                 rt = CFileLoader::LoadClumpFile(pStream, index);
             }
+#if defined(PLATFORM_LINUX)
+            // the file itself failed, not the vehicle list being full below
+            bool portFileFailed = !rt;
+#endif
 
             if (ms_aInfoForModel[index].GetStatus() != STRINFO_LOADING_LARGEFILE)
             {
@@ -1012,16 +1490,29 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
 
             if (!rt)
             {
+#if defined(PLATFORM_LINUX)
+                PortNoteRefusal(index, portFileFailed ? "file failed" : "vehicle list full");
+#endif
                 RemoveModel(index);
+#if defined(PLATFORM_LINUX)
+                // a broken file is not read again and again (PortStreamingNoteLoad)
+                if (!(portFileFailed ? PortStreamingNoteLoad(index, true) : PortStreamingModelBroken(index)))
+#endif
                 // Accepted as the original's: class U, maintainer 2026-11-20 on #3296 (was FAKEMATCH #2832).
                 // ms_aInfoForModel[index] for Android's pHasLoaded, which then takes a stack slot
                 RequestModel(index, ms_aInfoForModel[index].GetFlags());
                 RwStreamClose(pStream, &memInfo);
                 return false;
             }
+#if defined(PLATFORM_LINUX)
+            PortStreamingNoteLoad(index, false);
+#endif
         }
         else
         {
+#if defined(PLATFORM_LINUX)
+            PortNoteRefusal(index, CTxdStore::GetTxd(pModelInfo->GetTexDictionary()) ? "anim not loaded" : "txd missing");
+#endif
             RemoveModel(index);
             // Accepted as the original's: class U, maintainer 2026-11-20 on #3296 (was FAKEMATCH #2832).
             // ms_aInfoForModel[index] for Android's pHasLoaded, which then takes a stack slot
@@ -1041,6 +1532,9 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
                                                    STRFLAG_FORCE_LOAD) &&
                 !IsTxdUsedByRequestedModels(txd))
             {
+#if defined(PLATFORM_LINUX)
+                PortNoteRefusal(index, "txd not used by requested models");
+#endif
                 RemoveModel(index);
                 RwStreamClose(pStream, &memInfo);
                 return false;
@@ -1056,6 +1550,9 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
 
             if (!rt)
             {
+#if defined(PLATFORM_LINUX)
+                PortNoteRefusal(index, "txd file failed");
+#endif
                 RemoveModel(index);
                 RequestModel(index, ms_aInfoForModel[index].GetFlags());
                 RwStreamClose(pStream, &memInfo);
@@ -1064,6 +1561,9 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
         }
         else
         {
+#if defined(PLATFORM_LINUX)
+            PortNoteRefusal(index, "parent txd missing");
+#endif
             RemoveModel(index);
             RequestModel(index, ms_aInfoForModel[index].GetFlags());
             RwStreamClose(pStream, &memInfo);
@@ -1103,6 +1603,9 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
         if (!pHasLoaded->IsFlagSet(STRFLAG_DONTDELETE | STRFLAG_MISSION_REQUIRED | STRFLAG_FORCE_LOAD) &&
             !AreAnimsUsedByRequestedModels(index - RESOURCE_ID_IFP))
         {
+#if defined(PLATFORM_LINUX)
+            PortNoteRefusal(index, "anims not used by requested models");
+#endif
             RemoveModel(index);
             RwStreamClose(pStream, &memInfo);
             return false;
@@ -1146,6 +1649,9 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
 
     if (pHasLoaded->GetStatus() != STRINFO_LOADING_LARGEFILE)
     {
+#if defined(PLATFORM_LINUX)
+        PortNoteLoaded(index);
+#endif
         pHasLoaded->SetStatus(STRINFO_LOADED);
         // Accepted as the original's: class U, maintainer 2026-11-20 on #3296 (was FAKEMATCH #2832).
         // ms_aInfoForModel[index] for Android's pHasLoaded, which then takes a stack slot
@@ -1194,6 +1700,9 @@ bool CStreaming::FinishLoadingLargeFile(char *pBuffer, int32 index)
 
     RwStreamClose(pStream, &memInfo);
 
+#if defined(PLATFORM_LINUX)
+    PortNoteLoaded(index);
+#endif
     ms_aInfoForModel[index].SetStatus(STRINFO_LOADED);
     ms_memoryUsed += ms_aInfoForModel[index].GetCdSize() * CDSTREAM_SECTOR_SIZE;
 
@@ -1251,7 +1760,13 @@ bool CStreaming::ProcessLoadingChannel(int32 ch)
                 if (index < RESOURCE_ID_IPL || index >= RESOURCE_ID_DAT)
                     MakeSpaceFor(size * CDSTREAM_SECTOR_SIZE);
 
+#if defined(PLATFORM_LINUX)
+                if (!ConvertBufferToObject(&ms_pStreamingBuffer[ch][ms_channel[ch].bufferOffset[i] * CDSTREAM_SECTOR_SIZE],
+                                           index, ch))
+                    gPortEvictions.convertFailed++;
+#else
                 ConvertBufferToObject(&ms_pStreamingBuffer[ch][ms_channel[ch].bufferOffset[i] * CDSTREAM_SECTOR_SIZE], index, ch);
+#endif
 
                 if (ms_aInfoForModel[index].GetStatus() == STRINFO_LOADING_LARGEFILE)
                 {
@@ -1294,6 +1809,12 @@ int32 CStreaming::GetNextFileOnCd(int32 cdPosn, bool bUsePriority)
     int32 nextOnCdIndex = -1;
     int32 index;
     uint32 posn;
+#if defined(PLATFORM_LINUX)
+    // Phase 7G: the near tier's own pick, in the same sector order (near_request.h)
+    PortCdPick nearPick;
+    nearPick.Reset();
+    const bool nearTier = PortNearTierActive(bUsePriority, ms_numPriorityRequests);
+#endif
 
     pRequest = ms_pStartRequestedList->GetNext();
     while (pRequest != ms_pEndRequestedList)
@@ -1316,6 +1837,11 @@ int32 CStreaming::GetNextFileOnCd(int32 cdPosn, bool bUsePriority)
             {
                 pRequest = pNextRequest;
                 RequestModel(txd + RESOURCE_ID_TXD, ms_aInfoForModel[index].GetFlags());
+#if defined(PLATFORM_LINUX)
+                // a near model's TXD is near too (jeffers4_lae.txd, laeroads2s.txd)
+                if (gPortNearRequest[index])
+                    gPortNearRequest[txd + RESOURCE_ID_TXD] = 1;
+#endif
                 continue;
             }
             int32 animIndex = pModelInfo->GetAnimFileIndex();
@@ -1342,6 +1868,10 @@ int32 CStreaming::GetNextFileOnCd(int32 cdPosn, bool bUsePriority)
                 {
                     pRequest = pNextRequest;
                     RequestModel(parentTxd, STRFLAG_FORCE_LOAD);
+#if defined(PLATFORM_LINUX)
+                    if (gPortNearRequest[index])
+                        gPortNearRequest[parentTxd] = 1;
+#endif
                     continue;
                 }
             }
@@ -1367,11 +1897,32 @@ int32 CStreaming::GetNextFileOnCd(int32 cdPosn, bool bUsePriority)
             nextPosnOnCd = posn;
             nextOnCdIndex = index;
         }
+#if defined(PLATFORM_LINUX)
+        if (nearTier && gPortNearRequest[index])
+            nearPick.Offer(index, posn, cdPosn);
+#endif
         pRequest = pNextRequest;
     }
 
+#if defined(PLATFORM_LINUX)
+    // Phase 7G: a near file goes ahead of the distant ones (ms_numPriorityRequests and the purge are untouched)
+    int32 nearIndex = nearPick.Result();
+    if (nearIndex != -1)
+    {
+        if (nearIndex != (nextOnCdIndex != -1 ? nextOnCdIndex : firstOnCdIndex) && gPortNearPicksLogged < 4)
+        {
+            gPortNearPicksLogged++;
+            fprintf(stderr, "[streaming] near-camera request %d read ahead of the image order%s\n", (int)nearIndex,
+                    gPortNearPicksLogged == 4 ? "; no more are logged" : "");
+        }
+        nextOnCdIndex = nearIndex;
+    }
+    else if (nextOnCdIndex == -1)
+        nextOnCdIndex = firstOnCdIndex;
+#else
     if (nextOnCdIndex == -1)
         nextOnCdIndex = firstOnCdIndex;
+#endif
 
     if (nextOnCdIndex == -1 && ms_numPriorityRequests != 0)
     {
@@ -1481,6 +2032,11 @@ void CStreaming::RequestModelStream(int32 ch)
             index >= RESOURCE_ID_IFP && index < RESOURCE_ID_RRR &&
                 !AreAnimsUsedByRequestedModels(index - RESOURCE_ID_IFP)))
     {
+#if defined(PLATFORM_LINUX)
+        // not counted as a refusal before 7C: a TXD (or IFP) whose model had been purged, dropped before its read
+        gPortEvictions.droppedBeforeRead++;
+        PortNoteRefusal(index, "dropped before read: no request uses it");
+#endif
         RemoveModel(index);
         ms_aInfoForModel[index].GetCdPosnAndSize(startPosn, size);
         index = GetNextFileOnCd(startPosn + size, true);
@@ -1498,6 +2054,9 @@ void CStreaming::RequestModelStream(int32 ch)
         if (ch == 1 || ms_channel[1].status != STATUS_IDLE)
             return;
         ms_bLoadingBigModel = true;
+#if defined(PLATFORM_LINUX)
+        gPortEvictions.bigModelLoads++;
+#endif
     }
 
     for (i = 0; i < NUM_STREAMING_CHANNEL_MODELS && index != -1; i++)
@@ -2023,9 +2582,15 @@ void CStreaming::MakeSpaceFor(int32 bytes)
     {
         if (!RemoveLeastUsedModel(STRFLAG_LOADSCENE))
         {
+#if defined(PLATFORM_LINUX)
+            gPortEvictions.behindCamera++;
+#endif
             DeleteRwObjectsBehindCamera(ms_memoryAvailable - bytes);
             return;
         }
+#if defined(PLATFORM_LINUX)
+        gPortEvictions.modelsFreed++;
+#endif
     }
 }
 
@@ -2068,6 +2633,9 @@ CLink<CEntity *> *CStreaming::AddEntity(CEntity *pEntity)
             if (!pLastLink->item->m_nFlags.bImBeingRendered && !pLastLink->item->m_nFlags.bStreamingDontDelete)
 #endif
             {
+#if defined(PLATFORM_LINUX)
+                gPortEvictions.listFull++;
+#endif
                 pLastLink->item->DeleteRwObject();
                 break;
             }
@@ -2730,6 +3298,11 @@ void CStreaming::RequestSpecialModel(int32 index, const char *pName, int32 flags
         RequestModel(index, flags);
         return;
     }
+#if defined(PLATFORM_LINUX)
+    // the slot gets another file: what was broken about the last one does not hold for it
+    if (index >= 0 && index < RESOURCE_ID_TXD)
+        gPortModelFailures[index] = 0;
+#endif
 
     if (pModelInfo->GetNumRefs() > 0)
     {
@@ -2798,6 +3371,21 @@ void CStreaming::RequestSpecialModel(int32 index, const char *pName, int32 flags
         RemoveModel(index);
 
     rt = ms_pExtraObjectsDir->FindItem(pName, posn, size);
+#if defined(PLATFORM_LINUX)
+    // a name the images don't have left posn and size as the stack had them: an empty slot fails cleanly instead,
+    // and the log says which name was asked for (CLEO's skin_o.cs, DYOM's actors)
+    if (!rt)
+    {
+        posn = 0;
+        size = 0;
+    }
+    fprintf(stderr, "[streaming] special model %d \"%s\": %s (image %u, %u sectors), txd %s\n", (int)index, pName,
+            rt ? "found" : "NOT FOUND in the images' extra models", rt ? (unsigned)(posn >> CDSTREAM_IMAGE_SHIFT) : 0u,
+            (unsigned)size, CTxdStore::FindTxdSlot(pName) == -1 ? "generic" : pName);
+    // nothing to read: not requested (RequestModel below returns), until the slot is given another name
+    if (!rt)
+        PortStreamingMarkBroken(index, "its name is in none of the images");
+#endif
 
     pModelInfo->ClearTexDictionary();
     if (CTxdStore::FindTxdSlot(pName) == -1)

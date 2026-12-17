@@ -80,13 +80,48 @@ inline u32 dxtSwizzler_DXTbitstoATCbits(u32 bits)
     return a | (b << 2) | (c << 4) | (d << 6);
 }
 
-inline void dxtSwizzler_DXTCtoATCC(colorblock *block)
+// Phase 7D: DXT1's three-colour blocks (color0 <= color1: c0, c1, their mean, then black or transparent) in ATC's
+// four-colour mode, which has no black: the mean goes to ATC's 2/3 c0 + 1/3 c1 (as before) and the black texels to
+// the darker of the two end colours, not to 1/3 c0 + 2/3 c1, a mid-tone that lit up the black parts of an opaque
+// DXT1 texture (a car's grille, a pole's shadowed side). Transparent ones (DXT1A) keep their alpha from the explicit
+// alpha block, so their colour is unseen
+inline u32 dxtSwizzler_DXT3ColourbitstoATCbits(u32 bits, u32 blackTo)
 {
+    u32 lut[4] = {0, 3, 1, blackTo};
+
+    u32 a = lut[bits & 3];
+    u32 b = lut[(bits >> 2) & 3];
+    u32 c = lut[(bits >> 4) & 3];
+    u32 d = lut[(bits >> 6) & 3];
+
+    return a | (b << 2) | (c << 4) | (d << 6);
+}
+
+// a 565 colour's brightness, for the darker end
+inline u32 dxtSwizzler_Luma565(u16 c)
+{
+    return ((c >> 11) & 0x1f) * 2 * 299 + ((c >> 5) & 0x3f) * 587 + (c & 0x1f) * 2 * 114;
+}
+
+inline void dxtSwizzler_DXTCtoATCC(colorblock *block, bool threeColourMode)
+{
+    const bool three = threeColourMode && block->color0 <= block->color1;
+    const u32 blackTo = dxtSwizzler_Luma565(block->color0) <= dxtSwizzler_Luma565(block->color1) ? 0 : 3;
+
     // ATC's first colour is 555
     u32 color0b = block->color0 & 0x1f;
     u32 color0g = (block->color0 & 0x7c0) >> 1;
     u32 color0r = (block->color0 & 0xf800) >> 1;
     block->color0 = color0r | color0g | color0b;
+
+    if (three)
+    {
+        block->d_c_b_a = dxtSwizzler_DXT3ColourbitstoATCbits(block->d_c_b_a, blackTo);
+        block->h_g_f_e = dxtSwizzler_DXT3ColourbitstoATCbits(block->h_g_f_e, blackTo);
+        block->l_k_j_i = dxtSwizzler_DXT3ColourbitstoATCbits(block->l_k_j_i, blackTo);
+        block->p_o_n_m = dxtSwizzler_DXT3ColourbitstoATCbits(block->p_o_n_m, blackTo);
+        return;
+    }
 
     block->d_c_b_a = dxtSwizzler_DXTbitstoATCbits(block->d_c_b_a);
     block->h_g_f_e = dxtSwizzler_DXTbitstoATCbits(block->h_g_f_e);
@@ -94,18 +129,24 @@ inline void dxtSwizzler_DXTCtoATCC(colorblock *block)
     block->p_o_n_m = dxtSwizzler_DXTbitstoATCbits(block->p_o_n_m);
 }
 
+// Phase 7D: the blocks of a level, rounded up (a 6-wide level has two blocks a row); the same for the powers of two
+inline unsigned int dxtSwizzler_NumBlocks(int width, int height)
+{
+    return Max<unsigned int>(1, (unsigned int)(width + 3) / 4) * Max<unsigned int>(1, (unsigned int)(height + 3) / 4);
+}
+
 void ATCConvertFromDXT1(int width, int height, void *imgData)
 {
-    int s = Max<unsigned int>(1, width / 4) * Max<unsigned int>(1, height / 4);
+    int s = dxtSwizzler_NumBlocks(width, height);
     colorblock *blocks = (colorblock *)imgData;
 
     for (int i = 0; i < s; i++)
-        dxtSwizzler_DXTCtoATCC(&blocks[i]);
+        dxtSwizzler_DXTCtoATCC(&blocks[i], true);
 }
 
 void *ATCConvertFromDXT1A(int width, int height, void *imgData)
 {
-    int s = Max<unsigned int>(1, width / 4) * Max<unsigned int>(1, height / 4);
+    int s = dxtSwizzler_NumBlocks(width, height);
     DXT3block *destData = (DXT3block *)malloc(s * sizeof(DXT3block));
     colorblock *srcData = (colorblock *)imgData;
 
@@ -146,7 +187,7 @@ void *ATCConvertFromDXT1A(int width, int height, void *imgData)
                                     ((srcData[i].p_o_n_m & 0xc0) != 0xc0 ? 0xf0 : 0x00);
         }
 
-        dxtSwizzler_DXTCtoATCC(&destData[i].color);
+        dxtSwizzler_DXTCtoATCC(&destData[i].color, true);
     }
 
     return destData;
@@ -154,18 +195,18 @@ void *ATCConvertFromDXT1A(int width, int height, void *imgData)
 
 void ATCConvertFromDXT3(int width, int height, void *imgData)
 {
-    int s = Max<unsigned int>(1, width / 4) * Max<unsigned int>(1, height / 4);
+    int s = dxtSwizzler_NumBlocks(width, height);
     DXT3block *blocks = (DXT3block *)imgData;
 
     for (int i = 0; i < s; i++)
-        dxtSwizzler_DXTCtoATCC(&blocks[i].color);
+        dxtSwizzler_DXTCtoATCC(&blocks[i].color, false);
 }
 
 void ATCConvertFromDXT5(int width, int height, void *imgData)
 {
-    int s = Max<unsigned int>(1, width / 4) * Max<unsigned int>(1, height / 4);
+    int s = dxtSwizzler_NumBlocks(width, height);
     DXT5block *blocks = (DXT5block *)imgData;
 
     for (int i = 0; i < s; i++)
-        dxtSwizzler_DXTCtoATCC(&blocks[i].color);
+        dxtSwizzler_DXTCtoATCC(&blocks[i].color, false);
 }

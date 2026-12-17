@@ -29,6 +29,34 @@
 // to call when there is no modloader folder: it does nothing then.
 void PortModLoaderInitialise();
 
+// Nonzero when modloader.ini leaves this mod folder (under modloader/) on, so
+// that every part of the port agrees on which packs are enabled.
+extern "C" int PortModLoaderIsModEnabled(const char *modFolder);
+
+// The in-game PENGATURAN MOD screen. Refresh lists modloader/'s pack folders now (any name not starting with '.',
+// in GameFolder.java's order) with what modloader.ini on disk says of each, and returns how many. Apply writes
+// modloader.ini (atomically, through a .tmp) so that pack i is on exactly when wanted[i] is nonzero, switching one
+// pack at a time as the launcher does: 1 written, 0 nothing to change, -1 failed (logged).
+extern "C" int PortModPacksRefresh();
+extern "C" int PortModPackCount();
+extern "C" const char *PortModPackName(int index);
+extern "C" int PortModPackEnabled(int index);
+extern "C" int PortModPacksApply(const unsigned char *wanted, int count);
+
+// CLEO's custom text: CLEO/CLEO_TEXT/*.fxt, the enabled mods' cleo_text/*.fxt
+// and what scripts add (0ADF). NULL when the key is not one of them. The key's
+// case does not matter, and a returned string stays valid.
+extern "C" const char *PortModLoaderText(const char *key);
+extern "C" void PortModLoaderSetText(const char *key, const char *value);
+extern "C" void PortModLoaderRemoveText(const char *key);
+
+// An enabled mod's .wav for a sound, as 16-bit mono PCM, or NULL. archive is
+// PakFiles.dat's name; bank counts from 1 within the archive and sound from 1
+// within the bank (PC modloader's bank_NNN/sound_NNN.wav). The data stays valid.
+extern "C" const void *PortModLoaderSound(const char *archive, int bank, int sound, unsigned int *numBytes,
+                                          unsigned short *frequency);
+extern "C" int PortModLoaderHasSounds();
+
 // The image to register with CStreaming before gta3.img, or NULL when no mod
 // has a model: "MODELS\\MODLOADER.IMG", read from the game's own models folder.
 extern "C" const char *PortModLoaderImageName();

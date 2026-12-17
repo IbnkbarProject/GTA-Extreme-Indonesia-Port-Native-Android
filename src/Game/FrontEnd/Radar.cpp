@@ -43,6 +43,9 @@
 #include <rwcore.h>
 #include <stdio.h>
 #include "../Core/ModelIds.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/gtaind_formats.h"
+#endif
 
 // in the reverse of the original's .bss order (ba8300-ba86bb), as the precompiled header lays out the last defined
 // first
@@ -177,7 +180,13 @@ void CRadar::DrawRadarMask()
     CSprite2d::SetMaskVertices(4, (float *)screenPt, RwIm2DGetFarScreenZ());
     RwIm2DRenderPrimitive_BUGFIX(rwPRIMTYPETRIFAN, CSprite2d::maVertices, 4);
 
+#if defined(PLATFORM_LINUX)
+    // radarrect.asi: the mask stays a square
+    int32 roundedCorners = PortRadarRectEnabled() ? 0 : 4;
+    for (i = 0; i < roundedCorners; i++)
+#else
     for (i = 0; i < 4; i++)
+#endif
     {
         radarPt = radarCorners[i];
         TransformRadarPointToScreenSpace(screenPt[0], radarPt);
@@ -618,6 +627,10 @@ float CRadar::LimitRadarPoint(CVector2D &radarPt)
         return radarPt.Magnitude();
     else
     {
+#if defined(PLATFORM_LINUX)
+        if (PortRadarRectEnabled())
+            return gtaind::LimitRadarSquare(&radarPt.x, &radarPt.y);
+#endif
         float dist = radarPt.Magnitude();
         if (dist > 1.0f)
             radarPt /= dist;

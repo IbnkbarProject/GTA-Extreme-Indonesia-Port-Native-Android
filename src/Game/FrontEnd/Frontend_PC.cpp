@@ -1,3 +1,8 @@
+#if defined(PLATFORM_LINUX)
+extern "C" int PortMenuTouchActive();
+extern "C" int PortMenuTouchDragging();
+#include "../../../port/linux/platform/menu_touch.h"
+#endif
 // FAKEMATCH (#4979): PedIntelligence.h is read here only for its IL: with Timer.h after tag.h in the one
 // precompiled header (#4885) this unit's callers of CTimer's inlines would otherwise wait on them to the end of the unit
 #include "../Peds/PedIntelligence.h"
@@ -48,6 +53,10 @@ static bool8 GetFxaaSetting();  // the port's FXAA setting, for the Antialiasing
 #endif
 
 #include "../Core/Main.h"
+#if defined(PLATFORM_LINUX)
+#include <errno.h>
+#include "../../../port/linux/platform/mpack_port.h"
+#endif
 
 // The numbers left bare in this file (#4452) are the PC menus' layout: places and sizes on the DEFAULT_HUD_WIDTH x
 // DEFAULT_HUD_HEIGHT screen that StretchX/StretchY scale (the redefine screen's box, titles and back button, its mouse
@@ -851,7 +860,14 @@ void CMenuManager::ProcessMissionPackNewGame()
         CFileMgr::SetDirMyDocuments();
 
         sprintf(gString, "MPACK//MPACK%d//MPACK.DAT", d);
+#if defined(PLATFORM_LINUX)
+        errno = 0;
+        fid = CFileMgr::OpenFile(PortMissionPackPath(d, "MPACK.DAT"), "rb");
+        if (fid <= 0 && errno != ENOENT)
+            PortMissionPackLog("cannot open %s: errno %d", PortMissionPackPath(d, "MPACK.DAT"), errno);
+#else
         fid = CFileMgr::OpenFile(gString, "rb");
+#endif
 
         if (fid > 0)
         {
@@ -862,8 +878,14 @@ void CMenuManager::ProcessMissionPackNewGame()
             char tempname;
             uint8 count = 0;
 
+#if defined(PLATFORM_LINUX)
+            // a player's mpack.dat of any length: PC's counter would never reach a size over 255, and its fields
+            // and pack count have no bound
+            for (int32 c = 0; c < ends && CurrentMissionPackNum < NUM_MISSION_PACKS; c++)
+#else
             // original bug: a uint8 counter, so a file over 255 bytes never ends the loop
             for (uint8 c = 0; c < ends; c++)
+#endif
             {
                 CFileMgr::Read(fid, &tempname, 1);
 
@@ -878,6 +900,10 @@ void CMenuManager::ProcessMissionPackNewGame()
                         else
                         {
                             strcpy(MissionPack[CurrentMissionPackNum].name, mpname);
+#if defined(PLATFORM_LINUX)
+                            PortMissionPackLog("listed pack %d \"%s\" from MPACK%d",
+                                               (int)MissionPack[CurrentMissionPackNum].id, mpname, (int)d);
+#endif
                             CurrentMissionPackNum++;
                         }
 
@@ -885,7 +911,11 @@ void CMenuManager::ProcessMissionPackNewGame()
                         count = 0;
                     }
                 }
+#if defined(PLATFORM_LINUX)
+                else if (tempname != '\n' && tempname != '\r' && count < sizeof(mpname) - 2)
+#else
                 else if (tempname != '\n' && tempname != '\r')
+#endif
                 {
                     mpname[count] = tempname;
                     count++;
@@ -903,6 +933,10 @@ void CMenuManager::ProcessMissionPackNewGame()
     // IsBeatInfoPresent reads the track's header from AUDIO\STREAMS\ in that folder: the open fails, and PC reads from
     // INVALID_HANDLE_VALUE, which Windows fails and the port's shim used to crash on
     CFileMgr::SetDir("");
+#endif
+#if defined(PLATFORM_LINUX)
+    PortMissionPackLog("scan: %d pack(s), bMissionPackGame %d, looked for %s", (int)CurrentMissionPackNum,
+                       (int)CGame::bMissionPackGame, PortMissionPackPath(0, "MPACK.DAT"));
 #endif
 
     if (packFound)
@@ -926,11 +960,23 @@ bool8 CMenuManager::CheckMissionPackValidMenu()
 
     CFileMgr::SetDirMyDocuments();
 
+#if defined(PLATFORM_LINUX)
+    errno = 0;
+    fid1 = CFileMgr::OpenFile(PortMissionPackPath(CGame::bMissionPackGame, "SCR.SCM"), "rb");
+    int error1 = fid1 > 0 ? 0 : errno;
+    errno = 0;
+    fid2 = CFileMgr::OpenFile(PortMissionPackPath(CGame::bMissionPackGame, "TEXT.GXT"), "rb");
+    int error2 = fid2 > 0 ? 0 : errno;
+    PortMissionPackLog("check: bMissionPackGame %d, fid1 %lld (SCR.SCM, errno %d), fid2 %lld (TEXT.GXT, errno %d), %s",
+                       (int)CGame::bMissionPackGame, (long long)fid1, error1, (long long)fid2, error2,
+                       PortMissionPackPath(CGame::bMissionPackGame, ""));
+#else
     sprintf(gString, "MPACK//MPACK%d//SCR.SCM", CGame::bMissionPackGame);
     fid1 = CFileMgr::OpenFile(gString, "rb");
 
     sprintf(gString, "MPACK//MPACK%d//TEXT.GXT", CGame::bMissionPackGame);
     fid2 = CFileMgr::OpenFile(gString, "rb");
+#endif
 
     CFileMgr::SetDir("");
 
@@ -962,6 +1008,9 @@ bool8 CMenuManager::CheckMissionPackValidMenu()
 
     CTimer::EndUserPause();
 
+#if defined(PLATFORM_LINUX)
+    PortMissionPackLog("NO_PAK confirmed: pack %d dropped, starting the main game", (int)CGame::bMissionPackGame);
+#endif
     CGame::bMissionPackGame = 0;
     FrontEndMenuManager.DoSettingsBeforeStartingAGame();
     m_field33 = false;
@@ -2368,6 +2417,67 @@ void CMenuManager::UserInput()
 
     oldOption = CurrentOption;
 
+#if defined(PLATFORM_LINUX)
+    const bool touch = PortMenuTouchActive() != 0;
+    if (touch && !(PortMenuTouchDragging() && MouseInBounds >= BRIGHTNESS_UP_MENU_ITEM &&
+                   MouseInBounds <= MS_SPD_DN_MENU_ITEM))
+        MouseInBounds = NO_SELECTION;
+    // Phase 7H: the row a tap is on, worked out before the loop: each row's text measured as DrawStandardMenus draws
+    // it (its font and scale, a mission pack's own name rather than FEN_MPX's text), a mission pack's empty row
+    // (MENUOPT_SKIP, at the row above's place) left out, a save slot as wide as the list, and of the rows whose band
+    // holds the tap the one whose middle is nearest (the 26-pixel bands overlap the packs' 20-pixel spacing, and the
+    // first match kept the row above: the new game screen's DYOM packs could not be picked)
+    int touchRow = -1;
+    if (touch)
+    {
+        float bestDistance = 0.0f;
+        for (Int8 row = 0; row < NUM_MENU_ENTRIES; row++)
+        {
+            const __typeof__(aScreens[CurrentScreen].m_aEntries[row]) &e = aScreens[CurrentScreen].m_aEntries[row];
+            if (e.m_nAction == MENUOPT_NONE || e.m_nAction == MENU_SUBTITLE || e.m_nAction == MENUOPT_SKIP ||
+                e.m_szName[0] == '\0')
+                continue;
+            float width;
+            int align = e.m_Unknown10[0];
+            float anchor = StretchX(e.m_nX);
+            if (e.m_nTextType >= TI_SLOT1 && e.m_nTextType <= TI_SLOT8)
+            {
+                width = (float)RsGlobal.screenWidth;
+                align = 0;  // centred
+                anchor = (float)RsGlobal.screenWidth * 0.5f;
+            }
+            else
+            {
+                char name[sizeof(MissionPack[0].name)];
+                char *text;
+                if (e.m_nTextType == TI_MPACK)
+                {
+                    int pack = row - MENU_FIRST_MISSION_PACK_ENTRY;
+                    if (pack < 0 || pack >= NUM_MISSION_PACKS || MissionPack[pack].id == 0)
+                        continue;
+                    AsciiToGxtChar(MissionPack[pack].name, name);
+                    text = name;
+                }
+                else
+                    text = TheText.Get(e.m_szName);
+                CFont::SetFontStyle(FO_FONT_STYLE_SPACEAGE);
+                CFont::SetScale(StretchX(0.7f), StretchY(1.0f));
+                width = CFont::GetStringWidth(text, true, false);
+            }
+            float top = StretchY(e.m_nY), bottom = StretchY(e.m_nY + MENU_OPTION_HOVER_HEIGHT);
+            if (!menutouch::RowHit(MousePosX, MousePosY, top, bottom, anchor, width, StretchX(24),
+                                   align == MENU_ALIGN_LEFT ? -1 : align == MENU_ALIGN_RIGHT ? 1 : 0,
+                                   RsGlobal.screenWidth))
+                continue;
+            float distance = menutouch::RowDistance(MousePosY, top, bottom);
+            if (touchRow < 0 || distance < bestDistance)
+            {
+                touchRow = row;
+                bestDistance = distance;
+            }
+        }
+    }
+#endif
     for (Int8 OptionLoop = 0; OptionLoop < NUM_MENU_ENTRIES; OptionLoop++)
     {
         // an option the mouse can pick: not MENUOPT_NONE or a MENU_SUBTITLE
@@ -2377,15 +2487,26 @@ void CMenuManager::UserInput()
             Int32 text_size = CFont::GetStringWidth(
                 TheText.Get(aScreens[CurrentScreen].m_aEntries[OptionLoop].m_szName), true, false);
 
+#if defined(PLATFORM_LINUX)
+            const __typeof__(aScreens[CurrentScreen].m_aEntries[OptionLoop]) &entry = aScreens[CurrentScreen].m_aEntries[OptionLoop];
+            (void)text_size;
+            if (touch ? OptionLoop == touchRow
+                : MousePosY > StretchY(entry.m_nY) && MousePosY < StretchY(entry.m_nY + MENU_OPTION_HOVER_HEIGHT))
+#else
             if (MousePosY > StretchY(aScreens[CurrentScreen].m_aEntries[OptionLoop].m_nY) &&
                 MousePosY < StretchY(aScreens[CurrentScreen].m_aEntries[OptionLoop].m_nY + MENU_OPTION_HOVER_HEIGHT))
+#endif
             {
                 static Int32 oldScreen = CurrentScreen;
 
                 oldMouseOption = CurrentMouseOption;
                 CurrentMouseOption = OptionLoop;
 
+#if defined(PLATFORM_LINUX)
+                if (touch || (oldMousePosX && oldMousePosY && (oldMousePosX != MousePosX || oldMousePosY != MousePosY)))
+#else
                 if (oldMousePosX && oldMousePosY && (oldMousePosX != MousePosX || oldMousePosY != MousePosY))
+#endif
                 {
                     CurrentOption = OptionLoop;
                     DisplayTheMouse = true;

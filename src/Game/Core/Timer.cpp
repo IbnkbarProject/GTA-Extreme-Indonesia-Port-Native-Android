@@ -216,7 +216,12 @@ void CTimer::UpdateVariables(float timeElapsed)
         ms_fTimeStepNonClipped = 0.01f;
 
     ms_fOldTimeStep = ms_fTimeStep;
+#if defined(PLATFORM_LINUX)
+    // Limit physics integration to 40 ms even when Android stalls during resume.
+    SetTimeStep(CMaths::Min(ms_fTimeStepNonClipped, 2.0f));
+#else
     SetTimeStep(CMaths::Min(ms_fTimeStepNonClipped, 3.0f));
+#endif
 #if defined(GTA_FIXES)
     // GetTimeElapsedInMilliseconds' whole milliseconds for this frame (#4943): those of the time step (with its 60 ms
     // clamp, its minimum and the slow motion's scale, as the countdowns have always gone by it) and the fraction left

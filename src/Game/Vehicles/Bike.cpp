@@ -31,6 +31,9 @@
 #include "../Core/player.h"
 #include "../Core/SurfaceTable.h"
 #include "../Core/TimeCycle.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/render_fixes_7i.h"  // Phase 7I: corona bytes
+#endif
 #include "../Core/Timer.h"
 #include "../Core/World.h"
 #include "../Maths/Maths.h"
@@ -2363,7 +2366,11 @@ void CBike::PreRender()
             Red = (UInt8)TimeVal;
             Blue = 255 - Red;
             CCoronas::RegisterCorona((u_native)this + VEHICLE_SIREN_CORONA_ID_OFFSET, this,
+#if defined(PLATFORM_LINUX)
+                                     PortCoronaByte(CTimeCycle::GetSpriteBrightness() * 255.0f), 0, 0, 255, SirenCoorsR, 0.4f, 40.0f,
+#else
                                      CTimeCycle::GetSpriteBrightness() * 255.0f, 0, 0, 255, SirenCoorsR, 0.4f, 40.0f,
+#endif
                                      CCoronas::CORONATYPE_SHINYSTAR, CCoronas::FLARETYPE_NONE,
                                      CCoronas::CORREFL_NONE, CCoronas::LOSCHECK_OFF, CCoronas::TRAIL_OFF, 0.0f, false,
                                      CORONA_DEFAULT_PULL_TOWARDS_CAM, false, 30.0f, false, true);
@@ -2373,7 +2380,11 @@ void CBike::PreRender()
             Red = 512 - TimeVal;
             Blue = 255 - Red;
             CCoronas::RegisterCorona((u_native)this + VEHICLE_SIREN_CORONA_ID_OFFSET + 1, this, 0, 0,
+#if defined(PLATFORM_LINUX)
+                                     PortCoronaByte(CTimeCycle::GetSpriteBrightness() * 255.0f), 255, SirenCoorsL, 0.4f, 40.0f,
+#else
                                      CTimeCycle::GetSpriteBrightness() * 255.0f, 255, SirenCoorsL, 0.4f, 40.0f,
+#endif
                                      CCoronas::CORONATYPE_SHINYSTAR, CCoronas::FLARETYPE_NONE,
                                      CCoronas::CORREFL_NONE, CCoronas::LOSCHECK_OFF, CCoronas::TRAIL_OFF, 0.0f, false,
                                      CORONA_DEFAULT_PULL_TOWARDS_CAM, false, 30.0f, false, true);

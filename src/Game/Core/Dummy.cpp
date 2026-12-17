@@ -13,7 +13,11 @@ CDummy::~CDummy()
 {
 }
 
+#if defined(PLATFORM_LINUX)
+void *CDummy::operator new(size_t nSize) throw()
+#else
 void *CDummy::operator new(size_t nSize)
+#endif
 {
     return CPools::GetDummyPool().New();
 }

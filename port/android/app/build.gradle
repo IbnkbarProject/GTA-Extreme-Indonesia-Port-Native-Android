@@ -2,25 +2,48 @@ plugins {
     id 'com.android.application'
 }
 
+// The release key lives outside the repository. Its keystore.properties (storeFile, storePassword, keyAlias,
+// keyPassword) is named by -Pgtaind.keystoreProps, the GTAIND_KEYSTORE_PROPS environment variable or
+// gtaind.keystoreProps in port/android/local.properties (git-ignored). Without it the build falls back to the
+// repository's sideload key, and the launcher's vault (cpp/vault, tools/gen_vault.py) then refuses to open.
+def gtaindKeystoreProps = null
+def localProps = new Properties()
+def localFile = rootProject.file('local.properties')
+if (localFile.exists())
+    localFile.withInputStream { localProps.load(it) }
+def propsPath = project.findProperty('gtaind.keystoreProps') ?: System.getenv('GTAIND_KEYSTORE_PROPS') ?:
+        localProps.getProperty('gtaind.keystoreProps')
+if (propsPath && new File(propsPath).exists()) {
+    gtaindKeystoreProps = new Properties()
+    new File(propsPath).withInputStream { gtaindKeystoreProps.load(it) }
+} else {
+    logger.warn('GTA IND: no private keystore.properties; signing with the repository sideload key ' +
+            '(the launcher vault will not open)')
+}
+
 android {
     namespace 'mu.alma.gtasa.port'
     compileSdk 34
     ndkVersion '26.1.10909125'
 
     defaultConfig {
-        applicationId 'mu.alma.gtasa.port'
+        applicationId 'mu.alma.gtasa.gtaind'
         minSdk 24
         targetSdk 34
-        versionCode 31
-        versionName '1.0.9'
+        // v1.0.0 final: versionCode 46 (DYOM mission cutscenes now show CUTSCENE SKIP instead of DYOM_CAM; DYOM editor
+        // camera placement CUTHLP keeps DYOM_CAM; v45 removed CLEO menu Tombol keypad tab)
+        versionCode 46
+        versionName '1.0.0'
 
         ndk {
-            abiFilters 'arm64-v8a'
+            // Phase 7E: one universal APK, 64-bit and 32-bit ARM ("Aplikasi tidak kompatibel" on 32-bit phones)
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
         }
 
         externalNativeBuild {
             cmake {
                 cFlags '-O2'
+                cppFlags '-O2'
                 arguments '-DANDROID_STL=c++_static'
             }
         }
@@ -43,16 +66,27 @@ android {
             keyAlias 'gtasa'
             keyPassword 'gtasaport'
         }
+        if (gtaindKeystoreProps != null) {
+            gtaind {
+                storeFile file(gtaindKeystoreProps.getProperty('storeFile'))
+                storePassword gtaindKeystoreProps.getProperty('storePassword')
+                keyAlias gtaindKeystoreProps.getProperty('keyAlias')
+                keyPassword gtaindKeystoreProps.getProperty('keyPassword')
+            }
+        }
     }
 
     buildTypes {
         debug {
             debuggable true
-            signingConfig signingConfigs.sideload
+            signingConfig gtaindKeystoreProps != null ? signingConfigs.gtaind : signingConfigs.sideload
         }
         release {
+            // v1.0.0 final: not debuggable; the native code keeps -g (RelWithDebInfo) for the unstripped symbols
+            debuggable false
+            jniDebuggable false
             minifyEnabled false
-            signingConfig signingConfigs.sideload
+            signingConfig gtaindKeystoreProps != null ? signingConfigs.gtaind : signingConfigs.sideload
         }
     }
 

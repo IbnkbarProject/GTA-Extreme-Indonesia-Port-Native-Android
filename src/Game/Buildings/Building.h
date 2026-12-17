@@ -10,7 +10,12 @@ class CBuilding : public CEntity
 {
 public:
     CBuilding();
+#if defined(PLATFORM_LINUX)
+    // Phase 7H: throw(), as CDummy's: a full pool gives new NULL, not a constructor on NULL
+    static void *operator new(size_t nSize) throw();
+#else
     static void *operator new(size_t nSize);
+#endif
     static void operator delete(void *pVoid);
     void ReplaceWithNewModel(int32 index);
 };

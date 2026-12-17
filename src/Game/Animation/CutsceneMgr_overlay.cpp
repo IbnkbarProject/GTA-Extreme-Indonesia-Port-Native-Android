@@ -1,4 +1,9 @@
 #include "CutsceneMgr.h"
+#if defined(PLATFORM_LINUX)
+extern "C" void PortNoteCutsceneEnded(void);  // port/linux/platform/osw_linux.cpp: restarts [lod-watch]
+// Phase 7G: the tidy-up below freed the scene's RwObjects; osw_linux.cpp's TeleportWatchTick reloads it in full
+extern "C" void PortNoteCutsceneCleanedUp(void);
+#endif
 #include "../Core/Camera.h"
 #include "AnimBlendAssocGroup.h"
 #include "AnimBlendAssociation.h"
@@ -1041,6 +1046,15 @@ void CCutsceneMgr::DeleteCutsceneData_overlay()
 
     CStreaming::SetMissionDoesntRequireModel(1);
     CStreaming::StreamZoneModels(FindPlayerCoors());
+#if defined(PLATFORM_LINUX)
+    // After a cutscene (the dark-screen tidy-up above frees every unused model) nothing asks for the street CJ now
+    // stands in until the renderer finds each building on screen, one priority sector at a time: Jefferson after the
+    // opening cutscene stayed on its LODs. Queue the scene around the player now, without waiting, at full alpha
+    // (STRFLAG_LOADSCENE); the purge keeps what is still asked for (PurgeRequestList)
+    CStreaming::AddModelsToRequestList(FindPlayerCoors(), STRFLAG_LOADSCENE);
+    PortNoteCutsceneEnded();
+    PortNoteCutsceneCleanedUp();
+#endif
 
     CTimer::Resume();
 

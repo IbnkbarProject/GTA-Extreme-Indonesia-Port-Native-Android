@@ -1918,6 +1918,9 @@ CTask *CTaskComplexJump::CreateSubTask(const int iSubTaskType, CPed *pPed)
     case CTaskTypes::TASK_SIMPLE_JUMP:
     {
         CTaskSimpleJump *pTaskJump = new CTaskSimpleJump(m_nForceClimb == CLIMB_FORCE);
+#if defined(PLATFORM_LINUX)
+        if (pTaskJump)  // v1.0.0: a full pool gives NULL (operator new is throw())
+#endif
         if (m_bUsePlayerLaunchForce || CPedGroups::IsInPlayersGroup(pPed))
             pTaskJump->SetUsePlayerLaunchForce(true);
         pSubTask = pTaskJump;
@@ -1926,6 +1929,9 @@ CTask *CTaskComplexJump::CreateSubTask(const int iSubTaskType, CPed *pPed)
     case CTaskTypes::TASK_COMPLEX_IN_AIR_AND_LAND:
     {
         pSubTask = new CTaskComplexInAirAndLand(true, false);
+#if defined(PLATFORM_LINUX)
+        if (pSubTask)  // v1.0.0: a full pool gives NULL
+#endif
         if (m_pSubTask && m_pSubTask->GetTaskType() == CTaskTypes::TASK_SIMPLE_CLIMB &&
             ((CTaskSimpleClimb *)m_pSubTask)->WasInvalidClimb())
             ((CTaskComplexInAirAndLand *)pSubTask)->DisableClimb();

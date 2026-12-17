@@ -4,8 +4,11 @@
 // are diverted by the platform's fopen/CreateFileA hooks.
 #include "modloader.h"
 
+#include "data_merge.h"
+#include "mod_formats.h"
 #include "platform.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <stdint.h>
@@ -17,6 +20,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <list>
 #include <map>
 #include <set>
 #include <string>
@@ -74,6 +78,28 @@ bool Packable(const std::string &name, const std::string &path)
 // PC code: an ASI plugin (modloader's, CLEO's, Silent's ASI Loader's) or a
 // CLEO script. arm64 Android can't run x86 Windows DLLs, so these are counted
 // and reported rather than loaded.
+// A file at modloader's root that is no mod: PC modloader's own log (modloader.log, which it writes there), notes and
+// backups. Without this, modloader.log was a mod named "modloader" ("modloader: enabled: modloader") and its name went
+// into byBase. Game files dropped loose at the root (a .dff, a .txd) are still mods, as on PC
+bool RootNoteFile(const std::string &relative)
+{
+    if (relative.find('/') != std::string::npos)
+        return false;
+    std::string name = relative;
+    for (size_t i = 0; i < name.size(); i++)
+        name[i] = (char)tolower((unsigned char)name[i]);
+    static const char *const kExtensions[] = {".log", ".txt", ".md", ".bak", ".old", ".tmp", ".rtf", ".pdf",
+                                              ".doc", ".docx", ".htm", ".html", ".url", ".nfo", ".lnk"};
+    for (size_t i = 0; i < sizeof(kExtensions) / sizeof(kExtensions[0]); i++) {
+        size_t length = strlen(kExtensions[i]);
+        if (name.size() > length && name.compare(name.size() - length, length, kExtensions[i]) == 0)
+            return true;
+    }
+    // a backup or log with a numbered or doubled extension: modloader.log.1, limit_adjuster.ini.bak~
+    return name.find(".log.") != std::string::npos || name.find(".bak") != std::string::npos ||
+           name[name.size() - 1] == '~';
+}
+
 bool PluginFile(const std::string &name)
 {
     size_t dot = name.rfind('.');
@@ -91,6 +117,18 @@ struct ImageEntry {
     unsigned long count;   // its size in sectors
 };
 
+using modformats::Settings;
+
+// a mod's sound for one (archive, bank, sound), decoded when the game first asks
+struct SfxOverride {
+    std::string path;
+    modformats::Sound sound;
+    bool decoded;
+    bool failed;
+
+    SfxOverride() : decoded(false), failed(false) {}
+};
+
 struct Mods {
     std::map<std::string, std::string> byPath;   // "data/handling.cfg" -> mod file
     std::map<std::string, std::string> byBase;   // "handling.cfg" -> mod file
@@ -98,9 +136,18 @@ struct Mods {
     // data files a mod ships only part of: every mod's copy, in load order
     std::map<std::string, std::vector<std::string> > merge;  // "data/handling.cfg" -> mod files
     std::string image;                           // what PortModLoaderImageName returns
+    Settings settings;                           // modloader.ini
+    bool settingsRead;
     bool ready;
 
-    Mods() : ready(false) {}
+    // custom text by uppercased key. The strings are never freed or changed:
+    // the game keeps the pointers CText::Get hands out.
+    std::map<std::string, const char *> text;
+    std::list<std::string> textStore;
+
+    std::map<std::string, SfxOverride> sfx;  // "script/1/1" (both numbers 1-based)
+
+    Mods() : settingsRead(false), ready(false) {}
 };
 
 Mods &TheMods()
@@ -116,21 +163,41 @@ std::string BaseName(const std::string &path)
 }
 
 // The game's path as written (any case, backslashes) in the form the maps use:
-// forward slashes, lowercase
+// forward slashes, lowercase.
+// v1.0.0 (v43): each component also loses its trailing spaces, control characters and dots, as
+// ResolvePath (win32.cpp) and Win32 do. CFileLoader::LoadLine turns a gta.dat line's CR LF into
+// spaces, so "IMG MODELS\BOROBUDUR.IMG" reached us as "MODELS\BOROBUDUR.IMG " and never matched
+// a mod's models/borobudur.img
 std::string Normalise(const std::string &path)
 {
-    std::string result;
-    result.reserve(path.size());
+    std::string lowered;
+    lowered.reserve(path.size());
     for (size_t i = 0; i < path.size(); i++) {
         char c = path[i];
         if (c == '\\')
             c = '/';
         if (c >= 'A' && c <= 'Z')
             c = (char)(c - 'A' + 'a');
-        result += c;
+        lowered += c;
     }
-    while (result.size() > 2 && result[0] == '.' && result[1] == '/')
-        result.erase(0, 2);
+    while (lowered.size() > 2 && lowered[0] == '.' && lowered[1] == '/')
+        lowered.erase(0, 2);
+
+    std::string result;
+    result.reserve(lowered.size());
+    size_t start = 0;
+    for (;;) {
+        size_t end = lowered.find('/', start);
+        std::string part = lowered.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (part != "." && part != "..")
+            while (!part.empty() && ((unsigned char)part[part.size() - 1] <= ' ' || part[part.size() - 1] == '.'))
+                part.erase(part.size() - 1);
+        result += part;
+        if (end == std::string::npos)
+            break;
+        result += '/';
+        start = end + 1;
+    }
     return result;
 }
 
@@ -382,65 +449,9 @@ void RemoveOldImage(const std::string &image)
 // timecyc, water, plants, popcycle) are still replaced whole: their syntax is
 // not line-independent, and mods ship them complete.
 
-std::string TrimText(const std::string &text)
-{
-    size_t start = 0, end = text.size();
-    while (start < end && (unsigned char)text[start] <= ' ')
-        start++;
-    while (end > start && (unsigned char)text[end - 1] <= ' ')
-        end--;
-    return text.substr(start, end - start);
-}
-
-std::string LowerText(std::string text)
-{
-    for (size_t i = 0; i < text.size(); i++)
-        if (text[i] >= 'A' && text[i] <= 'Z')
-            text[i] = (char)(text[i] - 'A' + 'a');
-    return text;
-}
-
-bool SkippedLine(const std::string &line)
-{
-    std::string text = TrimText(line);
-    return text.empty() || text[0] == ';' || text[0] == '#';
-}
-
-// The line's key: the first token, so a mod's INFERNUS line replaces the
-// game's INFERNUS line. gta.dat's directives are keyed by the whole line.
-std::string MergeKey(const std::string &line)
-{
-    std::string text = TrimText(line);
-    if (!text.empty() && text[0] == '$')
-        text.erase(0, 1);
-    size_t end = 0;
-    while (end < text.size() && (unsigned char)text[end] > ' ' && text[end] != ',' && text[end] != ';')
-        end++;
-    return LowerText(text.substr(0, end));
-}
-
-// A whole-line key for gta.dat/default.dat: case, leading and trailing spaces
-// and runs of spaces do not make two directives different, so a mod shipping a
-// complete gta.dat does not add the game's own IDE/IPL/IMG lines a second time.
-std::string LineKey(const std::string &line)
-{
-    std::string text = TrimText(line);
-    std::string key;
-    bool space = false;
-    for (size_t i = 0; i < text.size(); i++) {
-        unsigned char c = (unsigned char)text[i];
-        if (c <= ' ') {
-            space = !key.empty();
-            continue;
-        }
-        if (space) {
-            key += ' ';
-            space = false;
-        }
-        key += (char)(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-    }
-    return key;
-}
+// v1.0.0 (v42): the line helpers and the merge itself are data_merge.h's (host-tested; a new gta.dat line goes where
+// LoadLevel reads its directive)
+using port_data_merge::LowerText;
 
 // The flat data files whose lines are independent, so a mod's lines can be
 // merged into the game's. Everything else is a whole-file replacement.
@@ -519,39 +530,14 @@ bool MergeDataFile(const std::string &base, const std::string &gamePath,
     std::vector<std::string> lines;
     ReadLines(AbsolutePath(base, ResolvePath(gamePath.c_str())), lines);
 
-    std::map<std::string, size_t> index;
-    for (size_t i = 0; i < lines.size(); i++) {
-        if (SkippedLine(lines[i]))
-            continue;
-        std::string key = wholeLineKey ? LineKey(lines[i]) : MergeKey(lines[i]);
-        if (!key.empty() && index.find(key) == index.end())
-            index[key] = i;
-    }
-
-    bool changed = false;
+    std::vector<std::vector<std::string> > modLines;
     for (size_t m = 0; m < modFiles.size(); m++) {
-        std::vector<std::string> modLines;
-        if (!ReadLines(modFiles[m], modLines))
-            continue;
-        for (size_t i = 0; i < modLines.size(); i++) {
-            if (SkippedLine(modLines[i]))
-                continue;
-            std::string key = wholeLineKey ? LineKey(modLines[i]) : MergeKey(modLines[i]);
-            if (key.empty())
-                continue;
-            std::map<std::string, size_t>::iterator it = index.find(key);
-            if (it != index.end()) {
-                if (lines[it->second] != modLines[i])
-                    changed = true;
-                lines[it->second] = modLines[i];
-            } else {
-                index[key] = lines.size();
-                lines.push_back(modLines[i]);
-                changed = true;
-            }
-        }
+        std::vector<std::string> one;
+        if (ReadLines(modFiles[m], one))
+            modLines.push_back(one);
     }
-    if (!changed)
+    // v1.0.0 (v42): gta.dat / default.dat's new lines go where LoadLevel reads their directive (data_merge.h)
+    if (!port_data_merge::MergeLines(lines, modLines, wholeLineKey, wholeLineKey))
         return false;
 
     if (mkdir(outFolder.c_str(), 0755) != 0 && errno != EEXIST) {
@@ -582,25 +568,60 @@ bool MergeDataFile(const std::string &base, const std::string &gamePath,
     return true;
 }
 
-// ---- modloader.ini (PC modloader's priority and disable list) --------------
-// PC modloader writes a modloader.ini in the modloader folder with, among
-// other things, the load priority of each mod and the ones the player turned
-// off. The port reads the two sections that matter for loading files:
-//
-//   [Profiles.Default.Priority]      MyMod = 50    (higher loads later, wins)
-//   [Profiles.Default.IgnoreMods]    MyMod = 1     (the mod is skipped)
-//
-// The older top-level [Priority]/[IgnoreMods] names are accepted too. A mod is
-// named by its folder under modloader/, or by its file name (without the
-// extension) for a file at the folder's root.
-struct ModSettings
-{
-    std::map<std::string, int> priority;
-    std::set<std::string> ignored;
-    bool found;
+// ---- modloader.ini and the mods' own files --------------------------------
 
-    ModSettings() : found(false) {}
-};
+bool ReadAll(const std::string &path, std::string &out)
+{
+    FILE *file = fopen(path.c_str(), "rb");
+    if (!file)
+        return false;
+    out.clear();
+    char buffer[8192];
+    size_t got;
+    while ((got = fread(buffer, 1, sizeof(buffer), file)) > 0)
+        out.append(buffer, got);
+    fclose(file);
+    return true;
+}
+
+// The modloader folder as it is on disk (any case), absolute, or "" without one
+std::string ModloaderRoot()
+{
+    char working[4096];
+    if (!getcwd(working, sizeof(working)))
+        return std::string();
+    std::string found = ResolvePath("modloader");
+    if (found.empty() || (found.size() == 1 && found[0] == '/'))
+        return std::string();
+    std::string root = found[0] == '/' ? found : std::string(working) + "/" + found;
+    DIR *test = opendir(root.c_str());
+    if (!test)
+        return std::string();
+    closedir(test);
+    return root;
+}
+
+const Settings &TheSettings()
+{
+    Mods &mods = TheMods();
+    if (!mods.settingsRead) {
+        std::string root = ModloaderRoot();
+        std::string contents;
+        DIR *dir = root.empty() ? NULL : opendir(root.c_str());
+        if (dir) {
+            while (struct dirent *entry = readdir(dir)) {
+                if (!strcasecmp(entry->d_name, "modloader.ini")) {
+                    ReadAll(root + "/" + entry->d_name, contents);
+                    break;
+                }
+            }
+            closedir(dir);
+        }
+        mods.settings = modformats::ParseModloaderIni(contents);
+        mods.settingsRead = true;
+    }
+    return mods.settings;
+}
 
 // "MyMod/data/handling.cfg" -> "mymod"; "infernus.dff" -> "infernus"
 std::string ModNameOf(const std::string &relative)
@@ -615,43 +636,55 @@ std::string ModNameOf(const std::string &relative)
     return LowerText(name);
 }
 
-bool Truthy(const std::string &value)
+void SetText(const std::string &key, const std::string &value)
 {
-    std::string text = LowerText(TrimText(value));
-    return !text.empty() && text != "0" && text != "false" && text != "no" && text != "off";
+    Mods &mods = TheMods();
+    mods.textStore.push_back(value);
+    mods.text[key] = mods.textStore.back().c_str();
 }
 
-ModSettings ReadModSettings(const std::string &path)
+std::string TextKey(const char *key)
 {
-    ModSettings settings;
-    std::vector<std::string> lines;
-    if (!ReadLines(path, lines))
-        return settings;
-    settings.found = true;
+    std::string result;
+    for (size_t i = 0; key[i] && i < 64; i++)
+        result += key[i] >= 'a' && key[i] <= 'z' ? (char)(key[i] - 'a' + 'A') : key[i];
+    return result;
+}
 
-    std::string section;
-    for (size_t i = 0; i < lines.size(); i++) {
-        std::string text = TrimText(lines[i]);
-        if (text.empty() || text[0] == ';' || text[0] == '#')
-            continue;
-        if (text[0] == '[' && text[text.size() - 1] == ']') {
-            section = LowerText(TrimText(text.substr(1, text.size() - 2)));
-            continue;
-        }
-        size_t equals = text.find('=');
-        if (equals == std::string::npos)
-            continue;
-        std::string key = LowerText(TrimText(text.substr(0, equals)));
-        std::string value = TrimText(text.substr(equals + 1));
-        if (key.empty())
-            continue;
-
-        if (section == "priority" || section == "profiles.default.priority")
-            settings.priority[key] = (int)strtol(value.c_str(), NULL, 0);
-        else if ((section == "ignoremods" || section == "profiles.default.ignoremods") && Truthy(value))
-            settings.ignored.insert(key);
+// Returns the number of entries read
+int LoadFxt(const std::string &path)
+{
+    std::string contents;
+    if (!ReadAll(path, contents)) {
+        fprintf(stderr, "modloader: cannot read %s: %s\n", path.c_str(), strerror(errno));
+        return 0;
     }
-    return settings;
+    std::vector<std::pair<std::string, std::string> > entries = modformats::ParseFxt(contents);
+    for (size_t i = 0; i < entries.size(); i++)
+        SetText(entries[i].first, entries[i].second);
+    return (int)entries.size();
+}
+
+// The .fxt files of a folder, in name order
+void LoadFxtFolder(const std::string &folder, int &files, int &entries)
+{
+    std::vector<std::string> found;
+    CollectFiles(folder, found);
+    std::sort(found.begin(), found.end(), PathBefore);
+    for (size_t i = 0; i < found.size(); i++) {
+        std::string lower = Normalise(found[i]);
+        if (lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".fxt") == 0) {
+            entries += LoadFxt(found[i]);
+            files++;
+        }
+    }
+}
+
+std::string SfxKey(const std::string &archive, int bank, int sound)
+{
+    char numbers[32];
+    snprintf(numbers, sizeof(numbers), "/%d/%d", bank, sound);
+    return LowerText(archive) + numbers;
 }
 
 struct ModFile
@@ -677,6 +710,10 @@ void PortModLoaderInitialise()
     mods.models.clear();
     mods.merge.clear();
     mods.image.clear();
+    mods.settingsRead = false;
+    mods.text.clear();
+    mods.textStore.clear();
+    mods.sfx.clear();
     mods.ready = false;
 
     char working[4096];
@@ -686,50 +723,60 @@ void PortModLoaderInitialise()
     }
     std::string base(working);
 
-    // the folder as it is on disk (any case), made absolute
-    std::string found = ResolvePath("modloader");
-    if (found.empty() || (found.size() == 1 && found[0] == '/')) {
+    // CLEO's own text first, so an enabled mod's cleo_text wins over it
+    int textFiles = 0, textEntries = 0;
+    std::string cleo = ResolvePath("CLEO/CLEO_TEXT");
+    if (!cleo.empty())
+        LoadFxtFolder(cleo[0] == '/' ? cleo : base + "/" + cleo, textFiles, textEntries);
+
+    std::string root = ModloaderRoot();
+    if (root.empty()) {
+        if (textFiles)
+            fprintf(stderr, "modloader: %d text entries from %d .fxt files\n", textEntries, textFiles);
         mods.ready = true;
         return;
     }
-    std::string root = found[0] == '/' ? found : base + "/" + found;
 
-    DIR *test = opendir(root.c_str());
-    if (!test) {
-        mods.ready = true;
-        return;
-    }
-    closedir(test);
-
-    ModSettings settings = ReadModSettings(root + "/modloader.ini");
+    const Settings &settings = TheSettings();
+    for (size_t i = 0; i < settings.unsupported.size(); i++)
+        fprintf(stderr, "modloader: modloader.ini: %s is not supported, ignored\n", settings.unsupported[i].c_str());
 
     std::vector<std::string> collected;
     CollectFiles(root, collected);
     std::vector<ModFile> files;
-    std::set<std::string> ignoredNames;
+    std::set<std::string> ignoredNames, enabledNames;
     for (size_t i = 0; i < collected.size(); i++) {
         std::string rel = collected[i].substr(root.size() + 1);
-        if (rel == "modloader.ini")
+        // PC modloader's own folders (.data, .profiles) and its ini
+        if (rel[0] == '.' || LowerText(rel) == "modloader.ini")
+            continue;
+        // a note, a log or a backup at the root ("how to install mods.txt", modloader.log) is not a mod
+        if (RootNoteFile(rel))
             continue;
         std::string mod = ModNameOf(rel);
-        if (settings.ignored.count(mod)) {
+        if (!settings.Enabled(mod)) {
             ignoredNames.insert(mod);
             continue;
         }
+        size_t slash = rel.find('/');
+        if (settings.FileIgnored(slash == std::string::npos ? rel : rel.substr(slash + 1)))
+            continue;
+        enabledNames.insert(mod);
         ModFile file;
-        std::map<std::string, int>::const_iterator priority = settings.priority.find(mod);
-        file.priority = priority != settings.priority.end() ? priority->second : 0;
+        file.priority = settings.PriorityOf(mod);
         file.path = collected[i];
         files.push_back(file);
     }
     std::sort(files.begin(), files.end(), ModFileBefore);
 
+    for (std::set<std::string>::const_iterator it = enabledNames.begin(); it != enabledNames.end(); ++it)
+        fprintf(stderr, "modloader: enabled: %s\n", it->c_str());
     if (!ignoredNames.empty())
-        fprintf(stderr, "modloader: modloader.ini disables %d mod%s\n", (int)ignoredNames.size(),
-                ignoredNames.size() == 1 ? "" : "s");
+        fprintf(stderr, "modloader: modloader.ini (profile %s) disables %d mod%s\n", settings.profile.c_str(),
+                (int)ignoredNames.size(), ignoredNames.size() == 1 ? "" : "s");
 
     unsigned long long signature = 1469598103934665603ULL;
-    Mix(signature, "gtasa-port-modloader-1");
+    Mix(signature, "gtasa-port-modloader-2");
 
     int plugins = 0;
     for (size_t i = 0; i < files.size(); i++) {
@@ -739,6 +786,21 @@ void PortModLoaderInitialise()
 
         if (PluginFile(lower)) {
             plugins++;
+            continue;
+        }
+
+        // a bank mod's sound and a mod's text are read here, not opened by the game
+        std::string archive;
+        int bank = 0, sound = 0;
+        if (modformats::BankSoundPath(Normalise(rel), archive, bank, sound)) {
+            mods.sfx[SfxKey(archive, bank, sound)].path = files[i].path;
+            continue;
+        }
+        std::string normal = Normalise(rel);
+        if (normal.find("/cleo_text/") != std::string::npos && lower.size() > 4 &&
+            lower.compare(lower.size() - 4, 4, ".fxt") == 0) {
+            textEntries += LoadFxt(files[i].path);
+            textFiles++;
             continue;
         }
 
@@ -760,13 +822,26 @@ void PortModLoaderInitialise()
         mods.byBase[lower] = files[i].path;
         if (Packable(lower, files[i].path))
             mods.models[lower] = files[i].path;
+    }
 
+    // the image is made again only when what goes into it changes
+    for (std::map<std::string, std::string>::const_iterator it = mods.models.begin(); it != mods.models.end(); ++it) {
         struct stat info;
-        if (stat(files[i].path.c_str(), &info) == 0) {
-            Mix(signature, files[i].path);
-            Mix(signature, (unsigned long long)info.st_size);
-            Mix(signature, (unsigned long long)info.st_mtime);
-        }
+        if (stat(it->second.c_str(), &info) != 0)
+            continue;
+        Mix(signature, it->first);
+        Mix(signature, it->second);
+        Mix(signature, (unsigned long long)info.st_size);
+        Mix(signature, (unsigned long long)info.st_mtime);
+    }
+
+    if (textFiles)
+        fprintf(stderr, "modloader: %d text entries from %d .fxt files\n", textEntries, textFiles);
+    if (!mods.sfx.empty()) {
+        std::set<std::string> banks;
+        for (std::map<std::string, SfxOverride>::const_iterator it = mods.sfx.begin(); it != mods.sfx.end(); ++it)
+            banks.insert(it->first.substr(0, it->first.rfind('/')));
+        fprintf(stderr, "modloader: %d sound overrides in %d banks\n", (int)mods.sfx.size(), (int)banks.size());
     }
 
     char stamp[64];
@@ -817,6 +892,7 @@ void PortModLoaderInitialise()
     // absolute path in the user folder would overflow it).
     if (StampMatches(primary, signatureText)) {
         mods.image = "MODELS\\MODLOADER.IMG";
+        fprintf(stderr, "modloader: %s is up to date, not repacked\n", primary.c_str());
     } else if (WriteImage(primary, mods.models)) {
         mods.image = "MODELS\\MODLOADER.IMG";
         if (!WriteStamp(primary, signatureText))
@@ -872,4 +948,179 @@ const char *PortModLoaderFile(const char *path)
     if (it != mods.byBase.end())
         return it->second.c_str();
     return NULL;
+}
+
+extern "C" int PortModLoaderIsModEnabled(const char *modFolder)
+{
+    return modFolder && TheSettings().Enabled(modFolder) ? 1 : 0;
+}
+
+// ---- the in-game PENGATURAN MOD screen ---------------------------------------------------------------------------
+// Unlike the rest of this file these read the disk again on each refresh: a pack folder dropped in, or a change the
+// launcher made, shows at once. What the running game loaded does not change until the restart that applies them.
+
+namespace {
+
+struct PackList {
+    std::string root;     // modloader/, "" without one
+    std::string iniName;  // modloader.ini as it is on disk, or the name a new one gets
+    std::vector<std::string> names;
+    std::vector<unsigned char> enabled;
+};
+
+PackList &ThePacks()
+{
+    static PackList packs;
+    return packs;
+}
+
+bool LessNoCase(const std::string &a, const std::string &b)
+{
+    return modformats::Lower(a) < modformats::Lower(b);
+}
+
+std::string ReadPackIni(const PackList &packs)
+{
+    std::string contents;
+    if (!packs.root.empty())
+        ReadAll(packs.root + "/" + packs.iniName, contents);
+    return contents;
+}
+
+}  // namespace
+
+extern "C" int PortModPacksRefresh()
+{
+    PackList &packs = ThePacks();
+    packs.root = ModloaderRoot();
+    packs.iniName = "modloader.ini";
+    packs.names.clear();
+    packs.enabled.clear();
+    DIR *dir = packs.root.empty() ? NULL : opendir(packs.root.c_str());
+    if (!dir)
+        return 0;
+    while (struct dirent *entry = readdir(dir)) {
+        if (entry->d_name[0] == '.')
+            continue;
+        std::string path = packs.root + "/" + entry->d_name;
+        struct stat info;
+        if (stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode))
+            packs.names.push_back(entry->d_name);
+        else if (!strcasecmp(entry->d_name, "modloader.ini"))
+            packs.iniName = entry->d_name;
+    }
+    closedir(dir);
+    // GameFolder.packNames: String.CASE_INSENSITIVE_ORDER
+    std::stable_sort(packs.names.begin(), packs.names.end(), LessNoCase);
+    modformats::Settings settings = modformats::ParseModloaderIni(ReadPackIni(packs));
+    for (size_t i = 0; i < packs.names.size(); i++)
+        packs.enabled.push_back(settings.Enabled(packs.names[i]) ? 1 : 0);
+    return (int)packs.names.size();
+}
+
+extern "C" int PortModPackCount()
+{
+    return (int)ThePacks().names.size();
+}
+
+extern "C" const char *PortModPackName(int index)
+{
+    PackList &packs = ThePacks();
+    return index >= 0 && index < (int)packs.names.size() ? packs.names[index].c_str() : "";
+}
+
+extern "C" int PortModPackEnabled(int index)
+{
+    PackList &packs = ThePacks();
+    return index >= 0 && index < (int)packs.enabled.size() ? packs.enabled[index] : 0;
+}
+
+extern "C" int PortModPacksApply(const unsigned char *wanted, int count)
+{
+    PackList &packs = ThePacks();
+    if (packs.root.empty() || count != (int)packs.names.size())
+        return -1;
+    std::string contents = ReadPackIni(packs);
+    modformats::Settings settings = modformats::ParseModloaderIni(contents);
+    bool changed = false;
+    // one pack at a time, as the launcher's switches write it
+    for (int i = 0; i < count; i++) {
+        bool on = wanted[i] != 0;
+        if (on != settings.Enabled(packs.names[i])) {
+            contents = modformats::SetModEnabled(contents, packs.names, packs.names[i], on);
+            settings = modformats::ParseModloaderIni(contents);
+            changed = true;
+        }
+    }
+    if (!changed)
+        return 0;
+    std::string path = packs.root + "/" + packs.iniName, temporary = path + ".tmp";
+    FILE *file = fopen(temporary.c_str(), "wb");
+    if (!file)
+        return -1;
+    bool written = fwrite(contents.data(), 1, contents.size(), file) == contents.size();
+    written = fflush(file) == 0 && written;
+    written = fsync(fileno(file)) == 0 && written;
+    fclose(file);
+    if (!written || rename(temporary.c_str(), path.c_str()) != 0) {
+        fprintf(stderr, "modloader: could not write %s: %s\n", path.c_str(), strerror(errno));
+        unlink(temporary.c_str());
+        return -1;
+    }
+    fprintf(stderr, "modloader: PENGATURAN MOD wrote %s\n", path.c_str());
+    for (int i = 0; i < count; i++)
+        packs.enabled[i] = wanted[i] ? 1 : 0;
+    return 1;
+}
+
+extern "C" const char *PortModLoaderText(const char *key)
+{
+    Mods &mods = TheMods();
+    if (!key || mods.text.empty())
+        return NULL;
+    std::map<std::string, const char *>::const_iterator it = mods.text.find(TextKey(key));
+    return it != mods.text.end() ? it->second : NULL;
+}
+
+extern "C" void PortModLoaderSetText(const char *key, const char *value)
+{
+    if (key && *key && value)
+        SetText(TextKey(key), std::string(value).substr(0, modformats::kMaxFxtText));
+}
+
+extern "C" void PortModLoaderRemoveText(const char *key)
+{
+    if (key)
+        TheMods().text.erase(TextKey(key));
+}
+
+extern "C" const void *PortModLoaderSound(const char *archive, int bank, int sound, unsigned int *numBytes,
+                                          unsigned short *frequency)
+{
+    Mods &mods = TheMods();
+    if (mods.sfx.empty() || !archive)
+        return NULL;
+    std::map<std::string, SfxOverride>::iterator it = mods.sfx.find(SfxKey(archive, bank, sound));
+    if (it == mods.sfx.end() || it->second.failed)
+        return NULL;
+    SfxOverride &entry = it->second;
+    if (!entry.decoded) {
+        std::string contents;
+        const char *why = "cannot be read";
+        if (!ReadAll(entry.path, contents) ||
+            !modformats::DecodeWav((const unsigned char *)contents.data(), contents.size(), entry.sound, why)) {
+            fprintf(stderr, "modloader: %s: %s, the game's sound is used\n", entry.path.c_str(), why);
+            entry.failed = true;
+            return NULL;
+        }
+        entry.decoded = true;
+    }
+    *numBytes = (unsigned int)(entry.sound.samples.size() * sizeof(int16_t));
+    *frequency = entry.sound.rate;
+    return &entry.sound.samples[0];
+}
+
+extern "C" int PortModLoaderHasSounds()
+{
+    return TheMods().sfx.empty() ? 0 : 1;
 }

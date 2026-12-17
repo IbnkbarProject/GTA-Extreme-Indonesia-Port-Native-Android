@@ -12,7 +12,11 @@
 // other game devices' joysticks as they come (no keyboard's or mouse's control interface, #4644);
 // platform/dinput_port.cpp gives them to osw.cpp's pad code (docs/linux-port.md#input). SDL's hot-plug events become
 // PORT_EVENT_PADS_CHANGED.
+#include "pad_filter.h"
 #include "platform.h"
+#include "cleo_input.h"
+#include "video_mode.h"
+extern "C" void PortMenuMouseMoved(void);  // osw_linux.cpp, Phase 7G: a real mouse drives the menus again
 
 #include <SDL.h>
 #if defined(__ANDROID__)
@@ -332,20 +336,35 @@ extern "C" void PortVirtualPadAxis(int axis, int value)
 extern "C" void PortVirtualPadButton(int button, int down)
 {
     if (touchPad && button >= 0 && button < SDL_CONTROLLER_BUTTON_MAX) {
-        // The game reads DirectInput button numbers: JOYBUTTON_ONE is rgbButtons[0], and
-        // JOYBUTTON_THIRTEEN to SIXTEEN (rgbButtons 12-15) are the D-pad's up, right, down
-        // and left. SDL's controller constants number the D-pad one lower (11-14), so the
-        // overlay's right (yes) and left (no) would land on the wrong buttons (13 is yes,
-        // 15 is no). Move only the D-pad: the face buttons keep the mapping this build
-        // has always had.
-        int diButton = button;
-        if (button >= SDL_CONTROLLER_BUTTON_DPAD_UP && button <= SDL_CONTROLLER_BUTTON_DPAD_LEFT)
-            diButton = button + 1;
+        // The touch pad is opened as a game controller (PortPadEnumerate), and SDL's mapping for a
+        // virtual one (VIRTUAL_JoystickGetGamepadMapping) gives its buttons in SDL's order: 0-10 A to
+        // right shoulder, then 11 D-pad up, 12 down, 13 left, 14 right. ReadPadState then puts them
+        // where the game wants them (controllerButtons). The overlay numbers its D-pad 11 up, 12
+        // right, 13 down, 14 left, so the D-pad is translated by name. (Until fix 3 it was moved one
+        // up, as if the pad were read as a plain joystick: up then read as down, right as left, down as
+        // right, left was lost, and the conversation's yes and no were swapped.)
+        int sdlButton = button;
+        switch (button) {
+        case 11:
+            sdlButton = SDL_CONTROLLER_BUTTON_DPAD_UP;
+            break;
+        case 12:
+            sdlButton = SDL_CONTROLLER_BUTTON_DPAD_RIGHT;
+            break;
+        case 13:
+            sdlButton = SDL_CONTROLLER_BUTTON_DPAD_DOWN;
+            break;
+        case 14:
+            sdlButton = SDL_CONTROLLER_BUTTON_DPAD_LEFT;
+            break;
+        default:
+            break;
+        }
         if (!touchPadButtonLogged && down) {
             touchPadButtonLogged = true;
-            fprintf(stderr, "touch pad: first button press (button %d)\n", diButton);
+            fprintf(stderr, "touch pad: first button press (button %d)\n", sdlButton);
         }
-        SDL_JoystickSetVirtualButton(touchPad, diButton, down ? 1 : 0);
+        SDL_JoystickSetVirtualButton(touchPad, sdlButton, down ? 1 : 0);
     }
 }
 
@@ -436,7 +455,8 @@ struct Pad
     SDL_Joystick *joystick;
     SDL_GameController *controller;  // or NULL: a joystick SDL has no mapping for
     SDL_JoystickID id;
-    bool startDown;  // Start's last state, for the Escape key it sends
+    bool startDown;
+    int rightAxis;  // Start's last state, for the Escape key it sends
 };
 
 std::vector<Pad> pads;
@@ -477,10 +497,22 @@ const char *NotAGameController(int index)
 {
     if (testPads && !SDL_JoystickIsVirtual(index))
         return "not a virtual pad ($GTASA_PORT_TEST_PAD)";
+    if (padfilter::IsPhonePart(SDL_JoystickNameForIndex(index), SDL_JoystickGetDeviceVendor(index),
+                               SDL_JoystickGetDeviceProduct(index)))
+        return "a phone part (fingerprint reader, touch panel, sensor or key), not a controller";
     if (SDL_IsGameController(index))
         return NULL;
     if (SDL_JoystickGetDeviceType(index) != SDL_JOYSTICK_TYPE_UNKNOWN)
         return NULL;
+#if defined(__ANDROID__)
+    // Android can leave raw Bluetooth pads unclassified. Require both sticks and face buttons.
+    SDL_Joystick *raw = SDL_JoystickOpen(index);
+    if (raw) {
+        bool pad = SDL_JoystickNumAxes(raw) >= 4 && SDL_JoystickNumButtons(raw) >= 4;
+        SDL_JoystickClose(raw);
+        if (pad) return NULL;
+    }
+#endif
     return "not a game controller and of unknown type (a keyboard's or mouse's control interface?)";
 }
 
@@ -571,9 +603,10 @@ const int standardSizes[][2] = {
     {1680, 1050}, {1920, 1080}, {1920, 1200}, {2560, 1440}, {2560, 1600}, {3840, 2160},
 };
 
-void AddMode(PortVideoMode *modes, int &count, int maxModes, int width, int height, int refreshRate)
+void AddModeMin(PortVideoMode *modes, int &count, int maxModes, int width, int height, int refreshRate, int minWidth,
+                int minHeight)
 {
-    if (width < 640 || height < 480 || count >= maxModes)
+    if (width < minWidth || height < minHeight || count >= maxModes)
         return;
     for (int i = 0; i < count; i++)
         if (modes[i].width == width && modes[i].height == height)
@@ -590,6 +623,11 @@ void AddMode(PortVideoMode *modes, int &count, int maxModes, int width, int heig
     modes[at].fullScreen = true;
     modes[at].refreshRate = refreshRate;
     count++;
+}
+
+void AddMode(PortVideoMode *modes, int &count, int maxModes, int width, int height, int refreshRate)
+{
+    AddModeMin(modes, count, maxModes, width, height, refreshRate, 640, 480);
 }
 
 }  // namespace
@@ -618,6 +656,19 @@ int PortWindowGetVideoModes(PortVideoMode *modes, int maxModes)
     for (unsigned i = 0; i < sizeof(standardSizes) / sizeof(standardSizes[0]); i++)
         if (standardSizes[i][0] <= desktop.w && standardSizes[i][1] <= desktop.h)
             AddMode(modes, count, maxModes, standardSizes[i][0], standardSizes[i][1], desktop.refresh_rate);
+#if defined(__ANDROID__)
+    {
+        int w, h;
+        const char *wanted = getenv("GTASA_PORT_VIDEOMODE");
+        if (PortParseRequestedMode(wanted, desktop.w, desktop.h, &w, &h)) {
+            AddModeMin(modes, count, maxModes, w, h, desktop.refresh_rate, 320, 320);
+            fprintf(stderr, "SDL2: the launcher's %dx%d is offered (desktop %dx%d)\n", w, h, desktop.w, desktop.h);
+        } else if (wanted && *wanted) {
+            fprintf(stderr, "SDL2: the launcher's %s is not a size this %dx%d display can take\n", wanted, desktop.w,
+                    desktop.h);
+        }
+    }
+#endif
     if (getenv("GTASA_PORT_TRACE")) {
         fprintf(stderr, "SDL2: desktop %dx%d, %d display modes; the game's:", desktop.w, desktop.h, total);
         for (int i = 0; i < count; i++)
@@ -1086,6 +1137,7 @@ bool PortWindowPollEvent(PortEvent *event)
         case SDL_KEYUP:
             if (sdl.key.repeat)
                 break;
+            PortCleoKeyboardScancode(sdl.key.keysym.scancode, sdl.type == SDL_KEYDOWN);
             event->type = PORT_EVENT_KEY;
             event->down = sdl.type == SDL_KEYDOWN;
             event->key = TranslateKey(sdl.key.keysym);
@@ -1095,6 +1147,11 @@ bool PortWindowPollEvent(PortEvent *event)
             event->type = PORT_EVENT_MOUSE_MOVE;
             event->x = sdl.motion.x;
             event->y = sdl.motion.y;
+#if defined(__ANDROID__)
+            // Phase 7G: a real mouse (not SDL's copy of a finger) gives the menus their PC arrow back
+            if (sdl.motion.which != SDL_TOUCH_MOUSEID && (sdl.motion.xrel || sdl.motion.yrel))
+                PortMenuMouseMoved();
+#endif
             int x, y, width, height;
             if (GameRect(&x, &y, &width, &height)) {
                 event->x = (int)((long long)(event->x - x) * gameWidth / width);
@@ -1102,6 +1159,11 @@ bool PortWindowPollEvent(PortEvent *event)
             }
             return true;
         }
+        case SDL_MOUSEBUTTONDOWN:
+        case SDL_MOUSEBUTTONUP:
+            // the game polls its buttons; this is for CLEO's 0AB0
+            PortCleoMouseButton(sdl.button.button, sdl.type == SDL_MOUSEBUTTONDOWN);
+            break;
         case SDL_MOUSEWHEEL:
             // DirectInput's lZ is in WHEEL_DELTA units (120 a notch)
             wheelSinceRead += sdl.wheel.y * 120;
@@ -1165,14 +1227,67 @@ void PortWindowSetRelativeMouse(bool relative)
         fprintf(stderr, "SDL2: mouse %s\n", relative ? "relative (DirectInput exclusive)" : "free");
 }
 
+extern "C" int PortMenuTouchButton(void);  // osw_linux.cpp
+
+extern int PortCameraMethod();
+static int externalX, externalY, externalWheel, externalButtons;
+static int sensitivity = 100, inversion;
+extern "C" void PortPhysicalLook(int percent, int flags)
+{
+    __atomic_store_n(&sensitivity, percent, __ATOMIC_RELAXED);
+    __atomic_store_n(&inversion, flags, __ATOMIC_RELAXED);
+}
+extern "C" void PortExternalMouseMotion(int dx, int dy)
+{
+    if (dx || dy)
+        PortMenuMouseMoved();
+    __atomic_fetch_add(&externalX, dx, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&externalY, dy, __ATOMIC_RELAXED);
+}
+extern "C" void PortExternalMouseWheel(int wheel)
+{
+    __atomic_fetch_add(&externalWheel, wheel, __ATOMIC_RELAXED);
+}
+extern "C" void PortExternalMouseButton(int mask)
+{
+    int changed = __atomic_exchange_n(&externalButtons, mask, __ATOMIC_RELAXED) ^ mask;
+    for (int i = 1; i <= 3; ++i)
+        if (changed & SDL_BUTTON(i)) PortCleoMouseButton(i, (mask & SDL_BUTTON(i)) != 0);
+}
+
 void PortWindowGetMouseState(PortMouseState *state)
 {
     Uint32 buttons = SDL_GetRelativeMouseState(&state->dx, &state->dy);
-    state->wheel = wheelSinceRead;
+    buttons |= __atomic_load_n(&externalButtons, __ATOMIC_RELAXED);
+    state->dx += __atomic_exchange_n(&externalX, 0, __ATOMIC_RELAXED);
+    state->dy += __atomic_exchange_n(&externalY, 0, __ATOMIC_RELAXED);
+    state->wheel = wheelSinceRead + __atomic_exchange_n(&externalWheel, 0, __ATOMIC_RELAXED);
+#ifdef __ANDROID__
+    static unsigned long long previous;
+    unsigned long long now = PortNanoseconds();
+    float dt = previous ? (now - previous) * 1e-9f : 1.f / 60;
+    previous = now;
+    int method = PortCameraMethod();
+    for (size_t i = 0; i < pads.size(); ++i) {
+        Pad &p = pads[i];
+        if (!PortPadUseMouse(method < 0, method, p.joystick != touchPad) ||
+            (!p.controller && p.rightAxis < 0)) continue;
+        int x = p.controller ? SDL_GameControllerGetAxis(p.controller, SDL_CONTROLLER_AXIS_RIGHTX)
+                             : SDL_JoystickGetAxis(p.joystick, p.rightAxis);
+        int y = p.controller ? SDL_GameControllerGetAxis(p.controller, SDL_CONTROLLER_AXIS_RIGHTY)
+                             : SDL_JoystickGetAxis(p.joystick, p.rightAxis + 1);
+        int dx, dy, inv = __atomic_load_n(&inversion, __ATOMIC_RELAXED);
+        PortPadRightStickToMouseDelta(x, y, dt, __atomic_load_n(&sensitivity, __ATOMIC_RELAXED) / 100.f,
+                                      inv & 1, inv & 2, &dx, &dy);
+        state->dx += dx;
+        state->dy += dy;
+    }
+#endif
     wheelSinceRead = 0;
     memset(state->buttons, 0, sizeof(state->buttons));
     // DirectInput's order: left, right, middle, then the two X buttons
-    state->buttons[0] = (buttons & SDL_BUTTON_LMASK) ? 0x80 : 0;
+    // a finger on the game's menus (osw_linux.cpp's PortMenuTouchFrame) is the left button too
+    state->buttons[0] = ((buttons & SDL_BUTTON_LMASK) || PortMenuTouchButton()) ? 0x80 : 0;
     state->buttons[1] = (buttons & SDL_BUTTON_RMASK) ? 0x80 : 0;
     state->buttons[2] = (buttons & SDL_BUTTON_MMASK) ? 0x80 : 0;
     state->buttons[3] = (buttons & SDL_BUTTON_X1MASK) ? 0x80 : 0;
@@ -1210,6 +1325,18 @@ int PortPadEnumerate()
             continue;
         }
         pad.id = SDL_JoystickInstanceID(pad.joystick);
+        int axes = SDL_JoystickNumAxes(pad.joystick);
+        pad.rightAxis = axes >= 4 ? 2 : -1;
+        // SDLControllerManager sorts RX/RY before Z/RZ. When both are present,
+        // triggers resting at -1 in the first pair identify the second as the stick.
+        Sint16 x, y;
+        if (!pad.controller && axes >= 6 && SDL_JoystickGetAxisInitialState(pad.joystick, 2, &x) &&
+            SDL_JoystickGetAxisInitialState(pad.joystick, 3, &y) && x < -30000 && y < -30000)
+            pad.rightAxis = 4;
+        char *mapping = pad.controller ? SDL_GameControllerMapping(pad.controller) : NULL;
+        fprintf(stderr, "[pad] %s axes=%d mapping=%s right=%d\n", SDL_JoystickName(pad.joystick), axes,
+                mapping ? mapping : "raw", pad.controller ? -1 : pad.rightAxis);
+        SDL_free(mapping);
         pads.push_back(pad);
         fprintf(stderr, "SDL2: pad %d: %s (%04x:%04x, type %s), %s\n", (int)pads.size() - 1,
                 SDL_JoystickName(pad.joystick), SDL_JoystickGetVendor(pad.joystick),
@@ -1239,6 +1366,7 @@ bool PortPadGetInfo(int index, PortPadInfo *info)
         int axes = SDL_JoystickNumAxes(pad.joystick);
         for (int i = 0; i < axes && i < PORT_PAD_AXES; i++)
             info->axes |= 1u << i;
+        if (pad.rightAxis >= 0) info->axes |= (1u << PORT_PAD_AXIS_Z) | (1u << PORT_PAD_AXIS_RZ);
         info->buttons = SDL_JoystickNumButtons(pad.joystick);
         if (info->buttons > PORT_PAD_BUTTONS)
             info->buttons = PORT_PAD_BUTTONS;
@@ -1290,6 +1418,10 @@ static void ReadPadState(Pad &pad, PortPadState *state)
     int axes = SDL_JoystickNumAxes(j);
     for (int i = 0; i < axes && i < PORT_PAD_AXES; i++)
         state->axes[i] = SDL_JoystickGetAxis(j, i);
+    if (pad.rightAxis >= 0) {
+        state->axes[PORT_PAD_AXIS_Z] = SDL_JoystickGetAxis(j, pad.rightAxis);
+        state->axes[PORT_PAD_AXIS_RZ] = SDL_JoystickGetAxis(j, pad.rightAxis + 1);
+    }
     int buttons = SDL_JoystickNumButtons(j);
     for (int i = 0; i < buttons && i < PORT_PAD_BUTTONS; i++)
         if (SDL_JoystickGetButton(j, i))
@@ -1342,7 +1474,7 @@ bool PortPadGetState(int index, PortPadState *state)
     // the games show, so while a minigame is in progress its arrows push the left stick
     // too, as the PC's arrow keys do through GO_FORWARD/GO_BACK/GO_LEFT/GO_RIGHT.
     // D-pad buttons in PortPadState: 12 up, 13 right, 14 down, 15 left (ReadPadState's
-    // controller table and the overlay's own button numbers).
+    // controller table; PortVirtualPadButton gives SDL the overlay's D-pad by name).
     if (index == 0 && PortMiniGameInProgress()) {
         int x = state->axes[PORT_PAD_AXIS_X];
         int y = state->axes[PORT_PAD_AXIS_Y];

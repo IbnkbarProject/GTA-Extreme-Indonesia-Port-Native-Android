@@ -216,6 +216,10 @@ inline T *CPool<T, S>::GetSlot(int32 index)
 template <typename T, typename S>
 inline T *CPool<T, S>::GetAt(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    if (index < 0 || (index >> POOL_INDEX_SHIFT) >= m_nSize || GetIsFree(index >> POOL_INDEX_SHIFT))
+        return NULL;
+#endif
     if (m_aFlags[index >> POOL_INDEX_SHIFT] == (index & POOL_INDEX_FLAGS_MASK))
         return (T *)&m_aStorage[index >> POOL_INDEX_SHIFT];
     return NULL;

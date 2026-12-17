@@ -11,6 +11,10 @@
 // the original's file works out Camera.h and handlingMgr.h's constants at startup (8533a0-853440, #383)
 #include "../Core/Camera.h"
 #include "../Vehicles/handlingMgr.h"
+#if defined(PLATFORM_LINUX)
+#include <errno.h>
+#include "../../../port/linux/platform/mpack_port.h"
+#endif
 
 // Android's, in its order
 CText TheText;
@@ -450,6 +454,15 @@ void CText::Load(bool8 bKeepMissionText)
                 LoadMissionPackText();
                 CFileMgr::SetDir("");
                 CTimer::Resume();
+#if defined(PLATFORM_LINUX)
+                // a TEXT.GXT that opens but cannot be read would be retried for ever
+                if (!bMissionTextIsLoaded)
+                {
+                    PortMissionPackLog("text: pack %d's TEXT.GXT did not load; going on without it",
+                                       (int)CGame::bMissionPackGame);
+                    break;
+                }
+#endif
             }
         }
     }
@@ -484,7 +497,15 @@ void CText::LoadMissionPackText()
 
     CFileMgr::SetDirMyDocuments();
     sprintf(Filename, "MPACK//MPACK%d//TEXT.GXT", CGame::bMissionPackGame);
+#if defined(PLATFORM_LINUX)
+    errno = 0;
+    s_native FileId = CFileMgr::OpenFile(PortMissionPackPath(CGame::bMissionPackGame, "TEXT.GXT"), "rb");
+    PortMissionPackLog("text: bMissionPackGame %d, fid %lld, errno %d, %s", (int)CGame::bMissionPackGame,
+                       (long long)FileId, FileId > 0 ? 0 : errno,
+                       PortMissionPackPath(CGame::bMissionPackGame, "TEXT.GXT"));
+#else
     s_native FileId = CFileMgr::OpenFile(Filename, "rb");
+#endif
 
     if (FileId <= 0)
     {
@@ -495,12 +516,18 @@ void CText::LoadMissionPackText()
     if (CFileMgr::Read(FileId, (char *)&TempUInt16, sizeof(UInt16)) != sizeof(UInt16))
     {
         bMissionTextIsLoaded = false;
+#if defined(PLATFORM_LINUX)
+        CFileMgr::CloseFile(FileId);
+#endif
         return;
     }
 
     if (CFileMgr::Read(FileId, (char *)&TempUInt16, sizeof(UInt16)) != sizeof(UInt16))
     {
         bMissionTextIsLoaded = false;
+#if defined(PLATFORM_LINUX)
+        CFileMgr::CloseFile(FileId);
+#endif
         return;
     }
 
@@ -511,19 +538,37 @@ void CText::LoadMissionPackText()
         if (!ReadChunkHeader(&Head, FileId, &NumOfCharactersRead, false))
         {
             bMissionTextIsLoaded = false;
+#if defined(PLATFORM_LINUX)
+            PortMissionPackLog("text: ended at byte %u without both chunks (TKEY %d, TDAT %d)",
+                               (unsigned)NumOfCharactersRead, (int)bReadKeyChunk, (int)bReadTextChunk);
+            CFileMgr::CloseFile(FileId);
+#endif
             return;
         }
+#if defined(PLATFORM_LINUX)
+        PortMissionPackLog("text: chunk \"%.4s\", %u bytes", Head.Type, (unsigned)Head.Size);
+#endif
 
         if (Head.Size != 0)
         {
             if (strncmp(Head.Type, "TKEY", sizeof(Head.Type)) == 0)
             {
+#if defined(PLATFORM_LINUX)
+                if (!MissionTextKeyArray.Load(Head.Size, FileId, &NumOfCharactersRead, false))
+                    PortMissionPackLog("text: TKEY is cut short at byte %u", (unsigned)NumOfCharactersRead);
+#else
                 MissionTextKeyArray.Load(Head.Size, FileId, &NumOfCharactersRead, false);
+#endif
                 bReadKeyChunk = true;
             }
             else if (strncmp(Head.Type, "TDAT", sizeof(Head.Type)) == 0)
             {
+#if defined(PLATFORM_LINUX)
+                if (!MissionTextData.Load(Head.Size, FileId, &NumOfCharactersRead, false))
+                    PortMissionPackLog("text: TDAT is cut short at byte %u", (unsigned)NumOfCharactersRead);
+#else
                 MissionTextData.Load(Head.Size, FileId, &NumOfCharactersRead, false);
+#endif
                 bReadTextChunk = true;
             }
             else
@@ -533,6 +578,9 @@ void CText::LoadMissionPackText()
                     if (CFileMgr::Read(FileId, &CharacterFromFile, 1) != 1)
                     {
                         bMissionTextIsLoaded = false;
+#if defined(PLATFORM_LINUX)
+                        CFileMgr::CloseFile(FileId);
+#endif
                         return;
                     }
                     NumOfCharactersRead++;
@@ -541,11 +589,19 @@ void CText::LoadMissionPackText()
         }
     }
 
+#if defined(PLATFORM_LINUX)
+    // PC leaves TEXT.GXT open on every load
+    CFileMgr::CloseFile(FileId);
+#endif
+
     MissionTextKeyArray.Update(MissionTextData.pBuffer);
 
     strcpy(LoadedMissionTextName, "MPNAME");
 
     bMissionTextIsLoaded = true;
+#if defined(PLATFORM_LINUX)
+    PortMissionPackLog("text: loaded, %u bytes", (unsigned)NumOfCharactersRead);
+#endif
 }
 
 void CText::GetNameOfLoadedMissionText(char *pStringToFill)
@@ -704,6 +760,27 @@ void CText::Unload(bool8 bKeepMissionText)
     }
 }
 
+#if defined(PLATFORM_LINUX)
+// CLEO's .fxt text, the mods' and CLEO/CLEO_TEXT's (port/linux/platform/modloader.cpp)
+extern "C" const char *PortModLoaderText(const char *key);
+
+bool CText::PortTextBlock(const char *pText, char **ppBegin, UInt32 *pSize)
+{
+    CData *blocks[2] = {&Data, &MissionTextData};
+    for (int i = 0; i < 2; i++)
+    {
+        CData *block = blocks[i];
+        if (block->pBuffer && block->Count > 0 && pText >= block->pBuffer && pText < block->pBuffer + block->Count)
+        {
+            *ppBegin = block->pBuffer;
+            *pSize = (UInt32)block->Count;
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 char *CText::Get(const char *Ident)
 {
     char *pReturnText;
@@ -716,6 +793,12 @@ char *CText::Get(const char *Ident)
         memcpy(GxtErrorString, ErrorString, sizeof(GxtErrorString));
         return GxtErrorString;
     }
+
+#if defined(PLATFORM_LINUX)
+    // custom text comes before the GXT's, as with CLEO 4
+    if (const char *pCustomText = PortModLoaderText(Ident))
+        return (char *)pCustomText;
+#endif
 
     pReturnText = KeyArray.Search(Ident, &Found);
 

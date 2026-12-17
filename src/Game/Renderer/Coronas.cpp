@@ -27,6 +27,9 @@
 #include "../ModelInfo/VehicleModelInfo.h"
 #include "../Vehicles/Vehicle.h"
 #include "../Core/ModelIds.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/imfx_port.h"
+#endif
 
 // LittleTest
 #include "../Core/Pad.h"
@@ -118,6 +121,10 @@ void CCoronas::Init()
 
     CTxdStore::PopCurrentTxd();
 
+#if defined(PLATFORM_LINUX)
+    PortImfxLoad();
+#endif
+
     for (C = 0; C < MAX_NUM_CORONAS; C++)
         aCoronas[C].Identifier = 0;
 
@@ -126,6 +133,10 @@ void CCoronas::Init()
 
 void CCoronas::Shutdown()
 {
+#if defined(PLATFORM_LINUX)
+    PortImfxUnload();
+#endif
+
     for (int32 i = 0; i < NUM_CORONA_TEXTURES; i++)
     {
         if (gpCoronaTexture[i])
@@ -365,14 +376,35 @@ void CCoronas::Render()
                                 // SizeY isn't in the DWARF. Passed straight, as Android has it, cl
                                 // multiplies ScaleY by FogEffect first
                                 float SizeY = aCoronas[Index].Size * ScaleY * FogEffect;
+#if defined(PLATFORM_LINUX)
+                                // imfx: round, and not stretched by the fog
+                                float SizeX = aCoronas[Index].Size * ScaleX;
+                                if (PortImfxProportionalCoronas())
+                                    SizeX = SizeY = aCoronas[Index].Size * ScaleY;
+#endif
                                 CSprite::RenderOneXLUSprite_Rotate_Aspect(
                                     ShinyDudeScreen.x, ShinyDudeScreen.y, ShinyDudeScreen.z,
+#if defined(PLATFORM_LINUX)
+                                    SizeX, SizeY,
+#else
                                     aCoronas[Index].Size * ScaleX, SizeY,
+#endif
                                     aCoronas[Index].Red / FogEffect, aCoronas[Index].Green / FogEffect,
                                     aCoronas[Index].Blue / FogEffect, Intensity16, RecipZ * 20.0f, 0.0f, 255);
                             }
                         }
 
+#if defined(PLATFORM_LINUX)
+                        // imfx's flare replaces the whole of the game's: the sun's, and no headlight ones
+                        if (aCoronas[Index].FlareType && PortImfxHasLensflare())
+                        {
+                            if (aCoronas[Index].FlareType == FLARETYPE_SUN)
+                                PortImfxLensflare(coronaCoords, ShinyDudeScreen);
+                            RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+                            bCurrentZTest = true;
+                        }
+                        else
+#endif
                         if (aCoronas[Index].FlareType)
                         {
                             CFlareDefinition *pFlareDef;

@@ -6,6 +6,7 @@
 // `if (curHeight>2) curHeight = curHeight >> 1;` on one line); in the D3D9 reader rasterHandled
 // is set at the start of the handled block, the face count is computed once (`face = cube == 0 ? 1 : 6; face != 0;
 // face--`), the RGB swap walks a pointer, and the cpPixels copy tests privateFlags first.
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -409,6 +410,38 @@ RwBool d3dShouldSwap(RwUInt32 d3dformat)
     return d3dformat == D3DFMT_A8R8G8B8 || d3dformat == D3DFMT_X8R8G8B8;
 }
 
+// port/linux/platform/perf_tuning.cpp: the launcher's Texture Cap
+extern "C" int PortPerfTexCap();
+extern "C" bool PortPerfTexCapExempt(const char *textureName, const char *txdName);
+extern "C" void PortPerfCapTexture(int w, int h, int levels, int cap, int *skip, int *downsample, int *outW, int *outH);
+extern "C" void PortPerfNoteCappedTexture(int skippedLevels);
+
+// Phase 7E: X8R8G8B8 words (after the R/B swap: R, G, B, X in memory) with their X byte set to 0xFF, as D3D9 samples
+// them; true when any X byte was not 0xFF already
+static bool PortForceOpaqueX8(RwUInt8 *data, unsigned int pixels)
+{
+    bool changed = false;
+    for (unsigned int i = 0; i < pixels; i++)
+    {
+        if (data[i * 4 + 3] != 0xFF)
+        {
+            data[i * 4 + 3] = 0xFF;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+// the first few names, and a count, in the log: which HD textures carried a junk X byte
+static void PortNoteOpaqueX8(const char *name)
+{
+    static int count;
+    count++;
+    if (count <= 8)
+        fprintf(stderr, "[render] X8R8G8B8 texture %.32s had a non-0xFF X byte: drawn opaque, as D3D9 does (%d so far)\n",
+                name, count);
+}
+
 typedef struct _rwD3D9NativeTexture _rwD3D9NativeTexture;
 
 struct _rwD3D9NativeTexture
@@ -458,6 +491,33 @@ RwBool _rwOpenGLNativeTextureReadD3D9(void *streamIn, void *textureIn)
 
     bool rasterHandled = false;
 
+    // Phase 7D: the launcher's Texture Cap (perf_tuning.cpp, GTASA_PORT_TEX_CAP): a mipmapped texture with an edge
+    // past the cap loses its top levels, read from the stream and dropped, and is made at the first level that fits;
+    // at least two levels are kept, so the rest are read as before. The UI's textures (fonts, HUD, radar, menus,
+    // loading screens) and single-level ones are kept whole
+    {
+        const int cap = PortPerfTexCap();
+        if (cap > 0 && nativeRaster.numMipLevels > 2 && !(nativeRaster.flags & 2) &&
+            (nativeRaster.width > cap || nativeRaster.height > cap) && !PortPerfTexCapExempt(nativeTexture.name, NULL))
+        {
+            int skip = 0, downsample = 0, w = 0, h = 0;
+            PortPerfCapTexture(nativeRaster.width, nativeRaster.height, nativeRaster.numMipLevels, cap, &skip,
+                               &downsample, &w, &h);
+            if (skip > nativeRaster.numMipLevels - 2)
+                skip = nativeRaster.numMipLevels - 2;
+            for (int i = 0; i < skip; i++)
+            {
+                RwUInt32 size;
+                if (RwStreamRead(stream, &size, sizeof(size)) != sizeof(size) || !RwStreamSkip(stream, size))
+                    return FALSE;
+                nativeRaster.width = nativeRaster.width > 1 ? nativeRaster.width >> 1 : 1;
+                nativeRaster.height = nativeRaster.height > 1 ? nativeRaster.height >> 1 : 1;
+                nativeRaster.numMipLevels--;
+            }
+            PortPerfNoteCappedTexture(skip);
+        }
+    }
+
     {
         RwUInt32 dxtFormat = nativeRaster.d3dFormat;
         const bool hasAlpha = d3dhasAlpha(dxtFormat, nativeRaster.flags);
@@ -490,7 +550,11 @@ RwBool _rwOpenGLNativeTextureReadD3D9(void *streamIn, void *textureIn)
             RwUInt32 curHeight = raster->height;
             RwUInt32 curMip = 0;
             RwUInt8 *curData = (RwUInt8 *)malloc(maxSize);
-
+            if (!curData)
+            {
+                RwRasterDestroy(raster);
+                return FALSE;
+            }
             if (rasExt->tex == NULL)
             {
                 rasExt->tex = RQTexture::Create(destFormat, raster->width, raster->height, levels > 1);
@@ -504,15 +568,17 @@ RwBool _rwOpenGLNativeTextureReadD3D9(void *streamIn, void *textureIn)
                 if (RwStreamRead(stream, &size, sizeof(size)) != sizeof(size))
                 {
                     RwRasterUnlock(raster);
+                    free(curData);
                     RwRasterDestroy(raster);
                     return FALSE;
                 }
 
                 if (size != 0)
                 {
-                    if (RwStreamRead(stream, curData, size) != size)
+                    if (size > maxSize || RwStreamRead(stream, curData, size) != size)
                     {
                         RwRasterUnlock(raster);
+                        free(curData);
                         RwRasterDestroy(raster);
                         return FALSE;
                     }
@@ -536,6 +602,12 @@ RwBool _rwOpenGLNativeTextureReadD3D9(void *streamIn, void *textureIn)
                                          ((*colorData << 16) & 0xFF0000);
                             colorData++;
                         }
+                        // Phase 7E: D3DFMT_X8R8G8B8's fourth byte is unused, and D3D9 samples its alpha as 1. Uploaded
+                        // as RGBA it was alpha: v7.1's HD particle.txd waterclear256 (512x512) has X = 0 in all but
+                        // one 128x128 block, so the sea drew see-through with a grid of opaque blue tiles over the sea
+                        // bed (the beta's "checkerboard water"). Made opaque as on PC; cpPixels above keeps the raw words
+                        if (dxtFormat == D3DFMT_X8R8G8B8 && PortForceOpaqueX8(curData, size / 4) && curMip == 0)
+                            PortNoteOpaqueX8(nativeTexture.name);
                     }
 
                 }

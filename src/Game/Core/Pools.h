@@ -30,17 +30,43 @@ class CVehicle;
 
 // CPools::Initialise's pool sizes. Real names unknown: neither Android's text nor libGTASA's DWARF names them (Android
 // has the same literals, with larger PtrNode, building and dummy pools); named in Android's NUM_ convention
+#if defined(PLATFORM_LINUX)
+#define NUM_PTRNODE_SINGLES 140000
+#define NUM_PTRNODE_DOUBLES 8000
+#define NUM_ENTRYINFONODES 1500
+#else
 #define NUM_PTRNODE_SINGLES 70000  // real name unknown
 #define NUM_PTRNODE_DOUBLES 3200  // real name unknown
 #define NUM_ENTRYINFONODES 500  // real name unknown
+#endif
 #define NUM_PEDS 140  // real name unknown
 #define NUM_VEHICLES 110  // real name unknown
+#if defined(PLATFORM_LINUX)
+#define NUM_BUILDINGS 24000
+#else
 #define NUM_BUILDINGS 13000  // real name unknown
+#endif
 #define NUM_OBJECTS 350  // real name unknown
+#if defined(PLATFORM_LINUX)
+#define NUM_DUMMIES 6500
+#else
 #define NUM_DUMMIES 2500  // real name unknown
+#endif
+#if defined(PLATFORM_LINUX)
+// v7.1's images hold 10,158 collision records (gta3.img 8258, gta_int.img 1900) for PC's 10,150 places, with the DFFs'
+// own collisions on top: ModLoader map and object packs get room. A CColModel is 48 bytes (#fix5)
+#define NUM_COLMODELS 20000  // real name unknown
+#else
 #define NUM_COLMODELS 10150  // real name unknown
+#endif
+#if defined(PLATFORM_LINUX)
+// v1.0.0: DYOM missions with many actors filled the task pool (port_(2).log: CTaskComplex's constructor on NULL)
+#define NUM_TASKS 2000
+#define NUM_EVENTS 600
+#else
 #define NUM_TASKS 500  // real name unknown
 #define NUM_EVENTS 200  // real name unknown
+#endif
 #define NUM_POINTROUTES 64  // real name unknown
 #define NUM_PATROLROUTES 32  // real name unknown
 #define NUM_NODEROUTES 64  // real name unknown

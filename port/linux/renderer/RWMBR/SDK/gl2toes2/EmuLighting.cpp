@@ -330,7 +330,9 @@ float GetAlphaModulate()
 
 void emu_DisableAlphaModulate()
 {
-    alphaStack--;
+    // Phase 7D: an unmatched disable kept the count below zero, so the next enable left modulation off
+    if (alphaStack > 0)
+        alphaStack--;
     if (alphaStack <= 0)
         curShaderStateFlags &= ~SHADERFLAG_ALPHAMODULATE;
 }

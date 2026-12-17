@@ -120,6 +120,10 @@ public:
     void LoadMissionText(char *pMissionTextStem);
     void Unload(bool8 bKeepMissionText);
     char *Get(const char *Ident);
+#if defined(PLATFORM_LINUX)
+    // the loaded text block (main or mission) that holds pText, for CLEO's pointers into it (pc_compat_game.cpp)
+    bool PortTextBlock(const char *pText, char **ppBegin, UInt32 *pSize);
+#endif
     Bool8 IsJapanese();
     bool8 IsBasicTextLoaded() { return bTextIsLoaded; }
     char *GetLoadedCDErrorText() { return LoadedCDErrorText; }

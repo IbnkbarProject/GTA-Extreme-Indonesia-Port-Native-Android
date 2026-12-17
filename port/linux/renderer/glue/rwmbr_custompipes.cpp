@@ -95,7 +95,10 @@ RwBool Instance(void *object, RxOpenGLMeshInstanceData *instanceData, const RwBo
     if (texCoords1 && numTexCoords > 1 && RwHackNoCompressedTexCoords)
         emu_ArraysVertexAttrib(VAT_TexCoord1, 2, GL_FLOAT, GL_FALSE, curOffset + sizeof(RwTexCoords));
 
-    instanceData->emuArrayRef = emu_ArraysStore(reinstance ? GL_TRUE : GL_FALSE, GL_TRUE);
+    // Phase v44: kept on the GPU when instanced again too. A reinstance (the day/night pipeline's nvc at dawn and dusk)
+    // stored it for the CPU, and every draw of it from then on copied its vertices into the render queue; the whole
+    // array is written again above, so nothing needs the CPU copy (no emu_ArraysLock of these arrays)
+    instanceData->emuArrayRef = emu_ArraysStore(GL_FALSE, GL_TRUE);
 
     return TRUE;
 }

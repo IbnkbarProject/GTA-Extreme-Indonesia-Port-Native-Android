@@ -57,6 +57,9 @@ extern "C" void PortMissionRecordLaunch(int missionIndex);  // port/linux/platfo
 #include "../skeleton/skeleton.h"
 #include <stdio.h>
 #include <string.h>
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/mpack_port.h"
+#endif
 // Maths.h's DEGTORAD: libGTASA's rows 3216:9, 3823:19 and 4210:61 put the multiply and the divide in one column (was
 // written out, `x * PI / 180.0f`)
 
@@ -291,7 +294,11 @@ Int8 CRunningScript::ProcessCommands1000To1099(Int32 CurrCommand)
                 CFileMgr::SetDirMyDocuments();
 
                 sprintf(gString, "MPACK//MPACK%d//SCR.SCM", CGame::bMissionPackGame);
+#if defined(PLATFORM_LINUX)
+                s_native id = CFileMgr::OpenFile(PortMissionPackPath(CGame::bMissionPackGame, "SCR.SCM"), "rb");
+#else
                 s_native id = CFileMgr::OpenFile(gString, "rb");
+#endif
 
                 if (id > 0)
                 {

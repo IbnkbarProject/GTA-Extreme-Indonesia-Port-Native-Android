@@ -253,6 +253,28 @@ UInt16 CAEAudioHardware::GetNumAvailableChannels()
 
 void CAEAudioHardware::GetChannelPlayTimes(Int16 ClientHandle, Int16 *pPlayTimes)
 {
+#if defined(PLATFORM_LINUX)
+    // The checks StopSound and SetChannelPosition make, for a reader: a client handle outside the channels, a client
+    // with none (0 - 1 is UInt32's largest, so handle 0 read past the array) and a channel that was never made (NULL
+    // when the device opened fewer channels, or an audio engine left half set up) read as -1, nothing playing (port
+    // baru 5.log: fault 0x0 in here from CAESoundManager::Service, on a second PLAY in the same process). The loop's
+    // bound keeps PC's - 1
+    if (pPlayTimes == NULL || ClientHandle < 0 || ClientHandle >= AE_NUM_PHYSICAL_CHANNELS)
+        return;
+    {
+        UInt32 numChannels = m_ClientChannelAllocationList[ClientHandle];
+        UInt32 idx = 0;
+        if (numChannels == 0)
+            return;
+        for (UInt32 i = ClientHandle; i < (UInt32)ClientHandle + numChannels - 1; i++)
+        {
+            if (i < AE_NUM_PHYSICAL_CHANNELS && m_pPhysicalAudioChannels[i])
+                pPlayTimes[idx++] = (UInt16)m_pPhysicalAudioChannels[i]->GetPlayTime();
+            else
+                pPlayTimes[idx++] = -1;
+        }
+    }
+#else
     UInt32 firstChannel = ClientHandle;
     UInt32 numChannels = m_ClientChannelAllocationList[ClientHandle];
     UInt32 idx = 0;
@@ -262,6 +284,7 @@ void CAEAudioHardware::GetChannelPlayTimes(Int16 ClientHandle, Int16 *pPlayTimes
         for (UInt32 i = firstChannel; i < firstChannel + numChannels - 1; i++)
             pPlayTimes[idx++] = (UInt16)m_pPhysicalAudioChannels[i]->GetPlayTime();
     }
+#endif
 }
 
 void CAEAudioHardware::SetChannelVolume(Int16 ClientHandle, UInt16 Channel, float fVolume, Bool8 bInvertPhase)

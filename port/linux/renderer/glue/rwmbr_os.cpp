@@ -506,8 +506,14 @@ void PortRendererSetSamples(unsigned samples)
 
 // the count the back buffer takes: the chosen one, or $GTASA_PORT_MSAA's, as the largest the backend has that isn't
 // more (PC's RwD3D9EngineSetMultiSamplingLevels steps down to one the device has the same way)
+extern "C" bool PortPerfMsaaAllowed();  // perf_tuning.cpp: Phase 7E, no MSAA in potato and balanced
+
 unsigned PortRendererSamples()
 {
+    // Phase 7E: gta_sa.set's Antialiasing (8x on many copied PC folders) gave a Mali-G52 full multisample buffers
+    // and 5 fps; potato and balanced draw single-sampled unless GTASA_PORT_MSAA asks
+    if (samplesOverride < 0 && !PortPerfMsaaAllowed())
+        return 1;
     unsigned samples =
         samplesOverride >= 0 ? (unsigned)samplesOverride : __atomic_load_n(&samplesChosen, __ATOMIC_SEQ_CST);
     unsigned counts = PortRendererSampleCounts();
@@ -525,7 +531,9 @@ void PortRendererSetFxaa(bool on)
         fprintf(stderr, "renderer: antialiasing: FXAA %s\n", on ? "on" : "off");
 }
 
-bool PortRendererFxaa() { return __atomic_load_n(&fxaa, __ATOMIC_SEQ_CST); }
+extern "C" bool PortPerfPostFx();  // perf_tuning.cpp: the launcher's Post-FX switch, FXAA's pass with it
+
+bool PortRendererFxaa() { return __atomic_load_n(&fxaa, __ATOMIC_SEQ_CST) && PortPerfPostFx(); }
 
 // ---- OS_BASE/OS/OSDebug ----
 

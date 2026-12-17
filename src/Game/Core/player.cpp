@@ -57,6 +57,9 @@
 #include "../Weapons/ProjectileInfo.h"
 #include "../Weapons/explosion.h"
 #include "ModelIds.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/gtaind_mods.h"
+#endif
 
 
 static CVector NullVec(0.0f, 0.0f, 0.0f);
@@ -767,6 +770,13 @@ void CPlayerCrossHair::Update(Int32 PlayerIndex, CPad *pPad)
                           CMaths::Tan(TheCamera.FindCamFOV() * (PI / 360.0f)) -
                       TheCamera.m_cameraMatrix.GetUp() *
                           (TargetY * CMaths::Tan(TheCamera.FindCamFOV() * (PI / 360.0f)) / CDraw::GetAspectRatio());
+#if defined(PLATFORM_LINUX)
+        // the same ray through the screen as it is drawn
+        float tanHalfFOV = CMaths::Tan(PortAimFov(TheCamera.FindCamFOV()) * (PI / 360.0f));
+        TargetCoors = TheCamera.m_cameraMatrix.GetForward() -
+                      TheCamera.m_cameraMatrix.GetRight() * TargetX * tanHalfFOV -
+                      TheCamera.m_cameraMatrix.GetUp() * (TargetY * tanHalfFOV / CDraw::GetAspectRatio());
+#endif
         TargetCoors *= 200.0f;
         TargetCoors += TheCamera.m_cameraMatrix.GetTranslate();
 

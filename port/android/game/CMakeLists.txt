@@ -67,7 +67,17 @@ file(GLOB PNG_SOURCES ${THIRDPARTY_OUT}/libpng-1.0.12/png*.c)
 add_library(gtasa_port_flags INTERFACE)
 target_compile_definitions(gtasa_port_flags INTERFACE
     PLATFORM_LINUX GTA_PORT NONMATCHING NOASM GTA_FIXES)
+# -O2 for every unit of the game, the renderer and the platform layer, debug or not: the NDK's Debug
+# configuration gives C++ no -O at all (only cFlags had -O2), so the whole engine ran at -O0 on the phone.
+# -g stays (the toolchain's), so the unstripped libmain.so keeps its symbols for the crash reports.
+# The three guards keep -O2 from changing what the decompiled code does: signed overflow wraps as on
+# x86 (-fwrapv), a test for NULL after a dereference stays (-fno-delete-null-pointer-checks), and a
+# local read before it is written is 0, not whatever -O2's register allocation left there.
 target_compile_options(gtasa_port_flags INTERFACE
+    -O2
+    -fwrapv
+    -fno-delete-null-pointer-checks
+    -ftrivial-auto-var-init=zero
     -fno-strict-aliasing
     -fsigned-char
     -ffp-contract=off
@@ -167,6 +177,7 @@ set(RENDER_SOURCE ${PORT_LINUX}/stubs/render_null.cpp
                   ${PORT_LINUX}/renderer/pipes/CustomCarEnvMapPipeline.cpp)
 set(PLATFORM_GAME_SOURCES
     ${PORT_LINUX}/platform/osw_linux.cpp
+    ${PORT_LINUX}/platform/imfx_port.cpp
     ${PORT_LINUX}/platform/cdstream_linux.cpp
     ${PORT_LINUX}/platform/aliases.cpp
     ${WINDOW_SOURCE}
@@ -183,16 +194,34 @@ set(PLATFORM_SOURCES
     ${PORT_LINUX}/platform/modloader.cpp
     ${PORT_LINUX}/platform/asi_loader.cpp
     ${PORT_LINUX}/platform/cleo.cpp
+    ${PORT_LINUX}/platform/cleo_audio.cpp
+    ${PORT_LINUX}/platform/cleo_fs.cpp
+    ${PORT_LINUX}/platform/cleo_input.cpp
+    ${PORT_LINUX}/platform/cleo_path.cpp
+    ${PORT_LINUX}/platform/pc_compat_bridge.cpp
+    ${PORT_LINUX}/platform/pc_compat_game.cpp
     ${PORT_LINUX}/platform/limits.cpp
+    ${PORT_LINUX}/platform/gtaind_mods.cpp
     ${PORT_LINUX}/platform/mission_tools.cpp
+    ${PORT_LINUX}/platform/port_mods_menu.cpp
     ${PORT_LINUX}/platform/coop.cpp
     ${PORT_LINUX}/platform/shadow_quality.cpp
+    ${PORT_LINUX}/platform/perf_tuning.cpp
     ${PORT_LINUX}/audio/dsound_openal.cpp
     ${REPO_ROOT}/port/android/platform/android_compat.c
     ${PORT_LINUX}/stubs/movie_null.cpp
     ${PLATFORM_GAME_SOURCES})
 
-add_library(gtasa_platform OBJECT ${PLATFORM_SOURCES})
+set(LUA_DIR "${REPO_ROOT}/port/android/third_party/lua")
+if(NOT EXISTS "${LUA_DIR}/lua.h")
+    message(FATAL_ERROR "Run python port/android/tools/fetch_lua.py before configuring Android")
+endif()
+file(GLOB LUA_CORE "${LUA_DIR}/l*.c")
+list(REMOVE_ITEM LUA_CORE "${LUA_DIR}/lua.c" "${LUA_DIR}/luac.c")
+add_library(lua51 OBJECT ${LUA_CORE})
+set_target_properties(lua51 PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(gtasa_platform OBJECT ${PLATFORM_SOURCES} ${PORT_LINUX}/platform/moonloader.cpp)
+target_include_directories(gtasa_platform PRIVATE ${LUA_DIR})
 target_link_libraries(gtasa_platform PRIVATE gtasa_port_flags SDL2::SDL2 openal)
 target_include_directories(gtasa_platform PRIVATE ${REPO_ROOT}/src/Game ${REPO_ROOT}/src/RenderWare)
 foreach(source ${PLATFORM_GAME_SOURCES})
@@ -201,6 +230,7 @@ endforeach()
 # minimp3's headers are C99 and use newer C++'s std::vector
 set_property(SOURCE ${REPO_ROOT}/port/android/audio/usertracks_minimp3.cpp
              APPEND PROPERTY COMPILE_OPTIONS -std=gnu++11)
+set_property(SOURCE ${PORT_LINUX}/platform/cleo_audio.cpp APPEND PROPERTY COMPILE_OPTIONS -std=gnu++11)
 target_include_directories(gtasa_platform PRIVATE ${REPO_ROOT}/port/android/third_party/minimp3)
 set_property(SOURCE ${PORT_LINUX}/platform/diagnostics.cpp APPEND PROPERTY COMPILE_DEFINITIONS GTASA_PORT_SDL2)
 set_property(SOURCE ${PORT_LINUX}/stubs/render_null.cpp APPEND PROPERTY COMPILE_DEFINITIONS GTASA_PORT_GLES2)
@@ -210,5 +240,6 @@ set(GTASA_CORE_OBJECTS
     $<TARGET_OBJECTS:gtasa_renderware>
     $<TARGET_OBJECTS:gtasa_thirdparty>
     $<TARGET_OBJECTS:gtasa_renderer>
+    $<TARGET_OBJECTS:lua51>
     $<TARGET_OBJECTS:gtasa_platform>
     PARENT_SCOPE)

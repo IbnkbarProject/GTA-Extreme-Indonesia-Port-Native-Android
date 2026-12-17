@@ -134,7 +134,14 @@ public:
     uint8 GetLevel() { return m_level; }
     CColModel();
     ~CColModel();
+#if defined(PLATFORM_LINUX)
+    // non-throwing (C++98's empty throw(); the port builds -std=gnu++98 -fno-exceptions): a new-expression then tests
+    // the pool's NULL before running the constructor. Without it a full ColModel pool ran CColModel() on NULL, the
+    // fault at CColModel::CColModel()+0x8 (strb wzr, [x0, #0x28]) of port baru 5.log, before any caller's test (#fix5)
+    static void *operator new(size_t nSize) throw();
+#else
     static void *operator new(size_t nSize);
+#endif
     static void operator delete(void *pVoid);
     CColModel &operator=(const CColModel &cCol);
     void AllocateData();

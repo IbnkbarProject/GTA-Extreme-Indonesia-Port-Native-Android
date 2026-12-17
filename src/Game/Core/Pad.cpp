@@ -1921,11 +1921,77 @@ void CPad::ClearMouseHistory()
     OldMouseControllerState.Clear();
 }
 
+#if defined(PLATFORM_LINUX)
+// The touch overlay's shoulder buttons as the scripts number them (00E1: 4 L1, 5 L2, 6 R1, 7 R2), held while the bit
+// is set (PortScriptPadSet, from the overlay's JNI in main.c). They also go through the pad and its bindings, but those come from gta_sa.set,
+// which may bind the joypad's L1/L2 to nothing: CLEO scripts such as GTA IND's skin_o.cs (L1+L2, L1+R2) test the pad
+// state itself, so the pressed shoulders are written into it here as well. Setting a button that is already down
+// changes nothing, so weapon cycling still sees one press
+static unsigned int gPortScriptPadHeld;  // set on Android's UI thread, read on the game's
+
+extern "C" void PortScriptPadSet(int button, int down)
+{
+    if (button < 0 || button > 31)
+        return;
+    if (down)
+        __atomic_fetch_or(&gPortScriptPadHeld, 1u << button, __ATOMIC_RELAXED);
+    else
+        __atomic_fetch_and(&gPortScriptPadHeld, ~(1u << button), __ATOMIC_RELAXED);
+}
+
+extern "C" void PortScriptPadReleaseAll(void)
+{
+    __atomic_store_n(&gPortScriptPadHeld, 0u, __ATOMIC_RELAXED);
+}
+
+extern "C" unsigned int PortScriptPadHeld(void)
+{
+    return __atomic_load_n(&gPortScriptPadHeld, __ATOMIC_RELAXED);
+}
+#endif
+
 void CPad::Update(Int16 PadNum)
 {
     OldState = NewState;
     NewState = ReconcileTwoControllersInput(PCTempKeyState, PCTempJoyState);
     NewState = ReconcileTwoControllersInput(PCTempMouseState, NewState);
+#if defined(PLATFORM_LINUX)
+    if (PadNum == 0 && !FrontEndMenuManager.m_field5c)
+    {
+        unsigned int held = PortScriptPadHeld();
+        if (held & (1u << 4))
+            NewState.LeftShoulder1 = PAD_BUTTON_DOWN;
+        if (held & (1u << 5))
+            NewState.LeftShoulder2 = PAD_BUTTON_DOWN;
+        if (held & (1u << 6))
+            NewState.RightShoulder1 = PAD_BUTTON_DOWN;
+        if (held & (1u << 7))
+            NewState.RightShoulder2 = PAD_BUTTON_DOWN;
+        // Phase 7H: the D-pad, the face buttons and the stick clicks too: skin_o.cs's skin screen (before its
+        // CLOTCHO menu is made, so no script menu is open) tests Cross, Circle, Square, Triangle, L3 and R3 with 00E1,
+        // and a PC gta_sa.set binds no joypad button, so those never reached the pad state
+        if (held & (1u << 8))
+            NewState.DPadUp = PAD_BUTTON_DOWN;
+        if (held & (1u << 9))
+            NewState.DPadDown = PAD_BUTTON_DOWN;
+        if (held & (1u << 10))
+            NewState.DPadLeft = PAD_BUTTON_DOWN;
+        if (held & (1u << 11))
+            NewState.DPadRight = PAD_BUTTON_DOWN;
+        if (held & (1u << 14))
+            NewState.ButtonSquare = PAD_BUTTON_DOWN;
+        if (held & (1u << 15))
+            NewState.ButtonTriangle = PAD_BUTTON_DOWN;
+        if (held & (1u << 16))
+            NewState.ButtonCross = PAD_BUTTON_DOWN;
+        if (held & (1u << 17))
+            NewState.ButtonCircle = PAD_BUTTON_DOWN;
+        if (held & (1u << 18))
+            NewState.ShockButtonL = PAD_BUTTON_DOWN;
+        if (held & (1u << 19))
+            NewState.ShockButtonR = PAD_BUTTON_DOWN;
+    }
+#endif
     PCTempJoyState.Clear();
     PCTempKeyState.Clear();
     PCTempMouseState.Clear();

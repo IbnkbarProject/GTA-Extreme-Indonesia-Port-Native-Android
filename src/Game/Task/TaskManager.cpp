@@ -400,6 +400,10 @@ void CTaskManager::ParentsControlChildren(CTask *pTask)
 
     if (pOldSubTask != pNewSubTask)
     {
+#if defined(PLATFORM_LINUX)
+        // v1.0.0: a complex task whose subtask could not be made (full task pool) has none to abort
+        if (pOldSubTask)
+#endif
         pOldSubTask->MakeAbortable(m_pPed, CTask::ABORT_PRIORITY_URGENT, NULL);
         pComplexTask->SetSubTask(pNewSubTask);
         AddSubTasks(pNewSubTask);

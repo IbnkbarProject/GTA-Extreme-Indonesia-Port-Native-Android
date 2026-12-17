@@ -550,8 +550,41 @@ bool CActiveOccluder::IsPointBehindOccluder(CVector Pos, float Radius)
 //   the `*`), not one deeper inside an `if (!bVisible) {`, and the next line's row is CalcScreenCoors at 23 (1057) and
 //   25 (1087), which is `if (bVisible || !CalcScreenCoors(` at that depth, as the second and third corners' 1034:23
 //   and 1046:23 are.
+#if defined(PLATFORM_LINUX)
+// the [perf] line's count of occlusion tests that hid a building (Renderer.cpp)
+#include "../Core/Renderer.h"
+extern CRenderer::PortRenderStats gPortRenderStats;
+static bool PortCountOccluded(CEntity *pEntity)
+{
+    if (pEntity->GetIsTypeBuilding())
+        gPortRenderStats.occludedBuildings++;
+    return true;
+}
+#define PORT_OCCLUDED() return PortCountOccluded(this)
+#include <stdlib.h>
+#include <string.h>
+// Phase 7H: GTASA_PORT_OCCLUSION=0 turns the occluders off, to tell a building the occlusion hid from one that did not
+// stream (no bug was found in the test: occluders and entities go through the same CalcScreenCoors, as on PC)
+static bool PortOcclusionOn()
+{
+    static int on = -1;
+    if (on < 0)
+    {
+        const char *v = getenv("GTASA_PORT_OCCLUSION");
+        on = v && !strcmp(v, "0") ? 0 : 1;
+    }
+    return on != 0;
+}
+#else
+#define PORT_OCCLUDED() return true
+#endif
+
 bool CEntity::IsEntityOccluded()
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortOcclusionOn())
+        return false;
+#endif
     COccVector OnScreenCoors;
     float ScaleX, ScaleY, Size;
     Int32 ActiveOcc;
@@ -573,7 +606,7 @@ bool CEntity::IsEntityOccluded()
                 if (COcclusion::aActiveOccluders[ActiveOcc].IsPointWithinOcclusionArea(OnScreenCoors.x, OnScreenCoors.y,
                                                                                        Size) &&
                     COcclusion::aActiveOccluders[ActiveOcc].IsPointBehindOccluder(Coors, GetBoundRadius()))
-                    return true;
+                    PORT_OCCLUDED();
 
                 if (COcclusion::aActiveOccluders[ActiveOcc].IsPointWithinOcclusionArea(OnScreenCoors.x, OnScreenCoors.y,
                                                                                        0.0f))
@@ -646,11 +679,11 @@ bool CEntity::IsEntityOccluded()
                                 bVisible = true;
 
                             if (!bVisible)
-                                return true;
+                                PORT_OCCLUDED();
                         }
                         else
                         {
-                            return true;
+                            PORT_OCCLUDED();
                         }
                     }
                 }

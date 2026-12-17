@@ -1,4 +1,10 @@
+#if defined(PLATFORM_LINUX)
+extern "C" int PortPerfPostFogLoops();
+#endif
 #include "PostEffects.h"
+#if defined(PLATFORM_LINUX)
+extern "C" int PortPerfRadiosityPasses(int wanted);  // Phase 7H: perf_tuning.cpp
+#endif
 #include "../RwStuff/handy.h"
 #include "../RwStuff/lights.h"
 #include "../RwStuff/setup.h"
@@ -577,10 +583,84 @@ void CPostEffects::ScriptCCTVSwitch(bool n)
     m_bCCTV = n;
 }
 
+#if defined(PLATFORM_LINUX)
+extern "C" bool PortPerfPostFx();  // port/linux/platform/perf_tuning.cpp: the launcher's Post-FX switch
+// Phase 7E: the colour filter with Post-FX off, and its quads (perf_tuning.cpp)
+extern "C" bool PortPerfColorFilter();
+extern "C" bool PortPerfHeatHaze();              // Phase 7I
+extern "C" bool PortPerfCopyFreeColourFilter();  // Phase 7I
+extern "C" bool PortSpeedFxEnabled();
+extern "C" int PortColourFilterNoCopy(const int c1[4], const int c2[4], int quad1[3], int quad2[3]);
+
+// Phase 7E: PC's ColourFilter (the frame plus the frame's copy times col1, then times col2, added) with no copy of the
+// frame: untextured quads blended (DESTCOLOR, ONE), each multiplying the frame by 1 + its colour. Without it Post-FX off
+// left the timecycle's grade out and the beta's frames looked grey and flat
+static void PortColourFilterNoCopyDraw(RwRGBA col1, RwRGBA col2)
+{
+    int c1[4] = {col1.red, col1.green, col1.blue, col1.alpha};
+    int c2[4] = {col2.red, col2.green, col2.blue, col2.alpha};
+    int quads[2][3];
+    int passes = PortColourFilterNoCopy(c1, c2, quads[0], quads[1]);
+    if (passes == 0)
+        return;
+    RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)FALSE);
+    RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)FALSE);
+    RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
+    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, NULL);
+    RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
+    RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDDESTCOLOR);
+    RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDONE);
+    for (int pass = 0; pass < passes; pass++)
+    {
+        // alpha 255: no alpha test can drop the quad, and the frame's alpha isn't shown
+        for (int i = 0; i < PE_QUAD_NUM_VERTICES; i++)
+            RwIm2DVertexSetIntRGBA(&pe_vertex[i], quads[pass][0], quads[pass][1], quads[pass][2], 255);
+        RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, pe_vertex, PE_QUAD_NUM_VERTICES, pe_index,
+                                     PE_QUAD_NUM_INDICES);
+    }
+    RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+    RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
+    RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
+    RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
+}
+#endif
+
 void CPostEffects::Render()
 {
     if (m_bDisableAllPostEffect)
         return;
+
+#if defined(PLATFORM_LINUX)
+    // Phase 7D: Post-FX off (the launcher's KENTANG preset): no copy of the camera into the front buffer and none of
+    // the full-screen passes that read it (the colour filter, radiosity, SpeedFX, grain, heat haze, the underwater
+    // wobble), each a full-screen draw a weak GPU pays for. What a mission needs stays: night and infrared vision,
+    // CCTV, the camera's photo and flash take the full path; the fog and the darkness filter (a blackout) are drawn.
+    // Phase 7E: with GTASA_PORT_COLORFILTER (balanced's) the colour filter is drawn too, without the copy, below
+    const bool lite = !PortPerfPostFx() && !m_bNightVision && !m_bInfraredVision && !m_bCCTV && !CWeapon::ms_bTakePhoto;
+    if (lite && !PortPerfColorFilter())
+    {
+        if (m_bFog)
+            Fog();
+        if (m_bDarknessFilter)
+            DarknessFilter(m_DarknessFilterAlpha);
+        // the per-frame resets the full path does
+        m_fSpeedFXManualSpeedCurrentFrame = 0.0f;
+        m_bSpeedFXUserFlagCurrentFrame = true;
+        m_bInCutscene = CCutsceneMgr::IsCutsceneRunning() || CCutsceneMgr::IsCutsceneProcessing();
+        m_fNightVisionSwitchOnFXCount = m_fNightVisionSwitchOnFXTime;
+        return;
+    }
+    // Phase 7I: on Android, with Post-FX on, the copy of the frame is made only when something this frame reads it
+    // besides the colour filter (drawn without it then): radiosity, the darkness filter's radiosity, SpeedFX, night or
+    // infrared vision, CCTV, the photo, the underwater ripple. The heat haze makes its own copy. A full-screen blit
+    // and tile resolve less on a frame with none of them (GTASA_PORT_POSTFX_COPYFREE=0 turns this off)
+    const bool copyFree = !lite && PortPerfCopyFreeColourFilter() && !m_bNightVision && !m_bInfraredVision &&
+                          !m_bCCTV && !CWeapon::ms_bTakePhoto && !m_bDarknessFilter && !m_bRadiosity &&
+                          !(m_bSpeedFX && m_bSpeedFXUserFlag && PortSpeedFxEnabled()) && !m_waterEnable &&
+                          CWeather::UnderWaterness < GetWaterFXStartUnderWaterness();
+    if (!lite && !copyFree)
+    {
+#endif
 
     RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void *)rwTEXTUREADDRESSCLAMP);
     RwCameraEndUpdate(Scene.camera);
@@ -588,6 +668,9 @@ void CPostEffects::Render()
     RwRasterRenderFast(RwCameraGetRaster(Scene.camera), 0, 0);
     RwRasterPopContext();
     RsCameraBeginUpdate(Scene.camera);
+#if defined(PLATFORM_LINUX)
+    }
+#endif
 
     static float extraMultiplierLocal = SCREEN_EXTRA_MULT_BASE_CAP;
     static Int32 currentStrength;
@@ -669,6 +752,26 @@ void CPostEffects::Render()
     col2.green = MAX(MIN(col2.green, 255.0f), 0.0f);
     col2.blue = MAX(MIN(col2.blue, 255.0f), 0.0f);
 
+#if defined(PLATFORM_LINUX)
+    if (lite)
+    {
+        // Post-FX off: the grade, then the short path's darkness filter and per-frame resets, and nothing else
+        if (m_bColorEnable)
+            PortColourFilterNoCopyDraw(col, col2);
+        if (m_bDarknessFilter)
+            DarknessFilter(m_DarknessFilterAlpha);
+        m_fSpeedFXManualSpeedCurrentFrame = 0.0f;
+        m_bSpeedFXUserFlagCurrentFrame = true;
+        m_bInCutscene = CCutsceneMgr::IsCutsceneRunning() || CCutsceneMgr::IsCutsceneProcessing();
+        m_fNightVisionSwitchOnFXCount = m_fNightVisionSwitchOnFXTime;
+        return;
+    }
+#endif
+#if defined(PLATFORM_LINUX)
+    if (copyFree && m_bColorEnable)
+        PortColourFilterNoCopyDraw(col, col2);  // Phase 7I: no copy was made this frame
+    else
+#endif
     if (m_bColorEnable)
         ColourFilter(col, col2);
 
@@ -773,8 +876,14 @@ void CPostEffects::Render()
     if (m_bGrainEnable)
         Grain(m_grainStrength, true);
 
+#if defined(PLATFORM_LINUX)
+    // Phase 7I: the weather's and the exhausts' heat haze only where PortPerfHeatHaze allows it (Android: high)
+    if (m_bHeatHazeFX || CWeather::UnderWaterness >= GetWaterFXStartUnderWaterness() ||
+        (PortPerfHeatHaze() && (CWeather::HeatHaze > 0.0f || g_fxMan.m_foundHeatHazeInfo)))
+#else
     if (m_bHeatHazeFX || CWeather::HeatHaze > 0.0f || g_fxMan.m_foundHeatHazeInfo ||
         CWeather::UnderWaterness >= GetWaterFXStartUnderWaterness())
+#endif
     {
         if (m_bHeatHazeFX)
             HeatHazeFX(1.0f, false);
@@ -1338,6 +1447,10 @@ void CPostEffects::HeatHazeFX(float fIntensity, bool bAlphaMaskMode)
 // the passes' quads are written out vertex by vertex, white and opaque
 void CPostEffects::Radiosity(Int32 intensityLimit, Int32 filterPasses, Int32 renderPasses, Int32 intensity)
 {
+#if defined(PLATFORM_LINUX)
+    // Phase 7H: one filter pass on Android (perf_tuning.cpp): each is a full-screen copy and blur
+    filterPasses = PortPerfRadiosityPasses(filterPasses);
+#endif
     Int32 i = 0;
     float u, v;
     Int32 downsampleSizeX = m_RadiosityPixelsX;
@@ -1592,6 +1705,10 @@ void CPostEffects::CCTV()
 
 void CPostEffects::Fog()
 {
+#if defined(PLATFORM_LINUX)
+    const int fxLoop = PortPerfPostFogLoops();
+    if (!fxLoop) return;
+#endif
     RwRaster *pRaster = RwTextureGetRaster(CClouds::ms_vc.pTexture[CClouds::V_CLOUD_TEXTURE_1]);
 
     ImmediateModeRenderStatesStore();
@@ -1620,15 +1737,27 @@ void CPostEffects::Fog()
             gfFogRadius = 0.0f;
     }
 
+#if defined(PLATFORM_LINUX)
+    Int32 alpha = fxLoop == 3 ? 16 : 14;
+#else
     Int32 alpha = 11;
+#endif
     Int32 r = CTimeCycle::GetFogRed(), g = CTimeCycle::GetFogGreen(), b = CTimeCycle::GetFogBlue();
+#if defined(PLATFORM_LINUX)
+    const float fogStep = 360.0f / fxLoop;
+#else
     Int32 fxLoop = 10;
+#endif
 
     for (Int32 i = 0; i < fxLoop; i++)
     {
         float radX = cx * 0.5f + gfFogRadius;
         float radY = cy * 0.5f + gfFogRadius;
+#if defined(PLATFORM_LINUX)
+        float n = DEGTORAD(i * fogStep + gfFogAngle);
+#else
         float n = DEGTORAD(i * 36.0f + gfFogAngle);
+#endif
         float x = cx + radX * CMaths::Cos(n);
         float y = cy + radY * CMaths::Sin(n);
         DrawQuad(x - sx * 0.5f, y - sy * 0.5f, sx, sy, r, g, b, alpha, pRaster);
@@ -1638,7 +1767,11 @@ void CPostEffects::Fog()
     {
         float radX = cx * 0.7f + gfFogRadius;
         float radY = cy * 0.7f + gfFogRadius;
+#if defined(PLATFORM_LINUX)
+        float n = DEGTORAD(-(i * fogStep + gfFogAngle));
+#else
         float n = DEGTORAD(-(i * 36.0f + gfFogAngle));
+#endif
         float x = cx + radX * CMaths::Cos(n);
         float y = cy + radY * CMaths::Sin(n);
         DrawQuad(x - sx * 0.5f, y - sy * 0.5f, sx, sy, r, g, b, alpha, pRaster);
@@ -1649,8 +1782,41 @@ void CPostEffects::Fog()
     ImmediateModeRenderStatesReStore();
 }
 
+#if defined(PLATFORM_LINUX)
+// Phase 7H: SpeedFX is off on Android unless GTASA_PORT_SPEEDFX=1 (launcher.conf speedfx=1, perf_tuning.cpp): a v37
+// tester saw bright slabs at the screen's sides at speed. When on, its UVs stay inside the part of the front buffer the
+// copy filled (the camera raster's size in the power-of-two raster, half a texel in), whatever RsGlobal's size is
+extern "C" bool PortSpeedFxEnabled();
+#include <stdio.h>
+static void PortFrontBufferArea(RwRaster *pFront, float *pU2, float *pV2, float *pU0, float *pV0)
+{
+    RwRaster *pCam = RwCameraGetRaster(Scene.camera);
+    float fw = (float)RwRasterGetWidth(pFront), fh = (float)RwRasterGetHeight(pFront);
+    float cw = (float)RwRasterGetWidth(pCam), ch = (float)RwRasterGetHeight(pCam);
+    *pU0 = 0.5f / fw;
+    *pV0 = 0.5f / fh;
+    *pU2 = (cw < fw ? cw : fw) / fw - 0.5f / fw;
+    *pV2 = (ch < fh ? ch : fh) / fh - 0.5f / fh;
+    static int lastW, lastH, lastCw, lastCh;
+    if ((int)fw != lastW || (int)fh != lastH || (int)cw != lastCw || (int)ch != lastCh)
+    {
+        lastW = (int)fw, lastH = (int)fh, lastCw = (int)cw, lastCh = (int)ch;
+        fprintf(stderr, "[postfx] front buffer %dx%d, camera %dx%d, screen %dx%d: uv %.4f x %.4f (game's %.4f x %.4f)\n",
+                lastW, lastH, lastCw, lastCh, (int)RsGlobal.screenWidth, (int)RsGlobal.screenHeight, *pU2, *pV2,
+                CPostEffects::ms_imf.fFrontBufferU2, CPostEffects::ms_imf.fFrontBufferV2);
+    }
+}
+static float PortClampUV(float x, float lo, float hi)
+{
+    return x < lo ? lo : x > hi ? hi : x;
+}
+#endif
 void CPostEffects::SpeedFX(float speed)
 {
+#if defined(PLATFORM_LINUX)
+    if (!PortSpeedFxEnabled() || !pRasterFrontBuffer)
+        return;
+#endif
     bool bDrawFXAsStrips = true;  // unused: libGTASA's DWARF (5923, const 1)
     bool bLeftView = false;
     bool bRightView = false;
@@ -1742,10 +1908,25 @@ void CPostEffects::SpeedFX(float speed)
         }
 
         // the last v takes the u shake, as in the original
+#if defined(PLATFORM_LINUX)
+        {
+            float u0, v0, u2, v2;
+            PortFrontBufferArea(pRasterFrontBuffer, &u2, &v2, &u0, &v0);
+            DrawQuadSetUVs(PortClampUV(ms_imf.fFrontBufferU1 + fv1uShift + fU1Rand, u0, u2),
+                           PortClampUV(ms_imf.fFrontBufferV1 + fv1vShift + fV1Rand, v0, v2),
+                           PortClampUV(ms_imf.fFrontBufferU2 + fv2uShift - fU2Rand, u0, u2),
+                           PortClampUV(ms_imf.fFrontBufferV1 + fv2vShift + fV1Rand, v0, v2),
+                           PortClampUV(ms_imf.fFrontBufferU2 + fv3uShift - fU2Rand, u0, u2),
+                           PortClampUV(ms_imf.fFrontBufferV2 + fv3vShift - fV2Rand, v0, v2),
+                           PortClampUV(ms_imf.fFrontBufferU1 + fv4uShift + fU1Rand, u0, u2),
+                           PortClampUV(ms_imf.fFrontBufferV2 + fv4vShift - fU2Rand, v0, v2));
+        }
+#else
         DrawQuadSetUVs(ms_imf.fFrontBufferU1 + fv1uShift + fU1Rand, ms_imf.fFrontBufferV1 + fv1vShift + fV1Rand,
                        ms_imf.fFrontBufferU2 + fv2uShift - fU2Rand, ms_imf.fFrontBufferV1 + fv2vShift + fV1Rand,
                        ms_imf.fFrontBufferU2 + fv3uShift - fU2Rand, ms_imf.fFrontBufferV2 + fv3vShift - fV2Rand,
                        ms_imf.fFrontBufferU1 + fv4uShift + fU1Rand, ms_imf.fFrontBufferV2 + fv4vShift - fU2Rand);
+#endif
         DrawQuad(0.0f, 0.0f, RsGlobal.screenWidth, RsGlobal.screenHeight, 255, 255, 255, m_SpeedFXAlpha,
                  pRasterFrontBuffer);
         fv1uShift += fShiftU;

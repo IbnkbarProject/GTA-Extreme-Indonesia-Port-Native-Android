@@ -22,6 +22,9 @@
 // the original's file works out Camera.h and handlingMgr.h's constants at startup (8556e0-855780, #383)
 #include "../Vehicles/handlingMgr.h"
 #include "../Core/Renderer.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/perf_tuning.h"
+#endif
 
 
 // The file's own square macro, as Android's VisibilityPlugins.cpp has it (since its first draft), not a stand-in for
@@ -169,6 +172,31 @@ RwBool CVisibilityPlugins::PluginAttach()
 
 void CVisibilityPlugins::Initialise()
 {
+#if defined(PLATFORM_LINUX)
+    // Phase v44: room for a scene the size of GTA Extreme Indonesia's (Borobudur's walls, stupas and trees with the
+    // traffic): an entity a full list refuses is drawn at once, unsorted, in the opaque pass
+    m_alphaList.Init(128);
+    m_alphaList.GetFirst()->item.dist = 0.0f;
+    m_alphaList.GetLast()->item.dist = 100000000.0f;
+
+    m_alphaBoatAtomicList.Init(64);
+    m_alphaBoatAtomicList.GetFirst()->item.dist = 0.0f;
+    m_alphaBoatAtomicList.GetLast()->item.dist = 100000000.0f;
+
+    m_alphaEntityList.Init(1024);
+    m_alphaEntityList.GetFirst()->item.dist = 0.0f;
+    m_alphaEntityList.GetLast()->item.dist = 100000000.0f;
+
+    m_alphaUnderwaterEntityList.Init(256);
+    m_alphaUnderwaterEntityList.GetFirst()->item.dist = 0.0f;
+    m_alphaUnderwaterEntityList.GetLast()->item.dist = 100000000.0f;
+
+    m_alphaReallyDrawLastList.Init(256);
+    m_alphaReallyDrawLastList.GetFirst()->item.dist = 0.0f;
+    m_alphaReallyDrawLastList.GetLast()->item.dist = 100000000.0f;
+
+    ms_weaponPedsForPC.Init(256);
+#else
     m_alphaList.Init(20);
     m_alphaList.GetFirst()->item.dist = 0.0f;
     m_alphaList.GetLast()->item.dist = 100000000.0f;
@@ -190,6 +218,7 @@ void CVisibilityPlugins::Initialise()
     m_alphaReallyDrawLastList.GetLast()->item.dist = 100000000.0f;
 
     ms_weaponPedsForPC.Init(100);
+#endif
 }
 
 void CVisibilityPlugins::Shutdown()
@@ -516,7 +545,16 @@ void CVisibilityPlugins::RenderAtomicWithAlpha(RpAtomic *pAtomic, int32 alpha)
 
     RpGeometrySetFlags(pGeometry, oldFlags | rpGEOMETRYMODULATEMATERIALCOLOR);
 
+#if defined(PLATFORM_LINUX)
+    // Phase 7D: the saved alphas' buffer holds 152 materials; a model with more (a mod's) wrote past it on the stack.
+    // The ones past it are drawn at their own alpha
+    int32 numMaterials = RpGeometryGetNumMaterials(pGeometry);
+    if (numMaterials > (int32)sizeof(materialAlphas))
+        numMaterials = (int32)sizeof(materialAlphas);
+    for (i = 0; i < numMaterials; i++)
+#else
     for (i = 0; i < RpGeometryGetNumMaterials(pGeometry); i++)
+#endif
     {
         RwRGBA *pColor = (RwRGBA *)RpMaterialGetColor(RpGeometryGetMaterial(pGeometry, i));
         materialAlphas[i] = pColor->alpha;
@@ -1161,7 +1199,15 @@ Bool8 CVisibilityPlugins::InsertEntityIntoSortedList(CEntity *pEntity, float dis
     if (pEntity->m_nFlags.bUnderwater)
         return m_alphaUnderwaterEntityList.InsertSorted(info) != NULL;
 
+#if defined(PLATFORM_LINUX)
+    // Phase v44: the entities a full list refused ([perf] frame split's alphaDrop)
+    if (m_alphaEntityList.InsertSorted(info) != NULL)
+        return true;
+    gPortAlphaDropped++;
+    return false;
+#else
     return m_alphaEntityList.InsertSorted(info) != NULL;
+#endif
 }
 
 Bool8 CVisibilityPlugins::InsertEntityIntoUnderwaterList(CEntity *pEntity, float dist)
@@ -1181,7 +1227,14 @@ Bool8 CVisibilityPlugins::InsertObjectIntoSortedList(void *pObj, float dist, Ren
     info.RenderFn = fn;
     info.dist = dist;
 
+#if defined(PLATFORM_LINUX)
+    if (m_alphaEntityList.InsertSorted(info) != NULL)
+        return true;
+    gPortAlphaDropped++;
+    return false;
+#else
     return m_alphaEntityList.InsertSorted(info) != NULL;
+#endif
 }
 
 Bool8 CVisibilityPlugins::InsertAtomicIntoReallyDrawLastList(RpAtomic *pAtomic, float dist)

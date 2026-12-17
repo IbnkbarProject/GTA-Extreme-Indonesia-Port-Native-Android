@@ -210,6 +210,10 @@ public:
         if (m_bInitialised)
             Terminate();
     }
+#if defined(PLATFORM_LINUX)
+    // CLEO scripts read it at the PC's vehicle + 0x280 (port/linux/platform/pc_compat_game.cpp)
+    Int16 PortACPlayPositionThisFrame() const { return m_ACPlayPositionThisFrame; }
+#endif
     void AddAudioEvent(tAudioEvent AudioEvent, float fParam1);
     void AddAudioEvent(tAudioEvent AudioEvent, CEntity *pEntity);
     virtual void UpdateParameters(CAESound *pSound, Int16 PlayTime);  // vtable 0

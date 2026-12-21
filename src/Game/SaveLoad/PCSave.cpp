@@ -12,6 +12,9 @@
 
 // InitUserDirectories, not in Android: PC calls it where Android calls CFileMgr::SetDirMyDocuments
 #include "../win/osw.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/save_transaction.h"
+#endif
 
 C_PcSave PcSaveHelper;
 // in .bss here, where Android initialises it to "GTASAsf"
@@ -93,12 +96,96 @@ void C_PcSave::PopulateSlotInfo()
     for (SlotIndex = 0; SlotIndex < NUM_SAVE_SLOTS; SlotIndex++)
     {
         GenerateGameFilename(SlotIndex, FileToOpen);
+#if defined(PLATFORM_LINUX)
+        PortSaveTxnRecoverSlot(FileToOpen);
+#endif
 
         FileHandle = CFileMgr::OpenFile(FileToOpen, "rb");
-#if defined(GTA_PORT)
+#if defined(PLATFORM_LINUX)
+        // v1.1.0 (55) P02: a slot's line only when what it holds changes: the menu scans the slots each time it is
+        // drawn (v54's 5033D log: 383 lines, 48 scans of the same eight)
+        {
+            static signed char lastSlotState[NUM_SAVE_SLOTS];  // 0: not seen, 1: opened, 2: missing
+            const signed char slotState = FileHandle ? 1 : 2;
+            if (lastSlotState[SlotIndex] != slotState)
+            {
+                lastSlotState[SlotIndex] = slotState;
+                fprintf(stderr, "slot %d: '%s' %s\n", SlotIndex, FileToOpen, FileHandle ? "opened" : "missing");
+            }
+        }
+#elif defined(GTA_PORT)
         fprintf(stderr, "slot %d: '%s' %s\n", SlotIndex, FileToOpen, FileHandle ? "opened" : "missing");
 #endif
 
+#if defined(PLATFORM_LINUX)
+        memset(&slotData, 0, sizeof(slotData));
+        MonthName = NULL;
+
+        if (FileHandle)
+        {
+            char blockTag[SAVE_BLOCK_TAG_LENGTH];
+            memset(blockTag, 0, sizeof(blockTag));
+            const int tagRead = CFileMgr::Read(FileHandle, blockTag, SAVE_BLOCK_TAG_LENGTH);
+            const bool tagOk = (tagRead == SAVE_BLOCK_TAG_LENGTH && memcmp(blockTag, "BLOCK", SAVE_BLOCK_TAG_LENGTH) == 0);
+            const int dataRead = tagOk ? CFileMgr::Read(FileHandle, (char *)&slotData, sizeof(slotData)) : 0;
+            const bool metaOk = (tagOk && dataRead == (int)sizeof(slotData));
+            CFileMgr::CloseFile(FileHandle);
+            FileHandle = 0;
+
+            if (metaOk)
+            {
+                slotData.m_MissionName[sizeof(slotData.m_MissionName) - 1] = 0;
+                if (strncmp((char *)slotData.m_MissionName, TopLineEmptyFile, sizeof(TopLineEmptyFile) - 1) != 0)
+                {
+                    *CGenericGameStorage::GetSlotPC(SlotIndex) = SLOT_FILLED;
+                    gtaind_save::CopySanitizedMissionName(CGenericGameStorage::GetSlotFileNamePC(SlotIndex),
+                                                          SAVE_MISSION_NAME_LENGTH + 1,
+                                                          (const unsigned char *)slotData.m_MissionName,
+                                                          SAVE_MISSION_NAME_LENGTH);
+                }
+                else
+                {
+                    fprintf(stderr, "slot %d: empty-file name '%.24s'\n", SlotIndex, (char *)slotData.m_MissionName);
+                }
+            }
+            else
+            {
+                *CGenericGameStorage::GetSlotPC(SlotIndex) = SLOT_FILLED;
+                CGenericGameStorage::GetSlotFileNamePC(SlotIndex)[0] = 0;
+            }
+        }
+
+        if (CGenericGameStorage::GetSlot(SlotIndex) == SLOT_FILLED)
+        {
+            if (!CGenericGameStorage::CheckDataNotCorrupt(SlotIndex, FileToOpen))
+            {
+                fprintf(stderr, "slot %d: corrupt (checksum or version)\n", SlotIndex);
+                TempCorruptedMessage = TheText.Get("FEC_SLC");
+                CMessages::InsertNumberInString(TempCorruptedMessage, SlotIndex + 1, -1, -1, -1, -1, -1,
+                                                CGenericGameStorage::GetSlotFileNamePC(SlotIndex));
+                CGenericGameStorage::ms_SlotSaveDate[SlotIndex][0] = 0;
+            }
+            else
+            {
+                SYSTEMTIME SaveTime = slotData.m_SaveTime;
+                MonthName = NULL;
+                if (gtaind_save::IsValidPcSaveMonth(SaveTime.wMonth))
+                {
+                    static const char *const kMonthKeys[12] = {
+                        "MONTH1", "MONTH2", "MONTH3", "MONTH4", "MONTH5", "MONTH6",
+                        "MONTH7", "MONTH8", "MONTH9", "MONTH10", "MONTH11", "MONTH12"
+                    };
+                    char *gxtMonth = TheText.Get(kMonthKeys[SaveTime.wMonth - 1]);
+                    if (gxtMonth)
+                        MonthName = GxtCharToAsciiForSaveLoad(gxtMonth);
+                }
+                gtaind_save::FormatSafePcSaveDateTime(SaveDateTime, sizeof(SaveDateTime), SaveTime.wDay, MonthName,
+                                                      SaveTime.wYear, SaveTime.wHour, SaveTime.wMinute,
+                                                      SaveTime.wSecond);
+                AsciiToGxtChar(SaveDateTime, CGenericGameStorage::ms_SlotSaveDate[SlotIndex]);
+            }
+        }
+#else
         if (FileHandle)
         {
             // past the first block's tag ("BLOCK")
@@ -180,5 +267,6 @@ void C_PcSave::PopulateSlotInfo()
                 AsciiToGxtChar(SaveDateTime, CGenericGameStorage::ms_SlotSaveDate[SlotIndex]);
             }
         }
+#endif
     }
 }

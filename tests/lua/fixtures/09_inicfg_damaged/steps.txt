@@ -1,0 +1,13 @@
+# REG-172: saves are atomic (tmp, then the old file becomes .bak): a damaged or missing file reads its backup
+reset
+frames 2
+expect_file moonloader/config/dmg.ini v=2
+expect_file moonloader/config/dmg.ini.bak v=1
+expect_nofile moonloader/config/dmg.ini.tmp
+write_file moonloader/config/dmg.ini \0\0\0
+frames 8
+expect_log after damage 1
+expect_log dmg.ini damaged, read its backup
+write_file moonloader/config/dmg.ini
+frames 8
+expect_log after loss 1

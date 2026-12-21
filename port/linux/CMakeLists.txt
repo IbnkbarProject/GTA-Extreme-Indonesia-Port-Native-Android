@@ -502,8 +502,8 @@ endif()
 set(PLATFORM_GAME_SOURCES platform/osw_linux.cpp platform/cdstream_linux.cpp platform/aliases.cpp ${WINDOW_SOURCE}
     platform/imfx_port.cpp platform/effect_loader.cpp ${RENDER_SOURCE})
 set(PLATFORM_SOURCES platform/win32.cpp platform/crt.c platform/paths.cpp platform/settings.cpp platform/dinput_port.cpp
-    platform/diagnostics.cpp platform/hang_watchdog.cpp platform/modloader.cpp platform/asi_loader.cpp platform/mission_tools.cpp platform/port_mods_menu.cpp
-    platform/coop.cpp platform/cleo.cpp platform/limits.cpp platform/shadow_quality.cpp platform/perf_tuning.cpp ${MOVIE_SOURCE}
+    platform/diagnostics.cpp platform/hang_watchdog.cpp platform/modloader.cpp platform/asi_loader.cpp platform/plugin_runtime.cpp platform/plugin_api.cpp platform/adapter_services.cpp platform/cacmods_native.cpp platform/mission_tools.cpp platform/port_mods_menu.cpp
+    platform/coop.cpp platform/cleo.cpp platform/cleo_ext_handlers.cpp platform/cleo_plus.cpp platform/dyom_recovery.cpp platform/limits.cpp platform/shadow_quality.cpp platform/perf_tuning.cpp ${MOVIE_SOURCE}
     platform/cleo_audio.cpp platform/cleo_fs.cpp platform/cleo_input.cpp platform/cleo_path.cpp
     platform/pc_compat_bridge.cpp platform/pc_compat_game.cpp platform/gtaind_mods.cpp platform/effect_loader_check.cpp
     ${PLATFORM_GAME_SOURCES})

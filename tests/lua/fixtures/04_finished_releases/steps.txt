@@ -1,0 +1,7 @@
+# REG-170: a script with no main and no thread ends after its file ran: its font and buttons go
+reset
+frames 2
+expect_log ran once
+expect_note once.lua finished
+expect_live 0
+expect_buttons 0

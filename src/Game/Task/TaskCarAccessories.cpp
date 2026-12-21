@@ -1531,12 +1531,23 @@ bool CTaskSimpleCarSetPedInAsPassenger::ProcessPed(CPed *pPed)
     REGREF(pPed->m_pMyVehicle, (CEntity **)&pPed->m_pMyVehicle);
     pPed->m_nPedFlags.bInVehicle = true;
     pPed->SetDesiredHeading(pPed->GetCurrentHeading());
+#if defined(PLATFORM_LINUX)
+    // IsPlayer checks only the type tag. Build 62 also saw this tag on
+    // traffic without player data. Leave NPC seating and animations intact.
+    const bool playerOccupant = pPed->IsPlayer() && pPed->GetPlayerData() != NULL;
+    if (playerOccupant)
+#else
     if (pPed->IsPlayer())
+#endif
     {
         pPed->GetPlayerData()->m_playersGangActive = true;
         ((CPlayerPed *)pPed)->ClearAdrenaline();
     }
+#if defined(PLATFORM_LINUX)
+    if (playerOccupant && !m_pTargetVehicle->m_nVehicleFlags.bHasBeenOwnedByPlayer)
+#else
     if (pPed->IsPlayer() && !m_pTargetVehicle->m_nVehicleFlags.bHasBeenOwnedByPlayer)
+#endif
     {
         m_pTargetVehicle->m_nVehicleFlags.bHasBeenOwnedByPlayer = true;
         CCrime::ReportCrime(CRIME_STEAL_CAR, m_pTargetVehicle, FindPlayerPed());
@@ -1650,12 +1661,21 @@ bool CTaskSimpleCarSetPedInAsDriver::ProcessPed(CPed *pPed)
     }
     m_pTargetVehicle->SetDriver(pPed);
     pPed->m_nPedFlags.bInVehicle = true;
+#if defined(PLATFORM_LINUX)
+    const bool playerOccupant = pPed->IsPlayer() && pPed->GetPlayerData() != NULL;
+    if (playerOccupant)
+#else
     if (pPed->IsPlayer())
+#endif
     {
         pPed->GetPlayerData()->m_playersGangActive = true;
         ((CPlayerPed *)pPed)->ClearAdrenaline();
     }
+#if defined(PLATFORM_LINUX)
+    if (playerOccupant && !m_pTargetVehicle->m_nVehicleFlags.bHasBeenOwnedByPlayer)
+#else
     if (pPed->IsPlayer() && !m_pTargetVehicle->m_nVehicleFlags.bHasBeenOwnedByPlayer)
+#endif
     {
         m_pTargetVehicle->m_nVehicleFlags.bHasBeenOwnedByPlayer = true;
         CCrime::ReportCrime(CRIME_STEAL_CAR, m_pTargetVehicle, FindPlayerPed());
@@ -1669,7 +1689,11 @@ bool CTaskSimpleCarSetPedInAsDriver::ProcessPed(CPed *pPed)
         m_pTargetVehicle->CarAlarmState = 15000;
     m_pTargetVehicle->SetEngineOn(true);
     pPed->SetPedState(PED_DRIVING);
+#if defined(PLATFORM_LINUX)
+    if (playerOccupant)
+#else
     if (pPed->IsPlayer())
+#endif
         m_pTargetVehicle->SetStatus(STATUS_PLAYER);
     else if (m_pTargetVehicle->GetStatus() != STATUS_SIMPLE || pPed->GetCharCreatedBy() == MISSION_CHAR)
     {
@@ -1693,7 +1717,11 @@ bool CTaskSimpleCarSetPedInAsDriver::ProcessPed(CPed *pPed)
         pPed->GetPedIntelligence()->AddTaskDefault(new CTaskSimpleCarDrive(m_pTargetVehicle, m_pUtility, false), false);
     else
         pPed->GetPedIntelligence()->AddTaskDefault(new CTaskSimpleCarDrive(m_pTargetVehicle, NULL, false), false);
+#if defined(PLATFORM_LINUX)
+    if (playerOccupant && m_pTargetVehicle && m_pTargetVehicle->IsLawEnforcementVehicle())
+#else
     if (pPed->IsPlayer() && m_pTargetVehicle && m_pTargetVehicle->IsLawEnforcementVehicle())
+#endif
     {
         CEventCopCarBeingStolen event(pPed, m_pTargetVehicle);
         GetEventGlobalGroup()->Add(event, false);

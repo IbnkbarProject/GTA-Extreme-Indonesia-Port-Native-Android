@@ -1,0 +1,119 @@
+[
+  {
+    "id": "M56-P11-radar-resolve-every-call",
+    "covers": "REG-279",
+    "kind": "cpp",
+    "suite": "v56_perf",
+    "file": "port/linux/platform/gtaind_mods.cpp",
+    "find": "    if (radarShapeState)\n        return;\n    radarShapeState = 1;",
+    "replace": "    radarShapeState = 1;"
+  },
+  {
+    "id": "M56-P11-radar-note-every-frame",
+    "covers": "REG-279",
+    "kind": "cpp",
+    "suite": "v56_perf",
+    "file": "port/linux/platform/gtaind_mods.cpp",
+    "find": "    static bool noted;\n    if (noted)\n        return;\n    noted = true;",
+    "replace": "    static bool noted;\n    noted = true;"
+  },
+  {
+    "id": "M56-P11-near-scan-every-frame",
+    "covers": "REG-279",
+    "kind": "cpp",
+    "suite": "v56_perf",
+    "file": "port/linux/platform/native_state.h",
+    "find": "    return !everScanned || stateChanged || (unsigned)(nowMs - lastMs) >= kNearScanMs;",
+    "replace": "    return true;"
+  },
+  {
+    "id": "M56-P11-near-scan-change-late",
+    "covers": "REG-279",
+    "kind": "cpp",
+    "suite": "v56_perf",
+    "file": "port/linux/platform/native_state.h",
+    "find": "    return !everScanned || stateChanged || (unsigned)(nowMs - lastMs) >= kNearScanMs;",
+    "replace": "    return !everScanned || (unsigned)(nowMs - lastMs) >= kNearScanMs;"
+  },
+  {
+    "id": "M56-P11-font-every-frame",
+    "covers": "REG-279",
+    "kind": "cpp",
+    "suite": "v56_perf",
+    "file": "port/linux/platform/moonloader.cpp",
+    "find": "    if (!gRender.FindFont(owner, font) || size != sizePx) {",
+    "replace": "    if (true) {"
+  },
+  {
+    "id": "M56-P11-damage-logs",
+    "covers": "REG-278",
+    "kind": "cpp",
+    "suite": "v56_perf",
+    "file": "port/linux/platform/cacmods_native.cpp",
+    "find": "        return;  // off (or not read yet: the first frame reads it)",
+    "replace": "        return;  // off (or not read yet: the first frame reads it)\n    fprintf(stderr, \"[adapter] hit %.1f\\n\", amount);"
+  },
+  {
+    "id": "M56-P11-frame-reads-env",
+    "covers": "REG-278",
+    "kind": "cpp",
+    "suite": "v56_perf",
+    "file": "port/linux/platform/cacmods_native.cpp",
+    "find": "    int hour, minute;\n    PortSvcClock(&hour, &minute);",
+    "replace": "    int hour, minute;\n    (void)getenv(\"GTASA_PORT_CACMODS\");\n    PortSvcClock(&hour, &minute);"
+  },
+  {
+    "id": "M56-P11-env-every-frame",
+    "covers": "REG-279",
+    "kind": "cpp",
+    "suite": "v56_perf",
+    "file": "port/linux/platform/cacmods_native.cpp",
+    "find": "bool On()\n{\n    if (gState == 0)\n    {",
+    "replace": "bool On()\n{\n    if (gState != 2)\n    {"
+  },
+  {
+    "id": "M56-P11-queue-unbounded",
+    "covers": "REG-279",
+    "kind": "cpp",
+    "suite": "v56_perf",
+    "file": "port/linux/platform/cacmods_native.cpp",
+    "find": "int gQueue[8];",
+    "replace": "int gQueue[64];"
+  },
+  {
+    "id": "M56-P11-aerial-budget-unbounded",
+    "covers": "REG-279",
+    "kind": "cpp",
+    "suite": "v56_perf",
+    "file": "port/linux/platform/aerial_policy.h",
+    "find": "const int kBudgetPerFrame = 6;",
+    "replace": "const int kBudgetPerFrame = 600;"
+  },
+  {
+    "id": "M56-P11-svc-draw-allocates",
+    "covers": "REG-278",
+    "kind": "cpp",
+    "suite": "v56_perf",
+    "file": "port/linux/platform/adapter_services.cpp",
+    "find": "void PortSvcDraw(const d2d::List &list)\n{",
+    "replace": "void PortSvcDraw(const d2d::List &list)\n{\n    char *scratch = (char *)malloc(64);\n    free(scratch);"
+  },
+  {
+    "id": "M56-P11-lua-budget-wall-clock",
+    "covers": "REG-281",
+    "kind": "lua",
+    "suite": "27_budget",
+    "file": "port/linux/platform/moonloader.cpp",
+    "find": "    if (PortThreadNanoseconds() - resumeCpu >= allowed) luaL_error(L, \"frame budget exceeded\");",
+    "replace": "    luaL_error(L, \"frame budget exceeded\");"
+  },
+  {
+    "id": "M56-P11-lua-resume-clock-stale",
+    "covers": "REG-281",
+    "kind": "lua",
+    "suite": "27_budget",
+    "file": "port/linux/platform/moonloader.cpp",
+    "find": "            resumeWall = PortNanoseconds();\n            resumeCpu = PortThreadNanoseconds();\n",
+    "replace": "            if (!resumeWall) { resumeWall = PortNanoseconds(); resumeCpu = PortThreadNanoseconds(); }\n"
+  }
+]

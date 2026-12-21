@@ -7,7 +7,14 @@
 #include <string>
 
 #include "gtaind_formats.h"
+#include "display_tuning.h"
 #include "radar_scale.h"
+#include "radar_shape.h"  // v1.1.0 (56) P08
+#include "modloader.h"
+#include "platform.h"  // ResolvePath
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 
@@ -21,7 +28,7 @@ bool Switch(int *cached, const char *name)
     return *cached != 0;
 }
 
-int imfx = -1, radarRect = -1, driverView = -1, widescreen = -1;
+int imfx = -1, driverView = -1, widescreen = -1;  // v1.1.0 (56) P08: the radar's shape is radar_shape.h's
 int hudDepth;
 float aimScale = 1.0f;  // of the tangent of half the FOV
 
@@ -56,7 +63,87 @@ bool HudScaled() { return hudDepth > 0 && PortWidescreenEnabled(); }
 }  // namespace
 
 bool PortImfxEnabled() { return Switch(&imfx, "GTASA_PORT_IMFX"); }
-bool PortRadarRectEnabled() { return Switch(&radarRect, "GTASA_PORT_RADARRECT"); }
+// v1.1.0 (56) P08: the minimap's shape (radar_shape.h), worked out once: the configured shape, the radardisc of the
+// hud.txd the game opens (a mod's first, as CreateFileA does) and radarrect.asi beside the game
+namespace {
+radar_shape::Result radarShape;
+radar_shape::Config radarConfig = radar_shape::CONFIG_AUTO;
+radar_shape::Disc radarDisc = radar_shape::DISC_MISSING;
+bool radarAsi;
+std::string radarTxd;
+long radarTxdSize = -1;
+int radarShapeState;  // 0 not yet, 1 worked out
+
+void ResolveRadarShape()
+{
+    if (radarShapeState)
+        return;
+    radarShapeState = 1;
+    radarConfig = radar_shape::ConfigFrom(getenv("GTASA_PORT_RADARSHAPE"), getenv("GTASA_PORT_RADARRECT"));
+    const char *mod = PortModLoaderFile("models\\hud.txd");
+    radarTxd = mod ? std::string(mod) : ResolvePath("models\\hud.txd");
+    std::string bytes;
+    if (FILE *file = fopen(radarTxd.c_str(), "rb")) {
+        char buffer[16384];
+        size_t got;
+        while (bytes.size() < (8u << 20) && (got = fread(buffer, 1, sizeof(buffer), file)) > 0)
+            bytes.append(buffer, got);
+        fclose(file);
+        radarTxdSize = (long)bytes.size();
+    }
+    radarDisc = radar_shape::ClassifyTxd((const unsigned char *)bytes.data(), bytes.size());
+    radarAsi = access(ResolvePath("radarrect.asi").c_str(), F_OK) == 0 ||
+               access(ResolvePath("scripts/radarrect.asi").c_str(), F_OK) == 0;
+    radarShape = radar_shape::Resolve(radarConfig, radarDisc, radarAsi);
+}
+}  // namespace
+
+bool PortRadarRectEnabled()
+{
+    ResolveRadarShape();
+    return radarShape.shape == radar_shape::SHAPE_SQUARE;
+}
+
+int PortRadarBorderKind()
+{
+    ResolveRadarShape();
+    return (int)radarShape.border;
+}
+
+bool PortRadarOnRadar(float x, float y)
+{
+    ResolveRadarShape();
+    return radar_shape::OnRadar(x, y, radarShape.shape);
+}
+
+void PortRadarShapeNote(int width, int height)
+{
+    static bool noted;
+    if (noted)
+        return;
+    noted = true;
+    ResolveRadarShape();
+    const char *install = getenv("GTASA_PORT_INSTALL_ID");
+    fprintf(stderr,
+            "[radar] installation %s; configured %s; hud.txd %s (%ld bytes): radardisc %s; radarrect.asi %s; "
+            "resolved %s (%s); mask %s; border %s; scale %.2f; screen %dx%d\n",
+            install && *install ? install : "-", radar_shape::ConfigName(radarConfig),
+            radarTxd.empty() ? "-" : radarTxd.c_str(), radarTxdSize, radar_shape::DiscName(radarDisc),
+            radarAsi ? "there" : "not there", radar_shape::ShapeName(radarShape.shape),
+            radar_shape::ReasonText(radarShape.reason), radar_shape::ShapeName(radarShape.shape),
+            radar_shape::BorderName(radarShape.border), PortRadarScale(), width, height);
+    // the launcher's and the HUD editor's preview of OTOMATIS (RadarShapeSetting.parseCache): this installation's
+    // answer, rewritten each start (a changed hud.txd or choice shows at the next one)
+    mkdir(ResolvePath("user").c_str(), 0755);
+    std::string note = ResolvePath("user/radar_shape.txt");
+    if (FILE *file = fopen(note.c_str(), "wb")) {
+        fprintf(file, "configured=%s\nresolved=%s\ndisc=%s\nborder=%s\nasi=%d\nreason=%s\n",
+                radar_shape::ConfigName(radarConfig), radar_shape::ShapeName(radarShape.shape),
+                radar_shape::DiscName(radarDisc), radar_shape::BorderName(radarShape.border), radarAsi ? 1 : 0,
+                radar_shape::ReasonLabel(radarShape.reason));
+        fclose(file);
+    }
+}
 bool PortDriverViewEnabled() { return Switch(&driverView, "GTASA_PORT_DRIVERVIEW"); }
 bool PortWidescreenEnabled()
 {
@@ -228,6 +315,19 @@ float PortHudMultY(float width, float height)
     return height / 448.0f;
 }
 
+// v1.0.4 (v54): the sniper scope's layout with the HUD's own multipliers whether or not the HUD is being drawn
+// (sniper_scope.h): Main.cpp's borders are drawn before PortHudBegin, the scope inside it
+void PortSniperScopeLayout(float width, float height, float size, PortSniperScope *out)
+{
+    float multX = width / 640.0f, multY = height / 448.0f;
+    if (PortWidescreenEnabled() && height > 0.0f)
+    {
+        multX = gtaind::WsHudMultX(Config(), height);
+        multY = gtaind::WsHudMultY(Config(), height);
+    }
+    PortSniperScopeCompute(width, height, multX, multY, size, out);
+}
+
 void PortHudBegin() { hudDepth++; }
 
 void PortHudEnd()
@@ -248,11 +348,14 @@ void PortHudResume(int depth) { hudDepth = depth; }
 float PortRadarWidth(float screenHeight, float width, float height)
 {
     if (HudScaled() && screenHeight > 0.0f)
-        return gtaind::WsRadarWidthUnits(Config(), screenHeight, height);
+        return gtaind::PortRadarWidthUnits(Config(), screenHeight, height);  // v1.1.0 (56) P08: circular
     return width;
 }
 
-float PortAspectRatio(float width, float height) { return gtaind::WsAspect(Config(), width, height); }
+float PortAspectRatio(float width, float height)
+{
+    return display_tuning::ProjectionAspect(gtaind::WsAspect(Config(), width, height), display_tuning::WorldWidth());
+}
 
 float PortWidescreenFov(float fov, float aspect, bool cutscene, float kmh)
 {

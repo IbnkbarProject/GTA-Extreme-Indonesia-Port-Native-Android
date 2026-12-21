@@ -1,0 +1,10 @@
+[
+  {"id":"M58-cameras-low","kind":"cpp","suite":"shadow_modes","covers":"REG-291",
+   "file":"port/linux/platform/shadow_policy.h","find":"return quality == 2;","replace":"return quality >= 1;"},
+  {"id":"M58-parked","kind":"cpp","suite":"shadow_modes","covers":"REG-290",
+   "file":"port/linux/platform/shadow_policy.h","find":"return quality == 1 ||","replace":"return false ||"},
+  {"id":"M58-detached","kind":"cpp","suite":"shadow_modes","covers":"REG-290",
+   "file":"port/linux/platform/shadow_policy.h","find":"0.10f + 0.16f * h","replace":"0.50f + 0.40f * h"},
+  {"id":"M58-queue","kind":"cppsrc","suite":"shadow_modes","covers":"REG-291",
+   "file":"src/Game/Core/Main.cpp","find":"if (PortBeginShadowFrame())","replace":"if (false)"}
+]

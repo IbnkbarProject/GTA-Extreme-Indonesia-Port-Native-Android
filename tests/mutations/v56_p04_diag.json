@@ -1,0 +1,245 @@
+[
+ {
+  "id": "M56-P04-near-trailing",
+  "covers": "REG-237",
+  "kind": "cpp",
+  "suite": "cleo_discovery",
+  "file": "port/linux/platform/cleo_discovery.h",
+  "find": "        return \"spaces or dots after the extension\";",
+  "replace": "        return NULL;"
+ },
+ {
+  "id": "M56-P04-near-suffix",
+  "covers": "REG-237",
+  "kind": "cpp",
+  "suite": "cleo_discovery",
+  "file": "port/linux/platform/cleo_discovery.h",
+  "find": "        if (c == '.' || c == '_' || c == '~' || c == '-' || c == ' ' || c == '(')",
+  "replace": "        if (c == '.')"
+ },
+ {
+  "id": "M56-P04-archive-off",
+  "covers": "REG-237",
+  "kind": "cpp",
+  "suite": "cleo_discovery",
+  "file": "port/linux/platform/cleo_discovery.h",
+  "find": "    return EndsWith(n, \".zip\") || EndsWith(n, \".rar\") || EndsWith(n, \".7z\");",
+  "replace": "    return EndsWith(n, \".zip\");"
+ },
+ {
+  "id": "M56-P04-list-unbounded",
+  "covers": "REG-238",
+  "kind": "cpp",
+  "suite": "cleo_discovery",
+  "file": "port/linux/platform/cleo_discovery.h",
+  "find": "        if (counts_[kind]++ < kMaxListed)",
+  "replace": "        if (++counts_[kind])"
+ },
+ {
+  "id": "M56-P04-dup-counted",
+  "covers": "REG-238",
+  "kind": "cpp",
+  "suite": "cleo_discovery",
+  "file": "port/linux/platform/cleo_discovery.h",
+  "find": "            if (i != DUPLICATE)\n                n += counts_[i];",
+  "replace": "            n += counts_[i];"
+ },
+ {
+  "id": "M56-P04-summary-gone",
+  "covers": "REG-238",
+  "kind": "cpp",
+  "suite": "cleo_discovery",
+  "file": "port/linux/platform/cleo_discovery.h",
+  "find": "        out.push_back(buf);\n        return out;",
+  "replace": "        return out;"
+ },
+ {
+  "id": "M56-P04-deep-silent",
+  "covers": "REG-239",
+  "kind": "cpp",
+  "suite": "cleo_discovery",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "        gDiscovery.Note(cleo_discovery::TOO_DEEP, folder, \"folders nested deeper than 8 are not scanned\");\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P04-pack-silent",
+  "covers": "REG-239",
+  "kind": "cpp",
+  "suite": "cleo_discovery",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "                gDiscovery.Note(cleo_discovery::DISABLED_PACK, path, \"modloader.ini switches this pack off\");\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P04-root-unscanned",
+  "covers": "REG-239",
+  "kind": "cpp",
+  "suite": "cleo_discovery",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "    ScanGameRoot();\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P04-ended-unnoted",
+  "covers": "REG-239",
+  "kind": "cpp",
+  "suite": "cleo_discovery",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "        PortRuntimeNote(\"cleo\", ctx.thread->path, \"ended\", \"0A93\");  // v1.1.0 (56) P04: started, then ended itself\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P04-site-off",
+  "covers": "REG-241",
+  "kind": "cpp",
+  "suite": "cheat_menu_replay",
+  "file": "port/linux/platform/key_state.h",
+  "find": "            return !tapOnly || hit->frame == frame_;  // the same press: a tap is this site's in its first frame only",
+  "replace": "            return true;"
+ },
+ {
+  "id": "M56-P04-site-same-frame",
+  "covers": "REG-242",
+  "kind": "cpp",
+  "suite": "cheat_menu_replay",
+  "file": "port/linux/platform/key_state.h",
+  "find": "            return !tapOnly || hit->frame == frame_;  // the same press: a tap is this site's in its first frame only",
+  "replace": "            return !tapOnly;"
+ },
+ {
+  "id": "M56-P04-tap-holds-everything",
+  "covers": "REG-241",
+  "kind": "cpp",
+  "suite": "cheat_menu_replay",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        if (physical_[vk] || pulse_[vk].frames > 0)\n            return false;",
+  "replace": "        if (pulse_[vk].frames > 0)\n            return false;"
+ },
+ {
+  "id": "M56-P04-touch-grace-off",
+  "covers": "REG-241",
+  "kind": "cpp",
+  "suite": "cheat_menu_replay",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        return (held_[vk] & ~kTouchOwners) == 0 && nowMs >= pressMs_[vk] && nowMs - pressMs_[vk] <= kTouchTapMs;",
+  "replace": "        return false;"
+ },
+ {
+  "id": "M56-P04-gamepad-is-touch",
+  "covers": "REG-241",
+  "kind": "cpp",
+  "suite": "cheat_menu_replay",
+  "file": "port/linux/platform/key_state.h",
+  "find": "const unsigned kTouchOwners = (1u << 0) | (1u << 1) | (1u << 4);",
+  "replace": "const unsigned kTouchOwners = (1u << 0) | (1u << 1) | (1u << 3) | (1u << 4);"
+ },
+ {
+  "id": "M56-P04-sides-ignored",
+  "covers": "REG-242",
+  "kind": "cpp",
+  "suite": "cheat_menu_replay",
+  "file": "port/linux/platform/key_state.h",
+  "find": "            keys[2] = keys[1] + 1;  // VK_RSHIFT, VK_RCONTROL, VK_RMENU follow their left keys\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P04-sites-not-forgotten",
+  "covers": "REG-242",
+  "kind": "cpp",
+  "suite": "cheat_menu_replay",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        memset(sites_[slot], 0, sizeof(sites_[slot]));\n        nextSite_[slot] = 0;\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P04-site-ignored-in-cleo",
+  "covers": "REG-221",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "PortCleoIsVirtualKeyDownAt((int)(ctx.thread - gThreads), vk, site) != 0",
+  "replace": "PortCleoIsVirtualKeyDownFor((int)(ctx.thread - gThreads), vk) != 0"
+ },
+ {
+  "id": "M56-P04-trace-unbounded-second",
+  "covers": "REG-243",
+  "kind": "cpp",
+  "suite": "input_trace",
+  "file": "port/linux/platform/input_trace.h",
+  "find": "        if (inSecond_ >= kPerSecond)\n            return 0;",
+  "replace": ""
+ },
+ {
+  "id": "M56-P04-trace-unbounded-session",
+  "covers": "REG-243",
+  "kind": "cpp",
+  "suite": "input_trace",
+  "file": "port/linux/platform/input_trace.h",
+  "find": "        if (++lines_ >= kSessionLines)",
+  "replace": "        if (++lines_ >= kSessionLines * 100)"
+ },
+ {
+  "id": "M56-P04-trace-on-default",
+  "covers": "REG-243",
+  "kind": "cpp",
+  "suite": "input_trace",
+  "file": "port/linux/platform/input_trace.h",
+  "find": "    Trace() { Configure(false); }",
+  "replace": "    Trace() { Configure(true); }"
+ },
+ {
+  "id": "M56-P04-text-named",
+  "covers": "REG-244",
+  "kind": "cpp",
+  "suite": "input_trace",
+  "file": "port/linux/platform/input_trace.h",
+  "find": "    if (IsTextKey(vk))\n        return \"a text key\";",
+  "replace": ""
+ },
+ {
+  "id": "M56-P04-letters-not-text",
+  "covers": "REG-244",
+  "kind": "cpp",
+  "suite": "input_trace",
+  "file": "port/linux/platform/input_trace.h",
+  "find": "(vk >= 0x41 && vk <= 0x5A) || ",
+  "replace": ""
+ },
+ {
+  "id": "M56-P04-clock-tick-logged",
+  "covers": "REG-244",
+  "kind": "cpp",
+  "suite": "input_trace",
+  "file": "port/linux/platform/input_trace.h",
+  "find": "    return moved == 0 || moved == 1 ? -1 : moved;",
+  "replace": "    return moved == 0 ? -1 : moved;"
+ },
+ {
+  "id": "M56-P04-answer-every-read",
+  "covers": "REG-244",
+  "kind": "cpp",
+  "suite": "input_trace",
+  "file": "port/linux/platform/input_trace.h",
+  "find": "        return first ? answer : before != answer;",
+  "replace": "        return true;"
+ },
+ {
+  "id": "M56-P04-physical-traced",
+  "covers": "REG-245",
+  "kind": "cpp",
+  "suite": "input_trace",
+  "file": "port/linux/platform/cleo_input.cpp",
+  "find": "    Locked lock;\n    gKeys.SetPhysical(vk, down != 0, now);\n}\n\nextern \"C\" void PortCleoMouseButton",
+  "replace": "    Locked lock;\n    gKeys.SetPhysical(vk, down != 0, now);\n    if (TraceOn())\n        TraceLine(now, \"physical %d\", vk);\n}\n\nextern \"C\" void PortCleoMouseButton"
+ },
+ {
+  "id": "M56-P04-trace-locks-when-off",
+  "covers": "REG-245",
+  "kind": "cpp",
+  "suite": "input_trace",
+  "file": "port/linux/platform/cleo_input.cpp",
+  "find": "    if (state >= 0)\n        return state;\n",
+  "replace": ""
+ }
+]

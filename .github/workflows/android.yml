@@ -2,6 +2,15 @@ name: Android port
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main, android-*]
+    paths:
+      - 'port/android/**'
+      - 'port/linux/**'
+      - 'src/**'
+      - 'thirdparty/**'
+      - 'tools/**'
+      - '.github/workflows/android.yml'
 
 permissions:
   contents: read

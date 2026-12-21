@@ -179,6 +179,18 @@ void CRenderer::ConstructRenderList()
 
     ms_lowLodDistScale = CTimeCycle::GetLODMultiplier() * ms_lowLodDistScale;
 
+#if defined(PLATFORM_LINUX)
+    // v1.1.0 (56) P05: in the sky the visible entities near the camera, and near where the vehicle heads, still get
+    // their models, bounded (aerial_policy.h); m_vecMoveSpeed is a 50 Hz step, so * 50 for m/s
+    {
+        CVehicle *pSkyVehicle = FindPlayerVehicle(-1, true);
+        CVector skySpeed = pSkyVehicle ? pSkyVehicle->GetMoveSpeed() * 50.0f : CVector(0.0f, 0.0f, 0.0f);
+        const CVector &skyCamera = TheCamera.GetPosition();
+        PortAerialFrame(ms_bInTheSky, skyCamera.x, skyCamera.y, skySpeed.x, skySpeed.y, CStreaming::PortMemoryUsed(),
+                        (long long)CStreaming::ms_memoryAvailable);
+    }
+
+#endif
     CMirrors::BeforeConstructRenderList();
 
     COcclusion::ProcessBeforeRendering();
@@ -1253,7 +1265,22 @@ void CRenderer::ScanSectorList(Int32 BlockX, Int32 BlockY)
                 switch (visState)
                 {
                 case ENTITY_STREAM_MODEL:
+#if defined(PLATFORM_LINUX)
+                    // v1.1.0 (56) P05: in the sky PC requests nothing; aerial_policy.h requests the near ones, bounded,
+                    // without raising the loading priority (it would hold CStreaming::Update's LOD requests back)
+                    if (!CStreaming::IsStreamingDisabled() && pEntity->GetIsOnScreen() && ms_bInTheSky &&
+                        PortAerialActive())
+                    {
+                        if (PortAerialMayRequest(pEntity->GetPosition().x, pEntity->GetPosition().y,
+                                                 CStreaming::HasModelLoaded(pEntity->GetModelIndex())))
+                            CStreaming::RequestModel(pEntity->GetModelIndex(), 0);
+                        break;
+                    }
+                    // not long enough in the sky for the policy (aerial_policy.h kEnterMs): as on the ground
+                    if (!CStreaming::IsStreamingDisabled() && pEntity->GetIsOnScreen())
+#else
                     if (!CStreaming::IsStreamingDisabled() && pEntity->GetIsOnScreen() && !ms_bInTheSky)
+#endif
                     {
                         bool bPriorityEntity = false;
                         if (CStreaming::HasModelLoaded(pEntity->GetModelIndex()))

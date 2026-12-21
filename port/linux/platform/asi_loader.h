@@ -26,6 +26,13 @@
 //
 // The game's own symbols are visible to it, as a Windows ASI plugin sees the
 // game's exports.
+//
+// v1.1.0 (55) P11: a plugin may also export GtaIndPluginGetApiVersion and
+// GtaIndPluginInit (pc_plugin_api.h, EXPERIMENTAL): the versioned API table
+// (HUD text, frame rate, settings, frame/pause callbacks, no memory pointers).
+// Both are optional; a plugin with InitializeASI alone loads as before. The
+// APK's own PoC plugin (libgtaind_poc.so) is loaded only when the launcher's
+// switch is on, never in Safe Mode. docs/ASI_COMPATIBILITY.md.
 #pragma once
 
 // Scans and loads the plugins. Called once, after PortSelectDataDirectory and

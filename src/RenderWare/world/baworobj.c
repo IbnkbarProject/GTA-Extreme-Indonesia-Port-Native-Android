@@ -748,12 +748,22 @@ static RwStream *writeGeometryMesh(RwStream *stream, RwInt32 binaryLength, const
     return _rpMeshWrite(geometry->mesh, geometry, stream, &geometry->matList);
 }
 
+#if defined(PLATFORM_LINUX)
+/* v1.0.4 (v54): bamesh.c's _rpMeshRead with the BinMesh's numbers checked against its chunk, the material list and
+   the vertices (rw_stream_validate.h) */
+RpMeshHeader *_rpMeshReadChecked(RwStream *stream, const void *object, const RpMaterialList *matList,
+                                 RwInt32 binaryLength, RwInt32 numVertices);
+#endif
 static RwStream *readGeometryMesh(RwStream *stream, RwInt32 binaryLength, void *object, RwInt32 offsetInObject,
                                   RwInt32 sizeInObject)
 {
     RpGeometry *geometry = (RpGeometry *)object;
 
+#if defined(PLATFORM_LINUX)
+    geometry->mesh = _rpMeshReadChecked(stream, geometry, &geometry->matList, binaryLength, geometry->numVertices);
+#else
     geometry->mesh = _rpMeshRead(stream, geometry, &geometry->matList);
+#endif
     if (!geometry->mesh)
     {
         return NULL;
@@ -840,7 +850,11 @@ static RwStream *readSectorMesh(RwStream *stream, RwInt32 binaryLength, void *ob
     RpWorldSector *sector = (RpWorldSector *)object;
     const RpWorld *world = RpWorldSectorGetWorld(sector);
 
+#if defined(PLATFORM_LINUX)
+    sector->mesh = _rpMeshReadChecked(stream, world, &world->matList, binaryLength, sector->numVertices);
+#else
     sector->mesh = _rpMeshRead(stream, world, &world->matList);
+#endif
     if (!sector->mesh)
     {
         return NULL;

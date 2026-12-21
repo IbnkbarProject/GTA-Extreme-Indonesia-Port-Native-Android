@@ -8,6 +8,7 @@
 #include "../../../OSWrapper/OS_BASE/OS/OSSemaphore.h"
 #include "../../../OSWrapper/OS_BASE/OS/OSThread.h"
 #include "../../../../platform/port_log.h"
+#include "../../../../platform/render_lifecycle.h"
 
 // defined in OS_AND/ANDMain.cpp
 extern "C" int IsAndroidPaused;
@@ -20,7 +21,54 @@ extern "C" int skipFrame;
 // the window on this thread, and whether that window has a surface again
 bool PortWindowGLContextCurrent();
 bool PortWindowGLSurfaceReady();
+unsigned PortWindowGLContextGeneration(void);
 #endif
+// v1.0.4 (v54): the window layer (platform/window_sdl2.cpp): a failed swap's reason since the last call (0: none,
+// render_lifecycle.h's PortRqReason), and the controlled quit when the queue failed
+extern "C" int PortWindowTakeSwapFailure(void);
+extern "C" void PortWindowRequestQuit(const char *why);
+
+// v1.0.4 (v54): the queue thread's lifecycle (render_lifecycle.h); the state is mirrored for the hang watchdog and the
+// pause handshake, rqFailed for Flush and Finish
+static PortRqLifecycle rqLife;
+static int rqLifecycleState;
+static int rqThreadAlive;
+unsigned rqPauseRequestGen;
+unsigned rqPauseAckGen;
+unsigned rqSurfaceGen;
+static unsigned rqFlushGen;
+static unsigned rqFinishGen;
+int rqFailed;
+
+extern "C" int PortRenderLifecycleState(void)
+{
+    return __atomic_load_n(&rqLifecycleState, __ATOMIC_SEQ_CST);
+}
+
+extern "C" int PortRenderQueueThreadAlive(void)
+{
+    return __atomic_load_n(&rqThreadAlive, __ATOMIC_SEQ_CST);
+}
+
+extern "C" unsigned PortRenderQueueRequestPauseGen(void)
+{
+    return __atomic_add_fetch(&rqPauseRequestGen, 1u, __ATOMIC_SEQ_CST);
+}
+
+extern "C" unsigned PortRenderQueuePauseAckGen(void)
+{
+    return __atomic_load_n(&rqPauseAckGen, __ATOMIC_SEQ_CST);
+}
+
+extern "C" unsigned PortRenderQueueNextSurfaceGen(void)
+{
+    return __atomic_add_fetch(&rqSurfaceGen, 1u, __ATOMIC_SEQ_CST);
+}
+
+extern "C" unsigned PortRenderQueueSurfaceGen(void)
+{
+    return __atomic_load_n(&rqSurfaceGen, __ATOMIC_SEQ_CST);
+}
 
 // PC: the commands are the selected backend's (RQBackend.h, #4685), but for rqFree and rqCopy, this file's
 void RQ_Command_rqFree(char *&qData);
@@ -214,32 +262,79 @@ void RenderQueue::Reset()
         OS_MutexRelease(commandMutex);
 }
 
-// Phase 7I: drains what the main thread has published, a batch at a time, with no lock: the acquire load of
-// mainPointer makes every command written before ApplyQueued's store visible here; renderPointer is stored once per
-// batch (GraphicsThreadHasWork compares the two before the thread sleeps). Android's took the mutex twice per command
-bool RenderQueue::Process()
+// EOL 74 P01: unambiguous drain status returning whether all published commands drained, no work existed,
+// or processing yielded for pause / aborted for shutdown without dropping or duplicating queued commands.
+int RenderQueue::ProcessEx()
 {
-    bool ret = false;
-    char *cur = renderPointer;
+    if (__atomic_load_n(&rqFailed, __ATOMIC_ACQUIRE))
+        return PORT_RQ_PROC_FAILED;
+    bool ranAny = false;
+    char *cur = __atomic_load_n(&renderPointer, __ATOMIC_RELAXED);
     while (true)
     {
+        if (__atomic_load_n(&KillGraphicsThread, __ATOMIC_ACQUIRE))
+        {
+            __atomic_store_n(&renderPointer, cur, __ATOMIC_RELEASE);
+            return PORT_RQ_PROC_ABORTED_KILL;
+        }
+        if (__atomic_load_n(&IsAndroidPaused, __ATOMIC_ACQUIRE) != 0)
+        {
+            __atomic_store_n(&renderPointer, cur, __ATOMIC_RELEASE);
+            return PORT_RQ_PROC_YIELDED_PAUSE;
+        }
         char *limit = __atomic_load_n(&mainPointer, __ATOMIC_ACQUIRE);
         if (cur >= limit)
             break;
+        unsigned batchCmds = 0;
         while (cur < limit)
+        {
             cur = ProcessCommand(cur);
+            ranAny = true;
+            if ((++batchCmds & 63u) == 0u)
+            {
+                if (__atomic_load_n(&KillGraphicsThread, __ATOMIC_ACQUIRE))
+                {
+                    __atomic_store_n(&renderPointer, cur, __ATOMIC_RELEASE);
+                    return PORT_RQ_PROC_ABORTED_KILL;
+                }
+                if (__atomic_load_n(&IsAndroidPaused, __ATOMIC_ACQUIRE) != 0)
+                {
+                    __atomic_store_n(&renderPointer, cur, __ATOMIC_RELEASE);
+                    return PORT_RQ_PROC_YIELDED_PAUSE;
+                }
+            }
+        }
         __atomic_store_n(&renderPointer, cur, __ATOMIC_RELEASE);
-        ret = true;
     }
-    return ret;
+    return ranAny ? PORT_RQ_PROC_DRAINED : PORT_RQ_PROC_NO_WORK;
 }
 
-void RenderQueue::Flush()
+bool RenderQueue::Process()
+{
+    int st = ProcessEx();
+    return st == PORT_RQ_PROC_DRAINED || st == PORT_RQ_PROC_YIELDED_PAUSE;
+}
+
+// v1.0.4 (v54): the queue failed: what the main thread queued is dropped (never run, never reported done)
+void RenderQueue::DiscardFailed()
+{
+    RQIndexBuffer::SetSafe();
+    RQVertexBuffer::SetSafe();
+    Reset();
+}
+
+int RenderQueue::Flush()
 {
     if (multiThread)
     {
+        if (__atomic_load_n(&rqFailed, __ATOMIC_SEQ_CST))
+        {
+            DiscardFailed();
+            return RQ_FAILED;
+        }
         unsigned long long start = rateTrace ? RQ_Nanoseconds() : 0;
         gPortQueueFlushes++;  // the main thread's only
+        __atomic_add_fetch(&rqFlushGen, 1u, __ATOMIC_SEQ_CST);
         // PC: seen by the queue's thread before it sleeps, or it's woken (#4654)
         __atomic_store_n(&flushQueue, true, __ATOMIC_SEQ_CST);
         PortRenderQueueWake();
@@ -252,16 +347,29 @@ void RenderQueue::Flush()
             portRateQueueFlushes++;
             portRateQueueWait += waited;
         }
+        // the queue's thread sets rqFailed before it posts a failed flush
+        if (__atomic_load_n(&rqFailed, __ATOMIC_SEQ_CST))
+        {
+            DiscardFailed();
+            return RQ_FAILED;
+        }
     }
     else
         Reset();
+    return RQ_DONE;
 }
 
-void RenderQueue::Finish()
+int RenderQueue::Finish()
 {
     if (multiThread)
     {
+        if (__atomic_load_n(&rqFailed, __ATOMIC_SEQ_CST))
+        {
+            DiscardFailed();
+            return RQ_FAILED;
+        }
         unsigned long long start = rateTrace ? RQ_Nanoseconds() : 0;
+        __atomic_add_fetch(&rqFinishGen, 1u, __ATOMIC_SEQ_CST);
         // PC: seen by the queue's thread before it sleeps, or it's woken (#4654)
         __atomic_store_n(&finishQueue, true, __ATOMIC_SEQ_CST);
         PortRenderQueueWake();
@@ -274,7 +382,13 @@ void RenderQueue::Finish()
             portRateQueueFinishes++;
             portRateQueueWait += waited;
         }
+        if (__atomic_load_n(&rqFailed, __ATOMIC_SEQ_CST))
+        {
+            DiscardFailed();
+            return RQ_FAILED;
+        }
     }
+    return RQ_DONE;
 }
 
 // PC: what wakes the queue's thread (rwmbr_os.cpp's PortRenderQueueSleep, #4654): commands, a flush, a finish or the
@@ -289,75 +403,284 @@ static bool GraphicsThreadHasWork()
                __atomic_load_n(&renderQueue->mainPointer, __ATOMIC_SEQ_CST);
 }
 
+// EOL 73 P04: predicate while parked in PORT_RQ_PAUSED so resume, a new pause generation, or kill wakes immediately.
+static bool GraphicsThreadParkedHasWork()
+{
+    unsigned reqGen = __atomic_load_n(&rqPauseRequestGen, __ATOMIC_SEQ_CST);
+    unsigned ackGen = __atomic_load_n(&rqPauseAckGen, __ATOMIC_SEQ_CST);
+    return !__atomic_load_n(&IsAndroidPaused, __ATOMIC_SEQ_CST) ||
+           __atomic_load_n(&KillGraphicsThread, __ATOMIC_SEQ_CST) ||
+           (int)(reqGen - ackGen) > 0;
+}
+
+static unsigned RQ_Milliseconds()
+{
+    return (unsigned)(RQ_Nanoseconds() / 1000000ull);
+}
+
+// v1.0.4 (v54): the lifecycle's state for the others (the hang watchdog, the pause's handshake), and its changes logged
+static void PublishLifecycle(int before)
+{
+    __atomic_store_n(&rqLifecycleState, rqLife.state, __ATOMIC_SEQ_CST);
+    if (before == rqLife.state)
+        return;
+    if (rqLife.state == PORT_RQ_REBINDING && before == PORT_RQ_RUNNING)
+        PortLogf("[rq] ", "lost the window (%s, surfaceGen=%u): no frame is drawn until the context and the surface are back",
+                 PortRqReasonName(rqLife.reason), PortRenderQueueSurfaceGen());
+    else if (rqLife.state == PORT_RQ_RUNNING && before == PORT_RQ_REBINDING)
+        PortLogf("[rq] ", "context and surface back after %u attempts (rebind %u, surfaceGen=%u)",
+                 rqLife.attempts, rqLife.rebinds, PortRenderQueueSurfaceGen());
+}
+
+// v1.0.4 (v54): once, when the queue fails: the reason, then every waiter of a flush or a finish is woken with rqFailed
+// set (it gets RQ_FAILED and drops the queue), and the game is asked to quit
+static void FailQueue()
+{
+    static bool said;
+    if (!said)
+    {
+        said = true;
+        bool context = false, surface = false;
+#if defined(__ANDROID__)
+        context = PortWindowGLContextCurrent();
+        surface = PortWindowGLSurfaceReady();
+#endif
+        PortLogf("[rq] ", "the render queue failed (%s; context %s, surface %s, %u bind attempts): nothing more is "
+                 "drawn, the game quits", PortRqReasonName(rqLife.reason), context ? "bound" : "not bound",
+                 surface ? "ready" : "not ready", rqLife.attempts);
+        __atomic_store_n(&rqFailed, 1, __ATOMIC_SEQ_CST);
+        PortWindowRequestQuit("the render queue could not get its window back");
+    }
+    if (__atomic_load_n(&renderQueue->flushQueue, __ATOMIC_SEQ_CST))
+    {
+        __atomic_store_n(&renderQueue->flushQueue, false, __ATOMIC_SEQ_CST);
+        OS_SemaphorePost(GraphicsFlushSemaphore);
+    }
+    if (__atomic_load_n(&renderQueue->finishQueue, __ATOMIC_SEQ_CST))
+    {
+        __atomic_store_n(&renderQueue->finishQueue, false, __ATOMIC_SEQ_CST);
+        OS_SemaphorePost(GraphicsFinishSemaphore);
+    }
+}
+
+// v1.0.4 (v54): the loop is render_lifecycle.h's: every turn reads the pause and the kill atomically (v53 read them
+// plainly, which the compiler may keep in a register), parks for a pause after letting go of the context, rebinds on
+// the way back with a growing wait and draws nothing until the context and the surface are both there (v53 gave up
+// after 1500 tries and drew into the dead surface), and fails in a controlled way after 20 s of foreground time
+static PortRqProcessStatus RqDrainFn() { return (PortRqProcessStatus)renderQueue->ProcessEx(); }
+static bool RqAtLimitFn()
+{
+    return __atomic_load_n(&renderQueue->renderPointer, __ATOMIC_ACQUIRE) >=
+           __atomic_load_n(&renderQueue->mainPointer, __ATOMIC_ACQUIRE);
+}
+static bool RqIsPausedFn() { return __atomic_load_n(&IsAndroidPaused, __ATOMIC_SEQ_CST) != 0; }
+static bool RqIsKillFn() { return __atomic_load_n(&KillGraphicsThread, __ATOMIC_SEQ_CST); }
+static bool RqIsFailedFn() { return __atomic_load_n(&rqFailed, __ATOMIC_SEQ_CST) != 0; }
+static void RqSetSafeFn()
+{
+    RQIndexBuffer::SetSafe();
+    RQVertexBuffer::SetSafe();
+}
+static void RqResetFn() { renderQueue->Reset(); }
+static void RqClearFlushFn() { __atomic_store_n(&renderQueue->flushQueue, false, __ATOMIC_SEQ_CST); }
+static void RqPostFlushFn() { OS_SemaphorePost(GraphicsFlushSemaphore); }
+static void RqClearFinishFn() { __atomic_store_n(&renderQueue->finishQueue, false, __ATOMIC_SEQ_CST); }
+static void RqPostFinishFn() { OS_SemaphorePost(GraphicsFinishSemaphore); }
+
 unsigned int GraphicsThread(void *data)
 {
     OS_ThreadMakeCurrent();
     OS_ThreadSetValue(renderQueue);
-    while (!KillGraphicsThread)
-    {
-        if (IsAndroidPaused)
-        {
-            // Android destroys the window's surface while the activity is away, and
-            // a context still current on it stays bound to the dead surface: every
-            // frame after the return would go nowhere (a black screen). Let go of
-            // the context here, before the surface goes, and take the new surface
-            // on the way back.
-            OS_ThreadUnmakeCurrent();
-            __atomic_store_n(&AndroidPausedAck, 1, __ATOMIC_SEQ_CST);
-            while (IsAndroidPaused)
-                OS_ThreadSleep(10000);
+    rqLife.Init();
+    __atomic_store_n(&rqThreadAlive, 1, __ATOMIC_SEQ_CST);
+    PublishLifecycle(PORT_RQ_RUNNING);
+    unsigned nextSurfaceCheck = RQ_Milliseconds() + PORT_RQ_SURFACE_CHECK_MS;
 #if defined(__ANDROID__)
-            // The surface is recreated after the activity resumes, and a surfaceless
-            // context can still be made current: bind only when both the context and the
-            // new EGL surface are there, or every frame goes into a dead surface (black).
-            bool ready = false;
-            for (int attempt = 0; attempt < 1500; attempt++)
+    unsigned boundContextGen = PortWindowGLContextGeneration();
+#endif
+    bool deferredFlushLogged = false;
+    bool deferredFinishLogged = false;
+    static int barrierTelemetryLines = 0;
+    for (;;)
+    {
+        unsigned now = RQ_Milliseconds();
+        unsigned seenPauseGen = __atomic_load_n(&rqPauseRequestGen, __ATOMIC_SEQ_CST);
+        bool paused = __atomic_load_n(&IsAndroidPaused, __ATOMIC_SEQ_CST) != 0;
+        bool kill = __atomic_load_n(&KillGraphicsThread, __ATOMIC_SEQ_CST);
+        int before = rqLife.state;
+        PortRqAction action = rqLife.Step(paused, kill, now);
+        if (action == PORT_RQ_EXIT)
+            break;
+        unsigned curAckGen = __atomic_load_n(&rqPauseAckGen, __ATOMIC_SEQ_CST);
+        if (rqLife.state == PORT_RQ_PAUSED && (before != PORT_RQ_PAUSED || (int)(seenPauseGen - curAckGen) > 0))
+        {
+            // Android destroys the window's surface while the activity is away, and a context still current on it
+            // stays bound to the dead surface: let go of it here, before the surface goes (each pause, also one that
+            // came in the middle of a rebind, whose try may have bound it)
+            OS_ThreadUnmakeCurrent();
+            __atomic_store_n(&rqPauseAckGen, seenPauseGen, __ATOMIC_SEQ_CST);
+            __atomic_store_n(&AndroidPausedAck, 1, __ATOMIC_SEQ_CST);
+        }
+        else if (before == PORT_RQ_PAUSED && rqLife.state != PORT_RQ_PAUSED)
+            __atomic_store_n(&AndroidPausedAck, 0, __ATOMIC_SEQ_CST);
+        PublishLifecycle(before);
+
+        if (action == PORT_RQ_PARK)
+        {
+            if (rqLife.state == PORT_RQ_PAUSED)
             {
-                if (__atomic_load_n(&IsAndroidPaused, __ATOMIC_SEQ_CST))
-                    break;
-                // SDL's own restore on the game's thread can have taken the context
-                // while this thread still believes it is current (SDL skips the EGL
-                // call then): let go first, so the bind is really made
-                OS_ThreadUnmakeCurrent();
-                OS_ThreadMakeCurrent();
-                if (PortWindowGLContextCurrent() && PortWindowGLSurfaceReady())
-                {
-                    ready = true;
-                    break;
-                }
-                OS_ThreadSleep(20000);
+                PortRenderQueueSleep(GraphicsThreadParkedHasWork);
+                continue;
             }
-            if (getenv("GTASA_PORT_TRACE"))
-                fprintf(stderr, "android: resume context %s, surface %s\n",
-                        PortWindowGLContextCurrent() ? "bound" : "not bound",
-                        ready ? "ready" : "not ready");
-            // the first frame after the return is drawn but not presented: it can be
-            // a frame the surface before the pause never finished showing
-            skipFrame = 1;
+            if (rqLife.ShouldLog(now))
+                PortLogf("[rq] ", "still waiting for the context and the surface (%s, %u attempts, %u ms of %u, surfaceGen=%u)",
+                         PortRqReasonName(rqLife.reason), rqLife.attempts, now - rqLife.rebindStartMs,
+                         PORT_RQ_REBIND_BUDGET_MS, PortRenderQueueSurfaceGen());
+            OS_ThreadSleep(10000);
+            continue;
+        }
+        if (action == PORT_RQ_TRY_BIND)
+        {
+            before = rqLife.state;
+#if defined(__ANDROID__)
+            // SDL's own restore on the game's thread can have taken the context while this thread still believes it
+            // is current (SDL skips the EGL call then): let go first, so the bind is really made. A surfaceless
+            // context can be made current, so the surface is asked for too
+            OS_ThreadUnmakeCurrent();
+            OS_ThreadMakeCurrent();
+            rqLife.BindResult(PortWindowGLContextCurrent(), PortWindowGLSurfaceReady(), now);
 #else
             OS_ThreadMakeCurrent();
+            rqLife.BindResult(true, true, now);
 #endif
-            __atomic_store_n(&AndroidPausedAck, 0, __ATOMIC_SEQ_CST);
+            if (rqLife.state == PORT_RQ_RUNNING)
+            {
+#if defined(__ANDROID__)
+                const unsigned nowContextGen = PortWindowGLContextGeneration();
+                const bool hasPending = !RqAtLimitFn() ||
+                                        __atomic_load_n(&renderQueue->flushQueue, __ATOMIC_SEQ_CST) ||
+                                        __atomic_load_n(&renderQueue->finishQueue, __ATOMIC_SEQ_CST);
+                if (!PortRqContextCompatibleAfterRebind(boundContextGen, nowContextGen, hasPending))
+                {
+                    rqLife.Lost(PORT_RQ_REASON_EGL_CONTEXT_LOST, now);
+                    PublishLifecycle(before);
+                    continue;
+                }
+                boundContextGen = nowContextGen;
+                // the first frame after the return is drawn but not presented: it can be a frame the surface before
+                // the pause never finished showing
+                skipFrame = 1;
+#endif
+                nextSurfaceCheck = now + PORT_RQ_SURFACE_CHECK_MS;
+                PortWindowTakeSwapFailure();  // a failure of the lost surface's last swap is over
+            }
+            PublishLifecycle(before);
+            continue;
         }
-        bool processed = renderQueue->Process();
-        // Phase 7I: the flags read and cleared atomically (Process no longer takes the mutex that ordered them); the
-        // main thread stored them after publishing its commands, so the Process after each sees them all
+        if (action == PORT_RQ_FAIL)
+        {
+            FailQueue();
+            PublishLifecycle(before);
+            OS_ThreadSleep(10000);
+            continue;
+        }
+
+        const PortRqProcessStatus procStatus = (PortRqProcessStatus)renderQueue->ProcessEx();
+        const bool processed = (procStatus == PORT_RQ_PROC_DRAINED || procStatus == PORT_RQ_PROC_YIELDED_PAUSE);
+        // EOL 74 P01: if a pause or kill arrived while draining commands, immediately handle lifecycle transition
+        // before flushing/presenting so the EGL context detaches prior to Android surface destruction.
+        if (procStatus == PORT_RQ_PROC_YIELDED_PAUSE || procStatus == PORT_RQ_PROC_ABORTED_KILL ||
+            PortRqPauseHandshake::ShouldYieldQueue(RqIsPausedFn(), RqIsKillFn()))
+            continue;
+        // EOL 74 P01: Flush/Finish barriers use the shared completion contract (render_lifecycle.h).
+        // If pause/kill arrives mid-drain, completion is DEFERRED: no SetSafe(), no Reset(), no semaphore post,
+        // and renderPointer stays at the exact next command to resume seamlessly after rebind.
         if (__atomic_load_n(&renderQueue->flushQueue, __ATOMIC_SEQ_CST))
         {
-            renderQueue->Process();
-            RQIndexBuffer::SetSafe();
-            RQVertexBuffer::SetSafe();
-            renderQueue->Reset();
-            __atomic_store_n(&renderQueue->flushQueue, false, __ATOMIC_SEQ_CST);
-            OS_SemaphorePost(GraphicsFlushSemaphore);
+            const PortRqBarrierResult br = PortRqExecuteFlushBarrier(
+                RqDrainFn, RqAtLimitFn, RqIsPausedFn, RqIsKillFn, RqIsFailedFn, RqSetSafeFn, RqResetFn, RqClearFlushFn,
+                RqPostFlushFn);
+            if (br == PORT_RQ_BARRIER_DEFERRED)
+            {
+                if (!deferredFlushLogged && barrierTelemetryLines < 16)
+                {
+                    deferredFlushLogged = true;
+                    barrierTelemetryLines++;
+                    const size_t pendingBytes =
+                        (size_t)(__atomic_load_n(&renderQueue->mainPointer, __ATOMIC_ACQUIRE) -
+                                 __atomic_load_n(&renderQueue->renderPointer, __ATOMIC_ACQUIRE));
+                    PortLogf("[rq-life] ", "deferred flush gen=%u pendingBytes=%u surfaceGen=%u",
+                             __atomic_load_n(&rqFlushGen, __ATOMIC_ACQUIRE), (unsigned)pendingBytes,
+                             PortRenderQueueSurfaceGen());
+                }
+                continue;
+            }
+            if (br == PORT_RQ_BARRIER_ABORTED)
+                continue;
+            if (deferredFlushLogged)
+            {
+                deferredFlushLogged = false;
+                if (barrierTelemetryLines < 16)
+                {
+                    barrierTelemetryLines++;
+                    PortLogf("[rq-life] ", "resumed flush completed gen=%u surfaceGen=%u",
+                             __atomic_load_n(&rqFlushGen, __ATOMIC_ACQUIRE), PortRenderQueueSurfaceGen());
+                }
+            }
         }
         if (__atomic_load_n(&renderQueue->finishQueue, __ATOMIC_SEQ_CST))
         {
-            renderQueue->Process();
-            __atomic_store_n(&renderQueue->finishQueue, false, __ATOMIC_SEQ_CST);
-            OS_SemaphorePost(GraphicsFinishSemaphore);
+            const PortRqBarrierResult br = PortRqExecuteFinishBarrier(
+                RqDrainFn, RqAtLimitFn, RqIsPausedFn, RqIsKillFn, RqIsFailedFn, RqClearFinishFn, RqPostFinishFn);
+            if (br == PORT_RQ_BARRIER_DEFERRED)
+            {
+                if (!deferredFinishLogged && barrierTelemetryLines < 16)
+                {
+                    deferredFinishLogged = true;
+                    barrierTelemetryLines++;
+                    const size_t pendingBytes =
+                        (size_t)(__atomic_load_n(&renderQueue->mainPointer, __ATOMIC_ACQUIRE) -
+                                 __atomic_load_n(&renderQueue->renderPointer, __ATOMIC_ACQUIRE));
+                    PortLogf("[rq-life] ", "deferred finish gen=%u pendingBytes=%u surfaceGen=%u",
+                             __atomic_load_n(&rqFinishGen, __ATOMIC_ACQUIRE), (unsigned)pendingBytes,
+                             PortRenderQueueSurfaceGen());
+                }
+                continue;
+            }
+            if (br == PORT_RQ_BARRIER_ABORTED)
+                continue;
+            if (deferredFinishLogged)
+            {
+                deferredFinishLogged = false;
+                if (barrierTelemetryLines < 16)
+                {
+                    barrierTelemetryLines++;
+                    PortLogf("[rq-life] ", "resumed finish completed gen=%u surfaceGen=%u",
+                             __atomic_load_n(&rqFinishGen, __ATOMIC_ACQUIRE), PortRenderQueueSurfaceGen());
+                }
+            }
         }
-        if (!processed)
+
+        // v1.0.4 (v54): a swap that failed (window_sdl2.cpp's check), and once a second the context and the surface:
+        // either gone sends the queue to REBINDING before the next frame is drawn into nothing
+        before = rqLife.state;
+        now = RQ_Milliseconds();
+        int swapFailure = PortWindowTakeSwapFailure();
+        if (swapFailure)
+            rqLife.Lost(swapFailure, now);
+#if defined(__ANDROID__)
+        else if ((int)(now - nextSurfaceCheck) >= 0)
+        {
+            nextSurfaceCheck = now + PORT_RQ_SURFACE_CHECK_MS;
+            if (!PortWindowGLContextCurrent())
+                rqLife.Lost(PORT_RQ_REASON_NO_CONTEXT, now);
+            else if (!PortWindowGLSurfaceReady())
+                rqLife.Lost(PORT_RQ_REASON_NO_SURFACE, now);
+        }
+#endif
+        PublishLifecycle(before);
+
+        if (!processed && rqLife.state == PORT_RQ_RUNNING)
         {
             unsigned long long start = rateTrace ? RQ_Nanoseconds() : 0;
             // PC: sleeps until there is work (Android's: OS_ThreadSleep(30))
@@ -371,12 +694,31 @@ unsigned int GraphicsThread(void *data)
         if (rateTrace)
             TraceRate();
     }
+    // a kill: a waiter still blocked gets RQ_FAILED, not a flush that never ran
+    if (__atomic_load_n(&renderQueue->flushQueue, __ATOMIC_SEQ_CST) ||
+        __atomic_load_n(&renderQueue->finishQueue, __ATOMIC_SEQ_CST))
+    {
+        __atomic_store_n(&rqFailed, 1, __ATOMIC_SEQ_CST);
+        if (__atomic_exchange_n(&renderQueue->flushQueue, false, __ATOMIC_SEQ_CST))
+            OS_SemaphorePost(GraphicsFlushSemaphore);
+        if (__atomic_exchange_n(&renderQueue->finishQueue, false, __ATOMIC_SEQ_CST))
+            OS_SemaphorePost(GraphicsFinishSemaphore);
+    }
     OS_ThreadUnmakeCurrent();
+    __atomic_store_n(&rqThreadAlive, 0, __ATOMIC_SEQ_CST);
     return 0;
 }
 
 void RenderQueue::Initialize()
 {
+    __atomic_store_n(&rqFailed, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&KillGraphicsThread, false, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&rqThreadAlive, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&rqPauseRequestGen, 0u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&rqPauseAckGen, 0u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&rqSurfaceGen, 0u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&rqFlushGen, 0u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&rqFinishGen, 0u, __ATOMIC_SEQ_CST);
     renderQueue = new RenderQueue();
     rateTrace = getenv("GTASA_PORT_RATE") != NULL;
     if (renderQueue->multiThread)

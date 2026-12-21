@@ -40,8 +40,14 @@ final class UpdateChecker {
     /** MAJOR.MINOR.PATCH, each 0..99999. */
     static final class Version {
         final int major, minor, patch;
+        final int code;
 
         Version(int major, int minor, int patch) {
+            this(major, minor, patch, 0);
+        }
+
+        Version(int major, int minor, int patch, int code) {
+            this.code = code;
             this.major = major;
             this.minor = minor;
             this.patch = patch;
@@ -57,12 +63,26 @@ final class UpdateChecker {
             String s = text.trim();
             if (s.startsWith("v") || s.startsWith("V"))
                 s = s.substring(1);
+            // Final release sorts after the numeric series. Keep the optional Android build code.
+            if (s.equalsIgnoreCase("EOL") || s.matches("(?i)EOL\\+[0-9]{1,10}")) {
+                try {
+                    return new Version(100000, 0, 0, s.length() == 3 ? 0 : Integer.parseInt(s.substring(4)));
+                } catch (NumberFormatException overflow) { return null; }
+            }
             int cut = s.length();
             for (int i = 0; i < s.length(); i++) {
                 char c = s.charAt(i);
                 if (c == '-' || c == '+') {
                     cut = i;
                     break;
+                }
+            }
+            int build = 0;
+            if (cut < s.length() && s.charAt(cut) == '+') {
+                String suffix = s.substring(cut + 1);
+                if (suffix.matches("[0-9]{1,10}")) {
+                    try { build = Integer.parseInt(suffix); }
+                    catch (NumberFormatException ignored) { return null; }
                 }
             }
             s = s.substring(0, cut);
@@ -80,7 +100,7 @@ final class UpdateChecker {
                 }
                 n[i] = Integer.parseInt(p);
             }
-            return new Version(n[0], n[1], n[2]);
+            return new Version(n[0], n[1], n[2], build);
         }
 
         int compareTo(Version other) {
@@ -90,13 +110,18 @@ final class UpdateChecker {
                 return minor < other.minor ? -1 : 1;
             if (patch != other.patch)
                 return patch < other.patch ? -1 : 1;
+            if (code > 0 && other.code > 0 && code != other.code)
+                return code < other.code ? -1 : 1;
             return 0;
         }
 
         @Override
         public String toString() {
-            return major + "." + minor + "." + patch;
+            if (major == 100000) return "EOL" + (code > 0 ? "+" + code : "");
+            return major + "." + minor + "." + patch + (code > 0 ? "+" + code : "");
         }
+
+        String label() { return major == 100000 ? toString() : "v" + toString(); }
     }
 
     /** A release the reply named: its version and its page. */
@@ -224,6 +249,6 @@ final class UpdateChecker {
 
     /** The banner's text. */
     static String bannerText(Release release) {
-        return String.format(Locale.ROOT, "Update v%s tersedia \u2022 Ketuk untuk download", release.version);
+        return String.format(Locale.ROOT, "Update %s tersedia \u2022 Ketuk untuk download", release.version.label());
     }
 }

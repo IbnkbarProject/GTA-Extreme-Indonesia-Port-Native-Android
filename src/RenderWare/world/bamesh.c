@@ -2,6 +2,10 @@
 #include <rpworld.h>
 /* RWERROR: rpdbgerr.h's release one, with the world plugin's ID from this folder's rpplugin.h */
 #include <rpdbgerr.h>
+#if defined(PLATFORM_LINUX)
+/* v1.0.4 (v54): _rpMeshReadChecked's bounds */
+#include "../../../port/linux/platform/rw_stream_validate.h"
+#endif
 
 /* The file's RCS id, which the exe holds with these bytes */
 static const char rcsid[] = "@@(#)$Id: //RenderWare/RW36Active/rwsdk/world/bamesh.c#1 $";
@@ -356,6 +360,130 @@ RpMeshHeader *_rpMeshRead(RwStream *stream, const void *object, const RpMaterial
     return meshHeader;
 }
 
+#if defined(PLATFORM_LINUX)
+/* v1.0.4 (v54): _rpMeshRead with the stream's numbers checked before they are used (rw_stream_validate.h), for
+ * baworobj.c's geometry and sector readers. binaryLength: the BinMesh chunk's; numVertices: the geometry's or the
+ * sector's. PC's form above sized the header from numMeshes in full but kept 16 bits of it, took any material index,
+ * wrote the indices without testing them against the total it had allocated for, and left a header it had started on
+ * allocated when a read failed. Here a header that fails a check is freed and NULL returned: the geometry is not made
+ * (RpGeometryStreamRead destroys it). A valid BinMesh gives the same header, byte for byte, as _rpMeshRead */
+RpMeshHeader *_rpMeshReadChecked(RwStream *stream, const void *object, const RpMaterialList *matList,
+                                 RwInt32 binaryLength, RwInt32 numVertices)
+{
+    binMeshHeader bmh;
+    RpMeshHeader *meshHeader;
+    RwUInt32 size;
+    RwBool hasIndices;
+    RpMesh *mesh;
+    RxVertexIndex *meshIndices;
+    RwUInt32 numMeshes;
+    RwUInt32 sum = 0;
+
+    if (!RwStreamReadInt32(stream, (RwInt32 *)&bmh, sizeof(bmh)))
+        return NULL;
+
+    hasIndices = (RwObjectGetType(object) == rpGEOMETRY &&
+                  !(RpGeometryGetFlags((const RpGeometry *)object) & rpGEOMETRYNATIVE)) ||
+                 (RwObjectGetType(object) == rpWORLD && !(RpWorldGetFlags((const RpWorld *)object) & rpWORLDNATIVE));
+
+    if (binaryLength < 0 ||
+        !PortRwBinMeshFitsChunk(bmh.numMeshes, bmh.totalIndicesInMesh, hasIndices, (RwUInt32)binaryLength))
+    {
+        PortRwStreamReject(PORT_RW_REJECT_MESH_HEADER, (long)bmh.numMeshes, (long)bmh.totalIndicesInMesh,
+                           (long)binaryLength);
+        return NULL;
+    }
+    if (!PortRwMeshAllocSize(sizeof(RpMeshHeader), sizeof(RpMesh), sizeof(RxVertexIndex), bmh.numMeshes,
+                             bmh.totalIndicesInMesh, hasIndices, &size))
+    {
+        PortRwStreamReject(PORT_RW_REJECT_MESH_SIZE, (long)bmh.numMeshes, (long)bmh.totalIndicesInMesh, 0);
+        return NULL;
+    }
+
+    meshHeader = _rpMeshHeaderCreate(size);
+    if (!meshHeader)
+        return NULL;
+
+    mesh = (RpMesh *)(meshHeader + 1);
+    meshIndices = (RxVertexIndex *)(mesh + bmh.numMeshes);
+
+    meshHeader->flags = bmh.flags;
+    meshHeader->numMeshes = (RwUInt16)bmh.numMeshes;
+    meshHeader->serialNum = RPMESHGLOBAL(nextSerialNum);
+    meshHeader->totalIndicesInMesh = bmh.totalIndicesInMesh;
+    meshHeader->firstMeshOffset = 0;
+    RPMESHGLOBAL(nextSerialNum)++;
+
+    numMeshes = meshHeader->numMeshes;
+    while (numMeshes-- > 0)
+    {
+        binMesh bm;
+
+        if (!RwStreamReadInt32(stream, (RwInt32 *)&bm, sizeof(bm)))
+        {
+            _rpMeshHeaderDestroy(meshHeader);
+            return NULL;
+        }
+
+        if (!PortRwMeshEntryOk(bm.matIndex, matList->numMaterials, bm.numIndices, sum, bmh.totalIndicesInMesh))
+        {
+            PortRwStreamReject(PORT_RW_REJECT_MESH_ENTRY, bm.matIndex, (long)bm.numIndices,
+                               (long)matList->numMaterials);
+            _rpMeshHeaderDestroy(meshHeader);
+            return NULL;
+        }
+        sum += bm.numIndices;
+
+        mesh->numIndices = bm.numIndices;
+        mesh->material = _rpMaterialListGetMaterial(matList, bm.matIndex);
+        mesh->indices = meshIndices;
+
+        if (hasIndices)
+        {
+            RwUInt32 remainingIndices = mesh->numIndices;
+
+            while (remainingIndices > 0)
+            {
+                RpIndexBuffer IndexBuffer;
+                RwUInt32 *source = IndexBuffer;
+                RwUInt32 readIndices = remainingIndices < rpINDEXBUFFERLENGTH ? remainingIndices : rpINDEXBUFFERLENGTH;
+                RwUInt32 i;
+
+                if (!RwStreamReadInt32(stream, (RwInt32 *)IndexBuffer, readIndices * sizeof(RwInt32)))
+                {
+                    _rpMeshHeaderDestroy(meshHeader);
+                    return NULL;
+                }
+
+                remainingIndices -= readIndices;
+
+                for (i = 0; i < readIndices; i++)
+                {
+                    if (!PortRwVertexOk(source[i], numVertices))
+                    {
+                        PortRwStreamReject(PORT_RW_REJECT_MESH_VERTEX, (long)source[i], numVertices, bm.matIndex);
+                        _rpMeshHeaderDestroy(meshHeader);
+                        return NULL;
+                    }
+                    *meshIndices++ = (RxVertexIndex)source[i];
+                }
+            }
+        }
+
+        mesh++;
+    }
+
+    /* the meshes' indices are the header's total (instancing walks the meshes, the GL path sizes by the total) */
+    if (sum != bmh.totalIndicesInMesh)
+    {
+        PortRwStreamReject(PORT_RW_REJECT_MESH_TOTAL, (long)sum, (long)bmh.totalIndicesInMesh, 0);
+        _rpMeshHeaderDestroy(meshHeader);
+        return NULL;
+    }
+
+    return meshHeader;
+}
+#endif
 RwInt32 _rpMeshSize(const RpMeshHeader *meshHeader, const void *object)
 {
     if ((RwObjectGetType(object) == rpGEOMETRY &&

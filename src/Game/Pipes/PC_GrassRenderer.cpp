@@ -39,6 +39,7 @@ void CGrassRenderer::SetCurrentScanCode(uint16 currScanCode)
 
 #if defined(PLATFORM_LINUX)
 #include "../../../port/linux/platform/grass_order.h"  // v1.0.3 (v51): frame-wide allocation + RwIm3D batching
+#include "../../../port/linux/platform/material_tex_recovery.h"
 extern "C" void PortPerfGrassBudget(float *, float *, int *);
 void PortFinishGrassFrame();
 
@@ -60,7 +61,16 @@ static void PortFlushGrassIm3D()
 {
     if (gPortGrassBatchVerts <= 0)
         return;
-    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, gPortGrassBatchTex ? RwTextureGetRaster(gPortGrassBatchTex) : NULL);
+    if (!PortGrassShouldRender(gPortGrassBatchTex != NULL,
+                               gPortGrassBatchTex != NULL && RwTextureGetRaster(gPortGrassBatchTex) != NULL))
+    {
+        PortMaterialTexNoteGrassMissing(gPortGrassBatchTex ? RwTextureGetName(gPortGrassBatchTex) : "-",
+                                        "grass_raster_missing");
+        gPortGrassBatchVerts = 0;
+        gPortGrassBatchTex = NULL;
+        return;
+    }
+    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(gPortGrassBatchTex));
     if (RwIm3DTransform(gPortGrassBatch, (RwUInt32)gPortGrassBatchVerts, NULL,
                         rwIM3D_VERTEXUV | rwIM3D_VERTEXRGBA))
     {
@@ -276,6 +286,15 @@ void PortFinishGrassFrame()
         }
         if (PCcolour.alpha == 0)
             continue;
+        if (!PortGrassShouldRender(
+                pCurrTriPlant->texture_ptr != NULL,
+                pCurrTriPlant->texture_ptr != NULL && RwTextureGetRaster(pCurrTriPlant->texture_ptr) != NULL))
+        {
+            PortMaterialTexNoteGrassMissing(
+                pCurrTriPlant->texture_ptr ? RwTextureGetName(pCurrTriPlant->texture_ptr) : "-",
+                "grass_triplant_null_raster");
+            continue;
+        }
 
         uint16 intensity = pCurrTriPlant->intensity;
         intensity = CMaths::Min(intensity, 255.0f);

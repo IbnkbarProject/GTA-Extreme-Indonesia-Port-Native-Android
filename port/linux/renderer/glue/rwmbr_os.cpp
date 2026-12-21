@@ -25,6 +25,7 @@
 #include "../OSWrapper/OS_BASE/OS/OSSystem.h"
 #include "../OSWrapper/OS_BASE/OS/OSThread.h"
 #include "../RWMBR/SDK/rq/RenderQueue.h"
+#include "../../platform/render_lifecycle.h"
 #include "renderer_glue.h"
 
 // ---- what Android's other units define and the driver reads ----
@@ -584,7 +585,11 @@ bool PortRendererOpen()
     RenderQueue::Initialize();
     renderQueue->QueueCommand(rqInit);
     renderQueue->ApplyQueued();
-    renderQueue->Flush();
+    // v1.0.4 (v54): a queue that failed before its first flush has no renderer (render_lifecycle.h)
+    if (renderQueue->Flush() == RQ_FAILED) {
+        snprintf(rendererFailure, sizeof(rendererFailure), "the render queue could not bind the GL context to the window");
+        return false;
+    }
     return true;
 }
 
@@ -601,12 +606,18 @@ void PortRendererClose()
 {
     if (!renderQueue || !renderQueue->multiThread)
         return;
-    renderQueue->Flush();
+    // v1.0.4 (v54): a failed queue (render_lifecycle.h) ran none of the shutdown's commands and has no context to
+    // hand over: this thread does not take it, and what RenderWare queues from here on is dropped (ApplyQueued)
+    bool failed = renderQueue->Flush() == RQ_FAILED;
     __atomic_store_n(&KillGraphicsThread, true, __ATOMIC_SEQ_CST);
     PortRenderQueueWake();
     OS_ThreadWait(GraphicsThreadHandle);
     OS_ThreadClose(GraphicsThreadHandle);
     GraphicsThreadHandle = NULL;
     renderQueue->multiThread = false;
+    if (failed || __atomic_load_n(&rqFailed, __ATOMIC_SEQ_CST)) {
+        fprintf(stderr, "renderer: closing after the render queue failed: the GL context is not taken back\n");
+        return;
+    }
     OS_ThreadMakeCurrent();
 }

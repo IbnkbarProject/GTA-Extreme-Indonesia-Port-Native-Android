@@ -4,6 +4,10 @@
 #include <rpworld.h>
 /* RWERROR: rpdbgerr.h's release one, with the world plugin's ID from this folder's rpplugin.h */
 #include <rpdbgerr.h>
+#if defined(PLATFORM_LINUX)
+/* v1.0.4 (v54): the stream's geometry and the mesh rebuild are checked (rw_stream_validate.h) */
+#include "../../../port/linux/platform/rw_stream_validate.h"
+#endif
 
 /* The file's RCS id, which the exe holds with these bytes */
 static const char rcsid[] = "@@(#)$Id: //RenderWare/RW36Active/rwsdk/world/bageomet.c#1 $";
@@ -424,6 +428,11 @@ RpGeometry *RpGeometryLock(RpGeometry *geometry, RwInt32 lockMode)
     {
         if (geometry->mesh)
         {
+#if defined(PLATFORM_LINUX)
+            /* v1.0.4 (v54): the BinMesh goes and RpGeometryUnlock builds one from the triangles (telemetry) */
+            PortRwStreamReject(PORT_RW_NOTE_LOCK_DROPS_MESH, geometry->numTriangles, geometry->matList.numMaterials,
+                               geometry->mesh->numMeshes);
+#endif
             _rpMeshDestroy(geometry->mesh);
             geometry->mesh = NULL;
         }
@@ -460,11 +469,44 @@ RpGeometry *RpGeometryUnlock(RpGeometry *geometry)
             RwRaster **rasters = (RwRaster **)RwMalloc(size, rwMEMHINTDUR_FUNCTION | rwID_GEOMETRYMODULE);
             RxPipeline **pipelines = (RxPipeline **)RwMalloc(size, rwMEMHINTDUR_FUNCTION | rwID_GEOMETRYMODULE);
             RwInt32 i;
+#if defined(PLATFORM_LINUX)
+            RwInt32 skipped = 0;
+
+            /* v1.0.4 (v54): the three lists unchecked wrote through NULL */
+            if (!textures || !rasters || !pipelines)
+            {
+                PortRwStreamReject(PORT_RW_REJECT_REBUILD_ALLOC, geometry->matList.numMaterials, 0, 0);
+                if (textures)
+                    RwFree(textures);
+                if (rasters)
+                    RwFree(rasters);
+                if (pipelines)
+                    RwFree(pipelines);
+                _rpBuildMeshDestroy(buildMesh);
+                return NULL;
+            }
+            PortRwStreamReject(PORT_RW_NOTE_REBUILD, geometry->numTriangles, geometry->matList.numMaterials, 0);
+#endif
 
             for (i = 0; i < geometry->numTriangles; i++)
             {
                 RwRaster *raster = NULL;
                 RpTriangle *triangle = &geometry->triangles[i];
+#if defined(PLATFORM_LINUX)
+                /* v1.0.4 (v54): rpTRIANGLENOMATERIAL (0xFFFF) has no material to index (PC read materials[65535]
+                   and dereferenced it), nor has an index past the list or a vertex past the geometry's (a runtime
+                   lock's triangles are not the stream's checked ones): such a triangle is left out of the mesh, as a
+                   triangle with no material draws nothing. Every triangle of a valid geometry is kept, so its mesh is
+                   the same as before; the distinct textures, rasters and pipelines are then no more than the
+                   distinct materials, which the three lists hold */
+                if (!PortRwRebuildTriangleOk(triangle->vertIndex[0], triangle->vertIndex[1], triangle->vertIndex[2],
+                                             triangle->matIndex, geometry->numVertices,
+                                             geometry->matList.numMaterials))
+                {
+                    skipped++;
+                    continue;
+                }
+#endif
                 RpMaterial *material = _rpMaterialListGetMaterial(&geometry->matList, triangle->matIndex);
                 RwTexture *texture = material->texture;
                 RxPipeline *pipeline;
@@ -521,6 +563,11 @@ RpGeometry *RpGeometryUnlock(RpGeometry *geometry)
                                         pipelineIndex);
             }
 
+#if defined(PLATFORM_LINUX)
+            if (skipped)
+                PortRwStreamReject(PORT_RW_REJECT_REBUILD_SKIPPED, skipped, geometry->numTriangles,
+                                   geometry->matList.numMaterials);
+#endif
             RwFree(textures);
             RwFree(rasters);
             RwFree(pipelines);
@@ -1064,11 +1111,20 @@ RpGeometry *RpGeometryStreamRead(RwStream *streamArg)
     RwSurfaceProperties surfProps;
     RwUInt32 version;
     RwInt32 i;
+#if defined(PLATFORM_LINUX)
+    RwUInt32 structSize;
+
+    if (!RwStreamFindChunk(stream, rwID_STRUCT, &structSize, &version))
+    {
+        return NULL;
+    }
+#else
 
     if (!RwStreamFindChunk(stream, rwID_STRUCT, NULL, &version))
     {
         return NULL;
     }
+#endif
 
     if ((version < rwLIBRARYBASEVERSION) || (version > rwLIBRARYCURRENTVERSION))
     {
@@ -1097,6 +1153,25 @@ RpGeometry *RpGeometryStreamRead(RwStream *streamArg)
         }
     }
 
+#if defined(PLATFORM_LINUX)
+    /* v1.0.4 (v54): counts that do not fit the struct chunk sized the geometry (and wrapped its size) from anything;
+       more texture coordinate sets than texCoords[] holds wrote past it */
+    {
+        RwUInt32 sets = (geom.format & rpGEOMETRYTEXCOORDSETSMASK)
+                            ? ((geom.format & rpGEOMETRYTEXCOORDSETSMASK) >> rpGEOMETRYTEXCOORDSETSSHIFT)
+                            : ((geom.format & rpGEOMETRYTEXTURED2) ? 2 : ((geom.format & rpGEOMETRYTEXTURED) ? 1 : 0));
+        RwUInt32 header = sizeof(geom) + (version < rwLIBRARYVERSION34001 ? sizeof(surfProps) : 0);
+
+        if (!PortRwGeometryStructFits(geom.numVertices, geom.numTriangles, geom.numMorphTargets, sets,
+                                      rwMAXTEXTURECOORDS, (geom.format & rpGEOMETRYPRELIT) != 0,
+                                      (geom.format & rpGEOMETRYNATIVE) != 0, header, sizeof(_rpMorphTarget),
+                                      structSize))
+        {
+            PortRwStreamReject(PORT_RW_REJECT_GEOMETRY_STRUCT, geom.numVertices, geom.numTriangles, (long)structSize);
+            return NULL;
+        }
+    }
+#endif
     geometry = RpGeometryCreate(geom.numVertices, geom.numTriangles, geom.format);
     if (!geometry)
     {
@@ -1219,6 +1294,11 @@ RpGeometry *RpGeometryStreamRead(RwStream *streamArg)
 
     if (!RwStreamFindChunk(stream, rwID_MATLIST, NULL, &version))
     {
+#if defined(PLATFORM_LINUX)
+        /* v1.0.4 (v54): PC left the geometry allocated */
+        PortRwStreamReject(PORT_RW_REJECT_MATLIST_MISSING, geometry->numVertices, geometry->numTriangles, 0);
+        RpGeometryDestroy(geometry);
+#endif
         return NULL;
     }
 
@@ -1245,6 +1325,27 @@ RpGeometry *RpGeometryStreamRead(RwStream *streamArg)
         _rpMaterialSetDefaultSurfaceProperties(NULL);
     }
 
+#if defined(PLATFORM_LINUX)
+    /* v1.0.4 (v54): the triangles read above, against the vertices and the material list now known: a vertex past
+       the geometry's or a material past the list (rpTRIANGLENOMATERIAL is a triangle without one) rejects it */
+    if (!(RpGeometryGetFlags(geometry) & rpGEOMETRYNATIVE) && geometry->numVertices && geometry->numTriangles)
+    {
+        const RpTriangle *tri = geometry->triangles;
+
+        for (i = 0; i < geometry->numTriangles; i++, tri++)
+        {
+            if (!PortRwVertexOk(tri->vertIndex[0], geometry->numVertices) ||
+                !PortRwVertexOk(tri->vertIndex[1], geometry->numVertices) ||
+                !PortRwVertexOk(tri->vertIndex[2], geometry->numVertices) ||
+                !PortRwTriangleMaterialOk(tri->matIndex, geometry->matList.numMaterials))
+            {
+                PortRwStreamReject(PORT_RW_REJECT_TRIANGLE, i, tri->matIndex, geometry->matList.numMaterials);
+                RpGeometryDestroy(geometry);
+                return NULL;
+            }
+        }
+    }
+#endif
     if (!_rwPluginRegistryReadDataChunks(&geometryTKList, stream, geometry))
     {
         RpGeometryDestroy(geometry);

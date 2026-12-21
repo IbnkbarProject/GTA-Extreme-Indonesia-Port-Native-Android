@@ -1683,6 +1683,10 @@ void CWorld::ProcessForAnimViewer()
     }
 }
 
+#if defined(PLATFORM_LINUX)
+unsigned long long PortAnimationStart();
+void PortAnimationEnd(unsigned long long start);
+#endif
 void CWorld::Process()
 {
     CPtrNode *pNode = ms_listMovingEntityPtrs.GetHeadPtr();
@@ -1740,6 +1744,9 @@ void CWorld::Process()
         return;
     }
 
+#if defined(PLATFORM_LINUX)
+    const unsigned long long animStart = PortAnimationStart();
+#endif
     pNode = ms_listMovingEntityPtrs.GetHeadPtr();
     while (pNode)
     {
@@ -1749,6 +1756,10 @@ void CWorld::Process()
         if (!pEntity->m_nFlags.bRemoveFromWorld)
             pEntity->UpdateAnim();
     }
+#if defined(PLATFORM_LINUX)
+    if (animStart)
+        PortAnimationEnd(animStart);
+#endif
 
     pNode = ms_listMovingEntityPtrs.GetHeadPtr();
     while (pNode)

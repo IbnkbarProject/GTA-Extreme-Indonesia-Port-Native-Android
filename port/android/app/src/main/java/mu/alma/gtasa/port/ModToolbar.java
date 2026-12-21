@@ -25,6 +25,7 @@ final class ModToolbar {
     /** What the buttons act on; TouchControlsView passes them to the game. */
     interface Host {
         void key(int vk, boolean down);
+        void shortcutKey(int vk, boolean down);
 
         /** The keys go down together and stay for at least this many game frames. */
         void pulse(int[] vks, int frames);
@@ -55,7 +56,7 @@ final class ModToolbar {
             return null;
         }
 
-        /** v1.0.0: the keyboard panel's mode (KB_COMPACT, KB_QWERTY or KB_EXT) or place changed: saved by the host. */
+        /** v1.0.0: the keyboard panel's mode (KB_QWERTY or KB_EXT) or place changed: saved by the host. */
         default void keyboardChanged(String mode, String place) {
         }
 
@@ -80,7 +81,16 @@ final class ModToolbar {
         }
 
         /** v1.0.3: the header's + PIN: the Tambah Shortcut Melayang dialog. */
+        default void cursorToggle() {}
+        default boolean cursorFree() { return false; }
+        default void keyboardOpened() {}
+
         default void addShortcut() {
+        }
+
+        /** v1.1.0 (56) P03: the same dialog, filled in (the AUTO tab's [+]). */
+        default void addShortcut(String keys, String label) {
+            addShortcut();
         }
     }
 
@@ -88,7 +98,8 @@ final class ModToolbar {
 
     /** v1.0.0: the keyboard panel's layouts (LauncherSettings.KEY_KB_MODE). v1.0.3: NUM/FN (KB_EXT), the rest of a
      * full-size PC keyboard: F1-F12, the symbols, INS-PGDN, the arrows and the numpad. */
-    static final String KB_COMPACT = "compact", KB_QWERTY = "qwerty", KB_EXT = "ext";
+    // v1.1.0 (55) P03: RINGKAS is gone (KeyboardModes): QWERTY, the default, and NUM/FN
+    static final String KB_QWERTY = KeyboardModes.QWERTY, KB_EXT = KeyboardModes.EXT;
 
     /**
      * How long a tapped key stays down, so that a script's loop cannot miss it. v1.0.3: 0 is a tap, timed by the game
@@ -109,10 +120,10 @@ final class ModToolbar {
     /** A SHIFT, CTRL or CAPS press shorter than this latches; a longer one is a hold. */
     static final long LATCH_TAP_MS = 400;
     private static final int KEYS = 0, PADS = 1, MODE = 3, LATCH = 4, KEYBOARD = 5,
-            FILTERS = 6, NUMBERS = 7, KB_MODE = 8, RESET = 9, CLOSE = 10, FKEYS = 11, HOLD = 12,
+            KB_MODE = 8, RESET = 9, CLOSE = 10, FKEYS = 11, HOLD = 12,
             // v1.0.3: STICKY: a tap keeps the key down until the next key's tap (RINGKAS's SHIFT / CTRL, QWERTY's TAB:
             // CTRL then C is CTRL+C, and the CTRL goes up after it); PIN: the header's + PIN
-            STICKY = 13, PIN = 14;
+            STICKY = 13, PIN = 14, CURSOR = 15;
 
     // v1.0.0: QWERTY's look: a light dark glass panel, semi-transparent keys with a thin bright rim, white text
     static final int QWERTY_PANEL = 0x7A0B0F14, QWERTY_KEY = 0x8C18202A, QWERTY_KEY_ON = 0xB0466030,
@@ -148,7 +159,7 @@ final class ModToolbar {
 
     final List<Button> buttons = new ArrayList<Button>();
     final RectF panel = new RectF();
-    /** v1.0.0: the thin bar over the panel: RINGKAS | QWERTY, the reset and the close; the rest of it drags. */
+    /** v1.0.0: the thin bar over the panel: QWERTY | NUM/FN, the reset and the close; the rest of it drags. */
     final RectF header = new RectF();
     /** v1.0.0 (v41): where the header shows KETIK DYOM while DYOM takes a text (QWERTY), between its buttons. */
     final RectF typingBadge = new RectF();
@@ -163,8 +174,8 @@ final class ModToolbar {
     private int badgePointer = -1;
 
     private int mode = PAD;
-    private String kbMode = KB_COMPACT;
-    private boolean filtersOpen, numbersOpen, fkeysOpen;
+    private String kbMode = KB_QWERTY;
+    private boolean fkeysOpen;
     // v1.0.1: TAHAN (QWERTY's bottom row): while on, a tapped key stays down until it's tapped again or TAHAN goes off
     // (DBALL Z's "hold TAB, then press 1" with one finger, or two keys held for a third)
     private boolean holdMode;
@@ -217,9 +228,9 @@ final class ModToolbar {
         rebuild();
     }
 
-    /** v1.0.0: RINGKAS (KB_COMPACT), QWERTY (KB_QWERTY) or v1.0.3 NUM/FN (KB_EXT); anything else is RINGKAS. */
+    /** v1.1.0 (55): QWERTY (KB_QWERTY) or NUM/FN (KB_EXT); a saved RINGKAS or anything else is QWERTY. */
     static String keyboardModeOf(String next) {
-        return KB_QWERTY.equals(next) ? KB_QWERTY : KB_EXT.equals(next) ? KB_EXT : KB_COMPACT;
+        return KeyboardModes.normalize(next);
     }
 
     void setKeyboardMode(String next) {
@@ -263,7 +274,7 @@ final class ModToolbar {
 
     /** v1.0.0 (v41): the header's KETIK DYOM badge is drawn (QWERTY's panel open while DYOM takes a text). */
     boolean typingBadgeShown() {
-        return dyomTyping && mode == DYOM && !KB_COMPACT.equals(kbMode) && !typingBadge.isEmpty();
+        return dyomTyping && mode == DYOM && !typingBadge.isEmpty();
     }
 
     void setMissionPack(int id) {
@@ -287,12 +298,10 @@ final class ModToolbar {
 
         // the PAD / KEY / CLEO pills are the overlay's left dock now (TouchControlsView): only the KEY panel is here
         if (mode == DYOM) {
-            if (KB_QWERTY.equals(kbMode))
-                buildQwerty(unit);
-            else if (KB_EXT.equals(kbMode))
+            if (KB_EXT.equals(kbMode))
                 buildExt(unit);
             else
-                buildDyom(unit);
+                buildQwerty(unit);
             buildHeader(unit);
             home.set(header.left, header.top, panel.right, panel.bottom);
             reposition();
@@ -317,51 +326,6 @@ final class ModToolbar {
             button.rect.offset(dx, dy);
     }
 
-    /** RINGKAS: DYOM's shortcuts, as 7A to 7I had them. */
-    private void buildDyom(float unit) {
-        float left = width * 0.37f, right = width * 0.73f;
-        float top = height * 0.232f;
-        float rowH = unit * 0.080f * scale;
-
-        row(left, right, top, rowH,
-                // the menus read the pad (PC's Y and N are its D-pad right and left); the
-                // keys go too, for the scripts that read them
-                padKey("Y", ModControls.DPAD_RIGHT, 'Y'),
-                padKey("N", ModControls.DPAD_LEFT, 'N'),
-                keys("Y+N", 'Y', 'N'),
-                keys("ENTER", ModControls.VK_RETURN),
-                keys("BACK", ModControls.VK_BACK));
-        row(left, right, top + rowH, rowH,
-                keys("SPACE", ModControls.VK_SPACE),
-                // v1.0.3: SHIFT and CTRL stay down until the next key only (CTRL then C: CTRL+C, then both up):
-                // a latch that stayed on made Saitama's "Shift to select" fire again and again
-                sticky("SHIFT", ModControls.VK_SHIFT),
-                sticky("CTRL", ModControls.VK_CONTROL),
-                latch("CAPS", ModControls.VK_CAPITAL),
-                new Button("KB", KEYBOARD));
-        row(left, right, top + rowH * 2, rowH,
-                new Button("H C B P S", FILTERS),
-                new Button("0-9", NUMBERS),
-                keys("F", 'F'),
-                keys("L", 'L'),
-                keys("CTRL+P", ModControls.VK_CONTROL, 'P'));
-        int rows = 3;
-        if (filtersOpen) {
-            row(left, right, top + rowH * rows, rowH,
-                    keys("H", 'H'), keys("C", 'C'), keys("B", 'B'), keys("P", 'P'), keys("S", 'S'));
-            rows++;
-        }
-        if (numbersOpen) {
-            row(left, right, top + rowH * rows, rowH,
-                    keys("1", '1'), keys("2", '2'), keys("3", '3'), keys("4", '4'), keys("5", '5'));
-            row(left, right, top + rowH * (rows + 1), rowH,
-                    keys("6", '6'), keys("7", '7'), keys("8", '8'), keys("9", '9'), keys("0", '0'));
-            rows += 2;
-        }
-        panel.set(left - unit * 0.01f, top - unit * 0.008f,
-                right + unit * 0.01f, top + rowH * rows + unit * 0.008f);
-    }
-
     static final int VK_ESCAPE = 0x1B, VK_ALT = 0x12, VK_F1 = 0x70;
 
     /** QWERTY: the whole keyboard, five rows (and F1-F12 over them while that key is on). */
@@ -382,7 +346,7 @@ final class ModToolbar {
                 keys("1", '1'), keys("2", '2'), keys("3", '3'), keys("4", '4'), keys("5", '5'),
                 keys("6", '6'), keys("7", '7'), keys("8", '8'), keys("9", '9'), keys("0", '0'),
                 w(1.5f, keys("BACK", ModControls.VK_BACK)));
-        row(left, right, top + rowH * rows++, rowH, gap(0.35f), letters("QWERTYUIOP", 1.2f), gap(0.35f));
+        row(left, right, top + rowH * rows++, rowH, keys("LMB", 0x01), letters("QWERTYUIOP", 1.2f), keys("RMB", 0x02));
         row(left, right, top + rowH * rows++, rowH, gap(0.6f), letters("ASDFGHJKL", 1.2f),
                 w(1.3f, keys("ENTER", ModControls.VK_RETURN)));
         // v1.0.3: SHIFT, CTRL and ALT are plain keys here: down while the finger stays, a tap a clean press and
@@ -420,7 +384,7 @@ final class ModToolbar {
         Button[] f = new Button[12];
         for (int i = 0; i < 12; i++)
             f[i] = keys("F" + (i + 1), VK_F1 + i);
-        row(left, right, top, rowH, w(1.2f, keys("ESC", VK_ESCAPE)), gap(0.3f), f);
+        row(left, right, top, rowH, w(1.2f, keys("ESC", VK_ESCAPE)), f, keys("LMB", 0x01), keys("RMB", 0x02));
         row(left, right, top + rowH, rowH,
                 keys("`", 0xC0), keys("-", 0xBD), keys("=", 0xBB), keys("[", 0xDB), keys("]", 0xDD),
                 keys("\\", 0xDC), keys(";", 0xBA), keys("'", 0xDE), keys(",", 0xBC), keys(".", 0xBE),
@@ -450,27 +414,24 @@ final class ModToolbar {
                 top + rowH * 6 + unit * 0.008f);
     }
 
-    /** The header bar over the panel: RINGKAS | QWERTY | NUM/FN on the left, + PIN, the reset and the close on the
-     * right. */
+    /** The header bar over the panel: QWERTY | NUM/FN on the left, + PIN, the reset and the close on the right. */
     private void buildHeader(float unit) {
         headerH = Math.max(unit * 0.052f, Math.min(unit * 0.07f, unit * 0.058f * scale));
         header.set(panel.left, panel.top - headerH, panel.right, panel.top);
         float pad = headerH * 0.12f;
         float size = headerH - pad * 2f;
-        // v1.0.3: three tabs, + PIN, the reset and the close share the bar; the tabs shrink on a narrow RINGKAS panel
+        // v1.1.0 (55) P03: two tabs (RINGKAS is gone), + PIN, the reset and the close share the bar; the two tabs
+        // take the width three had, so the bar keeps no empty gap
         float right = header.right - pad - size * 1.3f * 2f - pad * 2f - size * 2.6f - pad;
-        float segW = Math.min((right - header.left - pad) / 3.4f, headerH * 2.6f);
-        Button compact = new Button("RINGKAS", KB_MODE);
-        compact.value = 0;
+        float cursorW = Math.min(size * 3.35f, (right - header.left) * .24f);
+        float segW = Math.min((right - cursorW - header.left - 2*pad) / 2.4f, headerH * 3.4f);
         Button qwerty = new Button("QWERTY", KB_MODE);
         qwerty.value = 1;
         Button ext = new Button("NUM/FN", KB_MODE);
         ext.value = 2;
-        place(compact, header.left + pad, header.top + pad, header.left + pad + segW, header.bottom - pad, 0f);
-        place(qwerty, header.left + pad + segW, header.top + pad, header.left + pad + segW * 2f,
-                header.bottom - pad, 0f);
-        place(ext, header.left + pad + segW * 2f, header.top + pad, header.left + pad + segW * 3f,
-                header.bottom - pad, 0f);
+        place(qwerty, header.left + pad, header.top + pad, header.left + pad + segW, header.bottom - pad, 0f);
+        place(ext, header.left + pad + segW, header.top + pad, header.left + pad + segW * 2f, header.bottom - pad,
+                0f);
         Button close = new Button("\u00D7", CLOSE);
         place(close, header.right - pad - size * 1.3f, header.top + pad, header.right - pad, header.bottom - pad,
                 0f);
@@ -481,7 +442,9 @@ final class ModToolbar {
         place(pin, reset.rect.left - pad - size * 2.6f, header.top + pad, reset.rect.left - pad,
                 header.bottom - pad, 0f);
         // v1.0.0 (v41): KETIK DYOM's place, centred between the tabs and + PIN
-        float from = ext.rect.right + pad, to = pin.rect.left - pad;
+        Button cursor = new Button("KURSOR", CURSOR);
+        place(cursor, pin.rect.left-pad-cursorW, header.top+pad, pin.rect.left-pad, header.bottom-pad, 0f);
+        float from = ext.rect.right + pad, to = cursor.rect.left - pad;
         float badgeW = Math.min(to - from, headerH * 3.6f);
         if (badgeW > headerH) {
             float mid = (from + to) * 0.5f;
@@ -503,8 +466,8 @@ final class ModToolbar {
         Button[] out = new Button[keys.length()];
         for (int i = 0; i < out.length; i++) {
             char c = keys.charAt(i);
-            // v1.0.0 (v41): Y and N as RINGKAS has them: DYOM's menu reads the D-pad's right / left (PC's Y / N), the
-            // key goes too; while DYOM takes a text only the key (press)
+            // v1.0.0 (v41): Y and N as RINGKAS had them: DYOM's menu reads the D-pad's right / left (PC's Y / N), the
+            // key goes too; while DYOM takes a text only the key (press). v1.1.0 (55): kept, RINGKAS is gone
             Button key = c == 'Y' ? padKey("Y", ModControls.DPAD_RIGHT, 'Y')
                     : c == 'N' ? padKey("N", ModControls.DPAD_LEFT, 'N')
                     : keys(String.valueOf(c), c);
@@ -522,12 +485,6 @@ final class ModToolbar {
     private static Button padKey(String label, int pad, int key) {
         Button button = new Button(label, PADS);
         button.pads = new int[]{pad};
-        button.keys = new int[]{key};
-        return button;
-    }
-
-    private static Button latch(String label, int key) {
-        Button button = new Button(label, LATCH);
         button.keys = new int[]{key};
         return button;
     }
@@ -571,6 +528,11 @@ final class ModToolbar {
 
     /** v1.0.3: one of ENGINE_KEYS. */
     static boolean engineKey(int vk) {
+        if ((vk >= 0x60 && vk <= 0x6F) || (vk >= 'A' && vk <= 'Z' && vk != 'Y' && vk != 'N')
+                || (vk >= '0' && vk <= '9') || (vk >= 0x70 && vk <= 0x7B)
+                || (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E || vk == 0x08
+                || vk == 0x11 || vk == 0x12 || vk == 0x14 || vk == 0x1B
+                || (vk >= 0xBA && vk <= 0xC0) || (vk >= 0xDB && vk <= 0xDE)) return true;
         for (int key : ENGINE_KEYS)
             if (key == vk)
                 return true;
@@ -827,6 +789,12 @@ final class ModToolbar {
             case STICKY:
                 releaseStickyButton(button, lifted);
                 break;
+            case CURSOR:
+                if (lifted) {
+                    setMode(PAD);
+                    host.cursorToggle();
+                }
+                break;
             case PIN:
                 if (lifted)
                     host.addShortcut();
@@ -838,18 +806,6 @@ final class ModToolbar {
             case KEYBOARD:
                 if (lifted)
                     host.showKeyboard();
-                break;
-            case FILTERS:
-                if (lifted) {
-                    filtersOpen = !filtersOpen;
-                    rebuild();
-                }
-                break;
-            case NUMBERS:
-                if (lifted) {
-                    numbersOpen = !numbersOpen;
-                    rebuild();
-                }
                 break;
             case FKEYS:
                 if (lifted) {
@@ -863,7 +819,7 @@ final class ModToolbar {
                 break;
             case KB_MODE:
                 if (lifted) {
-                    String next = button.value == 1 ? KB_QWERTY : button.value == 2 ? KB_EXT : KB_COMPACT;
+                    String next = button.value == 2 ? KB_EXT : KB_QWERTY;
                     if (!next.equals(kbMode)) {
                         setKeyboardMode(next);
                         host.keyboardChanged(kbMode, null);
@@ -993,6 +949,7 @@ final class ModToolbar {
             return;
         releaseAll();
         mode = next;
+        if (next == DYOM) host.keyboardOpened();
         rebuild();
     }
 
@@ -1002,23 +959,21 @@ final class ModToolbar {
         return button.pointerId != -1
                 || (button.type == MODE && button.value == mode)
                 || ((button.type == LATCH || button.type == STICKY) && latched.contains(button.keys[0]))
-                || (button.type == FILTERS && filtersOpen)
-                || (button.type == NUMBERS && numbersOpen)
+                || (button.type == CURSOR && host.cursorFree())
                 || (button.type == FKEYS && fkeysOpen)
                 || (button.type == HOLD && holdMode)
                 || ((button.type == KEYS || button.type == PADS)
                         && allLatched(button.pointerId != -1 ? button.sentKeys : typedKeys(button.keys, dyomTyping)))
-                || (button.type == KB_MODE && kbMode.equals(button.value == 1 ? KB_QWERTY
-                        : button.value == 2 ? KB_EXT : KB_COMPACT));
+                || (button.type == KB_MODE && kbMode.equals(button.value == 2 ? KB_EXT : KB_QWERTY));
     }
 
     private static boolean inHeader(Button button) {
-        return button.type == KB_MODE || button.type == RESET || button.type == CLOSE || button.type == PIN;
+        return button.type == KB_MODE || button.type == RESET || button.type == CLOSE || button.type == PIN || button.type == CURSOR;
     }
 
     void draw(Canvas canvas, Paint fill, Paint border, Paint label, int alpha) {
         float unit = Math.min(width, height);
-        boolean qwerty = !KB_COMPACT.equals(kbMode);  // QWERTY's look for NUM/FN too
+        boolean qwerty = true;  // v1.1.0 (55): both layouts have QWERTY's look (RINGKAS's dark panel is gone)
         label.setTypeface(Typeface.DEFAULT_BOLD);
         if (!panel.isEmpty()) {
             fill.setStyle(Paint.Style.FILL);

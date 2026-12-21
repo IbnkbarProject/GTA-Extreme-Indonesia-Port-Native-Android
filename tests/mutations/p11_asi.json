@@ -1,0 +1,263 @@
+[
+ {
+  "id": "M11-plan-api-drops-initialize",
+  "covers": "REG-189",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api_state.h",
+  "find": "    p.callInitialize = e.initializeAsi;\n",
+  "replace": "    p.callInitialize = e.initializeAsi && !(e.getApiVersion && e.apiInit);\n"
+ },
+ {
+  "id": "M11-plan-no-major-check",
+  "covers": "REG-190",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api_state.h",
+  "find": "        if (Major(e.apiVersion) == GTAIND_PLUGIN_API_MAJOR)\n",
+  "replace": "        if (e.apiVersion != 0)\n"
+ },
+ {
+  "id": "M11-plan-half-exports",
+  "covers": "REG-190",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api_state.h",
+  "find": "    if (e.getApiVersion && e.apiInit) {\n",
+  "replace": "    if (e.getApiVersion || e.apiInit) {\n"
+ },
+ {
+  "id": "M11-plan-mismatch-drops-old",
+  "covers": "REG-190",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api_state.h",
+  "find": "            p.reason = \"plugin API major version not supported\";\n",
+  "replace": "        {\n            p.reason = \"plugin API major version not supported\";\n            p.callInitialize = false;\n        }\n"
+ },
+ {
+  "id": "M11-text-no-range",
+  "covers": "REG-191",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api_state.h",
+  "find": " || !FiniteIn(x, 0, 1)\n",
+  "replace": "\n"
+ },
+ {
+  "id": "M11-text-overflow",
+  "covers": "REG-191",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api_state.h",
+  "find": "n < GTAIND_PLUGIN_HUD_TEXT;",
+  "replace": "n < GTAIND_PLUGIN_HUD_TEXT + 1;"
+ },
+ {
+  "id": "M11-config-erange",
+  "covers": "REG-191",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api_state.h",
+  "find": "errno == ERANGE || ",
+  "replace": ""
+ },
+ {
+  "id": "M11-config-first-wins",
+  "covers": "REG-191",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api_state.h",
+  "find": "                    p.values[k] = TrimText(line.substr(eq + 1));  // a later line wins\n",
+  "replace": ""
+ },
+ {
+  "id": "M11-unregister-keeps",
+  "covers": "REG-191",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api_state.h",
+  "find": "        if (Valid(i))\n            Reset(plugins_[i]);\n",
+  "replace": ""
+ },
+ {
+  "id": "M11-frame-while-paused",
+  "covers": "REG-192",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api_state.h",
+  "find": "        if (!inPlay || paused)\n            return;\n        for",
+  "replace": "        if (!inPlay)\n            return;\n        for"
+ },
+ {
+  "id": "M11-pause-every-frame",
+  "covers": "REG-192",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api_state.h",
+  "find": "        if (paused != paused_) {\n",
+  "replace": "        if (paused != paused_ || paused) {\n"
+ },
+ {
+  "id": "M11-loader-initialize-unplanned",
+  "covers": "REG-193",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/asi_loader.cpp",
+  "find": "    if (plan.callInitialize) {\n        if (verbose)",
+  "replace": "    {\n        if (verbose)"
+ },
+ {
+  "id": "M11-loader-refusal-drops-old",
+  "covers": "REG-193",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/asi_loader.cpp",
+  "find": "            if (!plan.callInitialize) {\n                PortRuntimeNote",
+  "replace": "            {\n                PortRuntimeNote"
+ },
+ {
+  "id": "M11-poc-ignores-safe-mode",
+  "covers": "REG-193",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/asi_loader.cpp",
+  "find": "    if (safe && !strcmp(safe, \"1\")) {\n        PortRuntimeNote(\"asi\", \"libgtaind_poc.so\", \"skipped\", \"safe_mode\");\n        return;\n    }\n",
+  "replace": ""
+ },
+ {
+  "id": "M11-poc-default-on",
+  "covers": "REG-193",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/asi_loader.cpp",
+  "find": "    if (!on || strcmp(on, \"1\") != 0)\n        return;\n",
+  "replace": "    if (on && strcmp(on, \"0\") == 0)\n        return;\n"
+ },
+ {
+  "id": "M11-poc-global",
+  "covers": "REG-193",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/asi_loader.cpp",
+  "find": "dlopen(\"libgtaind_poc.so\", RTLD_NOW | RTLD_LOCAL)",
+  "replace": "dlopen(\"libgtaind_poc.so\", RTLD_NOW | RTLD_GLOBAL)"
+ },
+ {
+  "id": "M11-frame-not-called",
+  "covers": "REG-193",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/osw_linux.cpp",
+  "find": "            PortPluginApiFrame(gGameState == GS_PLAYING_GAME, CTimer::m_UserPause || CTimer::m_CodePause);\n",
+  "replace": ""
+ },
+ {
+  "id": "M11-moon-owner-overlap",
+  "covers": "REG-193",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "    int owner = 40 + plugin;\n",
+  "replace": "    int owner = 1 + plugin;\n"
+ },
+ {
+  "id": "M11-frame-no-idle-skip",
+  "covers": "REG-193",
+  "kind": "cpp",
+  "suite": "asi_plugin_api",
+  "file": "port/linux/platform/plugin_api.cpp",
+  "find": "    if (!gState.Count())\n        return;  // no plugin took the API: one check a frame\n",
+  "replace": ""
+ },
+ {
+  "id": "M11-wiring-no-loaded-note",
+  "covers": "REG-122",
+  "kind": "cpp",
+  "suite": "plugin_wiring",
+  "file": "port/linux/platform/asi_loader.cpp",
+  "find": "    PortRuntimeNote(\"asi\", path, \"loaded\", how);\n",
+  "replace": ""
+ },
+ {
+  "id": "M11-java-pe-unrecognised",
+  "covers": "REG-195",
+  "kind": "java",
+  "suite": "AsiInspectorTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiInspector.java",
+  "find": "        if (d.length >= 2 && d[0] == 'M' && d[1] == 'Z')\n            pe(d, r);\n        else if",
+  "replace": "        if"
+ },
+ {
+  "id": "M11-java-import-no-terminator",
+  "covers": "REG-195",
+  "kind": "java",
+  "suite": "AsiInspectorTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiInspector.java",
+  "find": "                if (nameRva == 0 && u32(d, at) == 0 && u32(d, at + 16) == 0)\n                    break;\n",
+  "replace": ""
+ },
+ {
+  "id": "M11-java-known-fabricated",
+  "covers": "REG-195",
+  "kind": "java",
+  "suite": "AsiInspectorTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiInspector.java",
+  "find": "        KNOWN = Collections.unmodifiableMap(k);\n",
+  "replace": "        k.put(\"wshps.asi\", \"Bayangan PS2 bawaan game\");\n        KNOWN = Collections.unmodifiableMap(k);\n"
+ },
+ {
+  "id": "M11-java-undefined-export",
+  "covers": "REG-196",
+  "kind": "java",
+  "suite": "AsiInspectorTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiInspector.java",
+  "find": "                if (shndx == 0 || (bind != 1 && bind != 2))\n",
+  "replace": "                if (bind != 1 && bind != 2)\n"
+ },
+ {
+  "id": "M11-java-abi-ignored",
+  "covers": "REG-196",
+  "kind": "java",
+  "suite": "AsiInspectorTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiInspector.java",
+  "find": "        boolean abiOk = d[4] == (abi64 ? 2 : 1) && machine == (abi64 ? 183 : 40) && type == 3;\n",
+  "replace": "        boolean abiOk = type == 3;\n"
+ },
+ {
+  "id": "M11-java-missing-libs",
+  "covers": "REG-196",
+  "kind": "java",
+  "suite": "AsiInspectorTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiInspector.java",
+  "find": "                if (!AVAILABLE_LIBS.contains(s))\n                    r.missing.add(s);\n",
+  "replace": ""
+ },
+ {
+  "id": "M11-java-api-half",
+  "covers": "REG-196",
+  "kind": "java",
+  "suite": "AsiInspectorTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiInspector.java",
+  "find": "        else if (r.exports.contains(\"GtaIndPluginGetApiVersion\") && r.exports.contains(\"GtaIndPluginInit\"))\n",
+  "replace": "        else if (r.exports.contains(\"GtaIndPluginGetApiVersion\") || r.exports.contains(\"GtaIndPluginInit\"))\n"
+ },
+ {
+  "id": "M11-java-not-inspected",
+  "covers": "REG-197",
+  "kind": "java",
+  "suite": "AsiInspectorTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "                    asi.put(row.item.rel, AsiInspector.inspect(row.item.file, abi64));\n",
+  "replace": "                    asi.size();\n"
+ },
+ {
+  "id": "M11-java-poc-default-on",
+  "covers": "REG-197",
+  "kind": "java",
+  "suite": "AsiInspectorTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        out.append(\"asi_poc=\").append(prefs.getBoolean(LauncherSettings.KEY_ASI_POC, false)",
+  "replace": "        out.append(\"asi_poc=\").append(prefs.getBoolean(LauncherSettings.KEY_ASI_POC, true)"
+ }
+]

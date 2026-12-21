@@ -1,0 +1,362 @@
+[
+  {
+    "id": "M56-P11B-exponent-scale",
+    "covers": "REG-282",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": "    float fGamma = (float)brightness / kGammaScale;\n    fGamma *= 0.7f;",
+    "replace": "    float fGamma = (float)brightness / kGammaScale;\n    fGamma *= 0.75f;"
+  },
+  {
+    "id": "M56-P11B-to8-truncates",
+    "covers": "REG-282",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": "return (unsigned char)((value * 255u + 32767u) / 65535u);",
+    "replace": "return (unsigned char)((value * 255u) / 65535u);"
+  },
+  {
+    "id": "M56-P11B-ramp-index-i",
+    "covers": "REG-282",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": "return (unsigned short)(pow((i + 1) * (1.0f / 256.0f), exponent) * 65535.0);",
+    "replace": "return (unsigned short)(pow(i * (1.0f / 255.0f), exponent) * 65535.0);"
+  },
+  {
+    "id": "M56-P11B-no-fallback-path",
+    "covers": "REG-284",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": "    if (!shaderOk)\n        return PRESENT_FALLBACK;\n",
+    "replace": ""
+  },
+  {
+    "id": "M56-P11B-invalidate-keeps-failed",
+    "covers": "REG-284",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": "    cache.failed = false;\n    return true;",
+    "replace": "    return true;"
+  },
+  {
+    "id": "M56-P11B-upload-after-failure",
+    "covers": "REG-284",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": "return !cache.failed && cache.tableVersion != version;",
+    "replace": "return cache.tableVersion != version;"
+  },
+  {
+    "id": "M56-P11B-note-every-frame",
+    "covers": "REG-284",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": "        note.generation == generation)\n        return false;",
+    "replace": "        note.generation == generation && false)\n        return false;"
+  },
+  {
+    "id": "M56-P11B-set-check3-skipped",
+    "covers": "REG-285",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": " || d[kSetCheck3] != 0x5f)",
+    "replace": ")"
+  },
+  {
+    "id": "M56-P11B-set-controls-unchecked",
+    "covers": "REG-285",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": "            if (ReadLe32(d + at) != (long)action)\n                return -1;",
+    "replace": "            if (false)\n                return -1;"
+  },
+  {
+    "id": "M56-P11B-parse-no-max",
+    "covers": "REG-285",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": "if (!end || *end || v < kBrightnessMin || v > kBrightnessMax)",
+    "replace": "if (!end || *end || v < kBrightnessMin)"
+  },
+  {
+    "id": "M56-P11B-launcher-multiplies",
+    "covers": "REG-285",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/osw_linux.cpp",
+    "find": "        FrontEndMenuManager.m_field3c = launcherBrightness;\n",
+    "replace": "        FrontEndMenuManager.m_field3c = FrontEndMenuManager.m_field3c * launcherBrightness / 256;\n"
+  },
+  {
+    "id": "M56-P11B-launcher-not-saved",
+    "covers": "REG-285",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/osw_linux.cpp",
+    "find": "        FrontEndMenuManager.m_field3c = launcherBrightness;\n        dialogModeToSave = true;\n",
+    "replace": "        FrontEndMenuManager.m_field3c = launcherBrightness;\n"
+  },
+  {
+    "id": "M56-P11B-setgamma-exponent",
+    "covers": "REG-283",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/osw_linux.cpp",
+    "find": "            float exponent = 1.0f - fGamma + 0.2f;",
+    "replace": "            float exponent = 1.0f - fGamma + 0.3f;"
+  },
+  {
+    "id": "M56-P11B-brightness-log-uncapped",
+    "covers": "REG-284",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/osw_linux.cpp",
+    "find": "if (brightness != lastNoted && notes < 64) {",
+    "replace": "if (notes >= 0) {"
+  },
+  {
+    "id": "M56-P11B-start-line-every-call",
+    "covers": "REG-287",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/osw_linux.cpp",
+    "find": "    static bool done;\n    if (done)\n        return;\n    done = true;\n",
+    "replace": ""
+  },
+  {
+    "id": "M56-P11B-timecyc-no-modloader",
+    "covers": "REG-286",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/osw_linux.cpp",
+    "find": "    const char *mod = PortModLoaderFile(\"data\\\\timecyc.dat\");",
+    "replace": "    const char *mod = NULL;"
+  },
+  {
+    "id": "M56-P11B-ambient-scale",
+    "covers": "REG-286",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": "return (float)(brightness - 256) / 128.0f + 1.0f;",
+    "replace": "return (float)(brightness - 256) / 256.0f + 1.0f;"
+  },
+  {
+    "id": "M56-P11B-timecyc-counts-chars",
+    "covers": "REG-286",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/graphics_parity.h",
+    "find": "                if (!space && !in)\n                    values++;",
+    "replace": "                if (!space)\n                    values++;"
+  },
+  {
+    "id": "M56-P11B-cacmods-gles-claim",
+    "covers": "REG-287",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/asi_adapters.h",
+    "find": "\"Kecerahan game (Display Setup > Brightness = KECERAHAN di GRAPHICS): gamma ramp rumus PC, sekali di \"\n     \"present pass (uji host); cara kerja fitur cacmods tidak terdokumentasi; tampilan HP belum diuji\"",
+    "replace": "\"Masalah gamma D3D9 PC tidak ada di GLES; kecerahan = menu game Display Setup > Brightness\""
+  },
+  {
+    "id": "M56-P11B-generation-lazy-missing",
+    "covers": "REG-284",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/window_sdl2.cpp",
+    "find": "        contextGeneration++;\n    }\n    return true;",
+    "replace": "    }\n    return true;"
+  },
+  {
+    "id": "M56-P11B-potato-grade-forced",
+    "covers": "REG-287",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/perf_tuning.cpp",
+    "find": "        s.shadows = 0;\n        s.colorFilter = false;",
+    "replace": "        s.shadows = 0;\n        s.colorFilter = true;"
+  },
+  {
+    "id": "M56-P11B-copyfree-split-wrong",
+    "covers": "REG-287",
+    "kind": "cpp",
+    "suite": "graphics_parity",
+    "file": "port/linux/platform/perf_tuning.cpp",
+    "find": "        double q2 = (s - q1) / (1.0 + q1);",
+    "replace": "        double q2 = s - q1;"
+  },
+  {
+    "id": "M56-P11B-shader-retried-each-frame",
+    "covers": "REG-284",
+    "kind": "renderer",
+    "suite": "graphics_parity",
+    "file": "port/linux/renderer/glue/rwmbr_gl.cpp",
+    "find": "    if (rampCache.failed)\n        return false;\n    rampProgram = MakeRampProgram",
+    "replace": "    rampProgram = MakeRampProgram"
+  },
+  {
+    "id": "M56-P11B-shader-failure-not-latched",
+    "covers": "REG-284",
+    "kind": "renderer",
+    "suite": "graphics_parity",
+    "file": "port/linux/renderer/glue/rwmbr_gl.cpp",
+    "find": "        rampCache.failed = true;\n",
+    "replace": ""
+  },
+  {
+    "id": "M56-P11B-context-not-invalidated",
+    "covers": "REG-284",
+    "kind": "renderer",
+    "suite": "graphics_parity",
+    "file": "port/linux/renderer/glue/rwmbr_gl.cpp",
+    "find": "if (graphics_parity::Invalidate(rampCache, PortWindowGLContextGeneration())) {",
+    "replace": "if (false) {"
+  },
+  {
+    "id": "M56-P11B-lut-upload-each-frame",
+    "covers": "REG-284",
+    "kind": "renderer",
+    "suite": "graphics_parity",
+    "file": "port/linux/renderer/glue/rwmbr_gl.cpp",
+    "find": "    if (!graphics_parity::NeedsUpload(rampCache, version))\n        return;\n",
+    "replace": ""
+  },
+  {
+    "id": "M56-P11B-present-line-each-frame",
+    "covers": "REG-284",
+    "kind": "renderer",
+    "suite": "graphics_parity",
+    "file": "port/linux/renderer/glue/rwmbr_gl.cpp",
+    "find": "    if (!graphics_parity::Changed(presentNote, path, rampIdentity, fxaa, generation))\n        return;\n",
+    "replace": "    graphics_parity::Changed(presentNote, path, rampIdentity, fxaa, generation);\n"
+  },
+  {
+    "id": "M56-P11B-no-backbuffer-silent",
+    "covers": "REG-284",
+    "kind": "renderer",
+    "suite": "graphics_parity",
+    "file": "port/linux/renderer/glue/rwmbr_gl.cpp",
+    "find": "        NotePresent(false, false);\n",
+    "replace": ""
+  },
+  {
+    "id": "M56-P11B-ramp-and-blit",
+    "covers": "REG-283",
+    "kind": "renderer",
+    "suite": "graphics_parity",
+    "file": "port/linux/renderer/glue/rwmbr_gl.cpp",
+    "find": "        if (!BlitThroughRamp(source, x, y, width, height, filter)) {",
+    "replace": "        BlitThroughRamp(source, x, y, width, height, filter);\n        {"
+  },
+  {
+    "id": "M56-P11B-table-rounding",
+    "covers": "REG-283",
+    "kind": "renderer",
+    "suite": "graphics_parity",
+    "file": "port/linux/renderer/glue/rwmbr_os.cpp",
+    "find": "table[i * 3 + 0] = (unsigned char)((red[i] * 255u + 32767u) / 65535u);",
+    "replace": "table[i * 3 + 0] = (unsigned char)((red[i] * 255u) / 65535u);"
+  },
+  {
+    "id": "M56-P11B-identity-red-only",
+    "covers": "REG-283",
+    "kind": "renderer",
+    "suite": "graphics_parity",
+    "file": "port/linux/renderer/glue/rwmbr_os.cpp",
+    "find": "if (table[i * 3] != i || table[i * 3 + 1] != i || table[i * 3 + 2] != i)",
+    "replace": "if (table[i * 3] != i)"
+  },
+  {
+    "id": "M56-P11B-lookup-off-centre",
+    "covers": "REG-283",
+    "kind": "renderer",
+    "suite": "graphics_parity",
+    "file": "port/linux/renderer/glue/rwmbr_gl.cpp",
+    "find": "\"    vec3 c = texture2D(u_scene, v_uv).rgb * (255.0 / 256.0) + 0.5 / 256.0;\\n\"",
+    "replace": "\"    vec3 c = texture2D(u_scene, v_uv).rgb;\\n\""
+  },
+  {
+    "id": "M56-P11B-java-patch-offset",
+    "covers": "REG-288",
+    "kind": "java",
+    "suite": "GameBrightness",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameBrightness.java",
+    "find": "        out[SET_BRIGHTNESS + 3] = (byte) (v >>> 24);",
+    "replace": "        out[SET_BRIGHTNESS + 4] = (byte) (v >>> 24);"
+  },
+  {
+    "id": "M56-P11B-java-check2-skipped",
+    "covers": "REG-288",
+    "kind": "java",
+    "suite": "GameBrightness",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameBrightness.java",
+    "find": " || (d[SET_CHECK2] & 0xff) != 0x1d",
+    "replace": " "
+  },
+  {
+    "id": "M56-P11B-java-no-validation",
+    "covers": "REG-288",
+    "kind": "java",
+    "suite": "GameBrightness",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameBrightness.java",
+    "find": "            byte[] out = patched(readSet(f), value);\n            if (out == null)\n                return false;\n            writeAll(tmp, out);\n            if (read(readSet(tmp)) != clamp(value))\n                return false;\n",
+    "replace": "            byte[] out = readSet(f);\n            if (out == null)\n                return false;\n            out[SET_BRIGHTNESS] = (byte) value;\n            writeAll(tmp, out);\n"
+  },
+  {
+    "id": "M56-P11B-java-save-always",
+    "covers": "REG-289",
+    "kind": "java",
+    "suite": "GameBrightness",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+    "find": "        if (brightnessRow == null || !brightnessChanged)\n            return;\n        int value",
+    "replace": "        if (brightnessRow == null)\n            return;\n        int value"
+  },
+  {
+    "id": "M56-P11B-java-pending-wins",
+    "covers": "REG-289",
+    "kind": "java",
+    "suite": "GameBrightness",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+    "find": "        if (file >= 0 && pending >= 0) {",
+    "replace": "        if (false) {"
+  },
+  {
+    "id": "M56-P11B-java-conf-always",
+    "covers": "REG-289",
+    "kind": "java",
+    "suite": "GameBrightness",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameBrightness.java",
+    "find": "return pending < MIN || pending > MAX ? \"\" : \"brightness=\" + pending + \"\\n\";",
+    "replace": "return \"brightness=\" + pending + \"\\n\";"
+  },
+  {
+    "id": "M56-P11B-java-mode-always-original",
+    "covers": "REG-289",
+    "kind": "java",
+    "suite": "GameBrightness",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameBrightness.java",
+    "find": "return value == DEFAULT ? ORIGINAL : CUSTOM;",
+    "replace": "return ORIGINAL;"
+  },
+  {
+    "id": "M56-P11B-java-switch-not-followed",
+    "covers": "REG-289",
+    "kind": "java",
+    "suite": "GameBrightness",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+    "find": "            loadRadarShape();\n            loadBrightness();  // v1.1.0 (56) P11B: the newly active installation's gta_sa.set\n",
+    "replace": "            loadRadarShape();\n"
+  }
+]

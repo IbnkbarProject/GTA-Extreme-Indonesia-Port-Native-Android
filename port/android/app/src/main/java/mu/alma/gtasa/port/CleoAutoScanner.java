@@ -38,13 +38,22 @@ import java.util.Set;
  * alone, and any single pad button (a script tests Cross or L1 for what it does once on; only a pad combo such as
  * pad:L1+L2 switches one on). Of the rest, by priority: its cheat words if it has any, else its combos, else its
  * single keys if there are one or two (more is a script that reads keys as controls: no row). At most
- * MAX_ROWS_PER_SCRIPT rows.
+ * three rows (v1.1.0 (56) P03: no cap).
  *
  * v1.0.1: a script that decrypts itself is read decrypted (unwrap: CLEO's XOR 0xFF stub, as DBALL Z's DBALLZ.cs has,
  * and FYP's CLEO Cryptor, as its .GOKU files have), in memory only; a negated test_cheat (8ADC, "if not test_cheat")
  * is a cheat too; and a pack's scripts of any extension in its cleo folders (DBALL Z's 184 .GOKU, started by its .cs
- * with 0A92) make one AUTO group for the pack, at most MAX_ROWS_PER_PACK rows. CLEO/ and the packs' .cs files are
+ * with 0A92) make one AUTO group for the pack, at most eight rows (v1.1.0 (56) P03: no cap). CLEO/ and the packs' .cs files are
  * read as before.
+ *
+ * v1.1.0 (56) P03 (CLEO Smart Auto Controls): with the operand table (CleoInputAnalyzer) a script is read along the
+ * code that can run, not by a pattern: 8AB0 (0AB0 negated) is a key's release, never its switch; keys in "and" with
+ * other conditions are CONTEXTUAL; every other key or button the script reads stays as CONTROLS instead of being
+ * dropped; what cannot be told is UNRESOLVED. The v55 caps (3 rows a script, 2 single keys, 8 rows a pack, 64
+ * findings) are gone: only CleoInputAnalyzer.MAX_FINDINGS bounds a script. When the walk cannot reach the end (an
+ * unknown command, data in the code), the pattern scan above is the fallback and the script says so (partial).
+ * Analyses are cached by (path, size, mtime, the tables' version). A shortcut is GLOBAL: every script testing that
+ * key sees it (a key cannot be sent to one script's thread alone); conflicts between scripts are listed instead.
  */
 final class CleoAutoScanner {
 
@@ -55,21 +64,18 @@ final class CleoAutoScanner {
     /** The largest script read (a .cs larger than this is not one the scanner can make sense of). */
     static final int MAX_SCRIPT_BYTES = 2 * 1024 * 1024;
 
-    /** v1.0.0 (v41): most rows one script adds: its switches, not every key it reads (was 16). */
-    static final int MAX_ROWS_PER_SCRIPT = 3;
-
-    /** v1.0.0 (v41): more single keys than this is a script reading its controls, not a shortcut: no row. */
+    /**
+     * v1.0.0 (v41): more single keys than this is a script reading its controls, not its switch. v1.1.0 (56) P03:
+     * they are kept, as CONTROLS rows (no longer dropped).
+     */
     static final int MAX_SINGLE_KEYS = 2;
-
-    /** v1.0.1: most rows the scripts of a pack's cleo folders other than its .cs files add, as one group. */
-    static final int MAX_ROWS_PER_PACK = 8;
 
     /** v1.0.1: a pack's sub-scripts at most (DBALL Z has 184), and the bytes read of them all. */
     static final int MAX_PACK_SCRIPTS = 400;
     static final long MAX_PACK_BYTES = 64L * 1024 * 1024;
 
-    /** Findings kept of each kind while scanning (a guard against a huge script; the choice needs only a few). */
-    private static final int MAX_FOUND = 64;
+    /** Findings kept of each kind while scanning: a guard against a huge script (v1.1.0 (56) P03: was 64). */
+    private static final int MAX_FOUND = CleoInputAnalyzer.MAX_FINDINGS;
 
     /**
      * v1.0.0 (v41): keys a script reads as its own controls, never as its switch: LMB, RMB, MMB, Backspace, Enter,
@@ -99,20 +105,18 @@ final class CleoAutoScanner {
     }
 
     /**
-     * v1.0.0 (v41): which of a script's findings become rows: the cheats if any, else the combos, else one or two
-     * single keys; at most MAX_ROWS_PER_SCRIPT of them, in the code's order.
+     * v1.0.0 (v41): which of a script's findings are its switches: the cheats if any, else the combos, else one or two
+     * single keys, in the code's order. v1.1.0 (56) P03: all of them (the cap of 3 is gone); the pattern scan's
+     * fallback only, CleoInputAnalyzer classifies the walked code itself.
      */
     static List<String> choose(Collection<String> cheats, Collection<String> combos, Collection<String> singles) {
-        List<String> from;
         if (!cheats.isEmpty())
-            from = new ArrayList<String>(cheats);
-        else if (!combos.isEmpty())
-            from = new ArrayList<String>(combos);
-        else if (!singles.isEmpty() && singles.size() <= MAX_SINGLE_KEYS)
-            from = new ArrayList<String>(singles);
-        else
-            from = new ArrayList<String>();
-        return from.size() > MAX_ROWS_PER_SCRIPT ? from.subList(0, MAX_ROWS_PER_SCRIPT) : from;
+            return new ArrayList<String>(cheats);
+        if (!combos.isEmpty())
+            return new ArrayList<String>(combos);
+        if (!singles.isEmpty() && singles.size() <= MAX_SINGLE_KEYS)
+            return new ArrayList<String>(singles);
+        return new ArrayList<String>();
     }
 
     private static final int OP_IF = 0x00D6, OP_KEY = 0x0AB0, OP_PAD = 0x00E1, OP_CHEAT = 0x0ADC;
@@ -122,6 +126,39 @@ final class CleoAutoScanner {
         final String file;   // the file name, as it is on disk
         final List<ModControls.Shortcut> rows = new ArrayList<ModControls.Shortcut>();
         String name;         // v1.0.1: the heading's title when not the file's (a pack's group)
+        // v1.1.0 (56) P03: the class of each row (ACTIVATION, COMBINATION, CHEAT), the script's other keys
+        // (CONTEXTUAL, CONTROLS) with theirs, what could not be read, conflicts with other scripts
+        final List<CleoInputAnalyzer.Kind> rowKinds = new ArrayList<CleoInputAnalyzer.Kind>();
+        final List<ModControls.Shortcut> extra = new ArrayList<ModControls.Shortcut>();
+        final List<CleoInputAnalyzer.Kind> extraKinds = new ArrayList<CleoInputAnalyzer.Kind>();
+        final List<String> unresolved = new ArrayList<String>();
+        final List<String> conflicts = new ArrayList<String>();
+        boolean partial;     // the walk did not reach the end: the pattern scan's answer
+        String reason = "";
+
+        int actionCount() {
+            int count = 0;
+            for (ModControls.Shortcut row : rows)
+                if (row.detectedAction)
+                    count++;
+            for (ModControls.Shortcut row : extra)
+                if (row.candidate) count++;
+            return count;
+        }
+
+        boolean empty() {
+            return rows.isEmpty() && extra.isEmpty() && unresolved.isEmpty();
+        }
+
+        void add(CleoInputAnalyzer.Kind kind, ModControls.Shortcut row) {
+            if (kind == CleoInputAnalyzer.Kind.CONTROLS || kind == CleoInputAnalyzer.Kind.CONTEXTUAL) {
+                extra.add(row);
+                extraKinds.add(kind);
+            } else {
+                rows.add(row);
+                rowKinds.add(kind);
+            }
+        }
 
         Script(String file) {
             this.file = file;
@@ -326,20 +363,74 @@ final class CleoAutoScanner {
         return word.length() > 0 ? word.toString() : null;
     }
 
-    /** What one script's code tests. */
+    /** What one script's code tests (the pattern scan: v55's reading, the fallback). */
     static Script scan(String file, byte[] data) {
+        return scan(file, data, null);
+    }
+
+    /** v1.1.0 (56) P03: what one script's code tests, walked with analyzer when there is one. */
+    static Script scan(String file, byte[] data, CleoInputAnalyzer analyzer) {
+        byte[] code = unwrap(data);
+        CleoInputAnalyzer.Result result = analyzer != null ? analyzer.analyse(code) : null;
+        return fromResult(file, file.toLowerCase(Locale.ROOT), null, code, result);
+    }
+
+    static final String ANALOG_NOTE = "stik analog (dibaca skrip; kendali analog, bukan shortcut)";
+
+    private static Script fromResult(String file, String source, String title, byte[] code,
+                                     CleoInputAnalyzer.Result result) {
         Script script = new Script(file);
-        // v1.0.0 (v41): each kind apart (choose)
+        script.name = title;
+        String label = script.title();
+        if (result != null && result.complete) {
+            for (CleoInputAnalyzer.Finding f : result.findings) {
+                if (f.kind == CleoInputAnalyzer.Kind.UNRESOLVED) {
+                    script.unresolved.add(f.value);
+                    continue;
+                }
+                if (f.value.equals("analog")) {
+                    // the sticks are read (0494, 00E1 0..3): the analogue control, never a shortcut
+                    script.unresolved.add(ANALOG_NOTE);
+                    continue;
+                }
+                ModControls.Shortcut row = ModControls.shortcut(label, f.value);
+                if (row == null)
+                    continue;
+                row.source = source;
+                row.detectedAction = !f.negatedOnly && (f.kind == CleoInputAnalyzer.Kind.CHEAT
+                        || (f.kind == CleoInputAnalyzer.Kind.COMBINATION && row.codes.length >= 2)
+                        || (f.kind == CleoInputAnalyzer.Kind.ACTIVATION && row.codes.length == 1
+                        && !noiseKey(row.codes[0])));
+                row.candidate = !f.negatedOnly && row.type == ModControls.KEYS
+                        && row.codes.length == 1 && !noiseKey(row.codes[0])
+                        && (f.kind == CleoInputAnalyzer.Kind.CONTROLS || f.kind == CleoInputAnalyzer.Kind.CONTEXTUAL);
+                if (f.negatedOnly)
+                    row.hint = row.hint + " (lepas)";
+                script.add(f.kind, row);
+            }
+            return script;
+        }
+        // the fallback: v55's pattern scan, every finding kept
+        script.partial = result != null;
+        script.reason = result != null ? result.reason + " @0x" + Integer.toHexString(Math.max(0, result.reasonOffset))
+                .toUpperCase(Locale.ROOT) : "";
         Set<String> cheats = new LinkedHashSet<String>(), combos = new LinkedHashSet<String>(),
                 singles = new LinkedHashSet<String>();
-        find(unwrap(data), cheats, combos, singles);
-        String title = script.title();
-        for (String value : choose(cheats, combos, singles)) {
-            ModControls.Shortcut row = ModControls.shortcut(title, value);
+        find(code, cheats, combos, singles);
+        List<String> chosen = choose(cheats, combos, singles);
+        List<String> all = new ArrayList<String>(cheats);
+        all.addAll(combos);
+        all.addAll(singles);
+        for (String value : all) {
+            ModControls.Shortcut row = ModControls.shortcut(label, value);
             if (row == null)
                 continue;
-            row.source = file.toLowerCase(Locale.ROOT);
-            script.rows.add(row);
+            row.source = source;
+            CleoInputAnalyzer.Kind kind = !chosen.contains(value) ? CleoInputAnalyzer.Kind.CONTROLS
+                    : value.startsWith("cheat:") ? CleoInputAnalyzer.Kind.CHEAT
+                    : cheats.isEmpty() && combos.contains(value) ? CleoInputAnalyzer.Kind.COMBINATION
+                    : CleoInputAnalyzer.Kind.ACTIVATION;
+            script.add(kind, row);
         }
         return script;
     }
@@ -403,9 +494,110 @@ final class CleoAutoScanner {
     /**
      * v1.0.1: a pack's sub-scripts as one group (title the pack): its cheats, then its combos, then its single keys
      * (those that aren't a mod's movement or camera keys, and only up to MAX_SINGLE_KEYS + 2 of them), at most
-     * MAX_ROWS_PER_PACK rows. source of each row: "pack:" and the pack's lower-case name.
+     * eight rows until v56 (no cap now). source of each row: "pack:" and the pack's lower-case name.
      */
     static Script scanPack(String pack, List<byte[]> scripts) {
+        return scanPack(pack, scripts, null);
+    }
+
+    /**
+     * v1.1.0 (56) P03: with analyzer, each sub-script walked and the pack's findings merged (one value once, in its
+     * strongest class, at most CleoInputAnalyzer.MAX_FINDINGS); a sub-script the walk cannot finish adds its pattern
+     * scan. No cap of 8 rows.
+     */
+    static Script scanPack(String pack, List<byte[]> scripts, CleoInputAnalyzer analyzer) {
+        if (analyzer == null)
+            return scanPackPattern(pack, scripts);
+        String source = "pack:" + pack.toLowerCase(Locale.ROOT);
+        Script merged = new Script(pack + "/cleo");
+        merged.name = pack;
+        Map<String, CleoInputAnalyzer.Kind> kinds = new LinkedHashMap<String, CleoInputAnalyzer.Kind>();
+        Map<String, ModControls.Shortcut> rows = new LinkedHashMap<String, ModControls.Shortcut>();
+        for (byte[] data : scripts) {
+            byte[] code = unwrap(data);
+            Script one = fromResult(pack + "/cleo", source, pack, code, analyzer.analyse(code));
+            if (one.partial) {
+                merged.partial = true;
+                if (merged.reason.isEmpty())
+                    merged.reason = one.reason;
+            }
+            for (int i = 0; i < one.rows.size() + one.extra.size(); i++) {
+                boolean main = i < one.rows.size();
+                ModControls.Shortcut row = main ? one.rows.get(i) : one.extra.get(i - one.rows.size());
+                CleoInputAnalyzer.Kind kind = main ? one.rowKinds.get(i) : one.extraKinds.get(i - one.rows.size());
+                String key = row.type + ":" + Arrays.toString(sortedCodes(row)) + ":" + row.word;
+                CleoInputAnalyzer.Kind had = kinds.get(key);
+                if (had == null && kinds.size() >= CleoInputAnalyzer.MAX_FINDINGS)
+                    continue;
+                if (had == null || (row.detectedAction && !rows.get(key).detectedAction)
+                        || (row.candidate && !rows.get(key).candidate && !rows.get(key).detectedAction)
+                        || (row.detectedAction == rows.get(key).detectedAction && row.candidate == rows.get(key).candidate
+                            && kind.ordinal() < had.ordinal())) {
+                    kinds.put(key, kind);
+                    rows.put(key, row);
+                }
+            }
+            for (String u : one.unresolved)
+                if (!merged.unresolved.contains(u) && merged.unresolved.size() < CleoInputAnalyzer.MAX_FINDINGS)
+                    merged.unresolved.add(u);
+        }
+        // Match both the jump script and the move script by content. A renamed
+        // directory is harmless, a different pack named Saitama is not a match.
+        boolean entry = false, moves = false;
+        for (byte[] data : scripts) {
+            if (data.length == 24611)
+                entry |= fingerprint(data, "0029384c9d87997afaf4cc496dbde8870c396f3ca486f161c655cc6fe4ddf943");
+            if (data.length == 531051)
+                moves |= fingerprint(data, "87a1fee547517bddc15f53fcb74b9e50a65e97752e22d153300031edf9f03fa9");
+        }
+        if (entry && moves) {
+            // C alone is a component of the documented Space+C double jump.
+            rows.remove(shortcutKey(ModControls.shortcut("", "C")));
+            for (String[] pair : SAITAMA) {
+                ModControls.Shortcut row = ModControls.shortcut(pair[1],pair[0]);
+                if (row == null) continue;
+                row.source = source;
+                row.detectedAction = row.documented = true;
+                merged.add(row.type == ModControls.CHEAT ? CleoInputAnalyzer.Kind.CHEAT
+                        : row.codes.length > 1 ? CleoInputAnalyzer.Kind.COMBINATION
+                        : CleoInputAnalyzer.Kind.ACTIVATION,row);
+                rows.remove(shortcutKey(row));
+            }
+        }
+        for (Map.Entry<String, ModControls.Shortcut> e : rows.entrySet())
+            merged.add(kinds.get(e.getKey()), e.getValue());
+        return merged;
+    }
+
+    private static boolean fingerprint(byte[] data, String hex) {
+        try {
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(data);
+            for (int i=0;i<hash.length;i++)
+                if ((hash[i]&255) != Integer.parseInt(hex.substring(i*2,i*2+2),16)) return false;
+            return true;
+        } catch (java.security.NoSuchAlgorithmException ignored) {
+            return false;
+        }
+    }
+
+    // TommyV5, Readme (instruction).txt, Controls. No script contents are bundled.
+    private static final String[][] SAITAMA = {
+        {"cheat:STM","Menu Saitama"},{"SHIFT","Pilih"},{"F","Batal / hentikan jurus"},
+        {"cheat:STD","Kembali normal"},
+        {"1","Consecutive Punches"},{"2","Serious Side Steps"},{"3","Serious Table Flip"},
+        {"4","Serious Sneeze"},{"5","Serious Punch"},{"6","Kombo udara"},{"U","Kombo udara · mobil"},
+        {"7","Kombo darat"},{"I","Kombo darat · mobil"},{"8","Bargain Day Punch"},
+        {"9","Death Punch"},{"0","Omni Directional Punch"},{"CTRL","Serang"},{"LMB","Serang · mouse"},
+        {"RMB","Kamera jurus"},{"Z+1","Teleport maju"},{"Z+2","Teleport mundur"},
+        {"Z+3","Teleport ke tanah"},{"Z+Q","Teleport kiri"},{"Z+E","Teleport kanan"},
+        {"SPACE","Lompat"},{"SPACE+C","Lompat ganda"},{"X","Lompat bermuatan"},{"G","Turun cepat"},
+        {"COMMA","Aktifkan super sprint"},{"SHIFT+W","Lari cepat"},{"PERIOD","Sprint normal"},
+        {"P","Push-up"},{"0xBA","Ekspresi 1"},{"0xDE","Ekspresi 2"},
+        {"cheat:STA","Menu sekutu"},{"cheat:STE","Menu musuh"},{"SHIFT+CTRL+F","Bubarkan sekutu"}
+    };
+
+    /** the pattern scan of a pack (v1.0.1), every finding kept */
+    private static Script scanPackPattern(String pack, List<byte[]> scripts) {
         Set<String> cheats = new LinkedHashSet<String>(), combos = new LinkedHashSet<String>(),
                 singles = new LinkedHashSet<String>();
         for (byte[] data : scripts)
@@ -417,19 +609,21 @@ final class CleoAutoScanner {
         }
         List<String> chosen = new ArrayList<String>(cheats);
         chosen.addAll(combos);
-        if (singles.size() <= MAX_SINGLE_KEYS + 2)
-            chosen.addAll(singles);
+        boolean singlesAreSwitches = singles.size() <= MAX_SINGLE_KEYS + 2;
         Script script = new Script(pack + "/cleo");
         script.name = pack;
         String source = "pack:" + pack.toLowerCase(Locale.ROOT);
-        for (String value : chosen) {
-            if (script.rows.size() >= MAX_ROWS_PER_PACK)
-                break;
+        List<String> all = new ArrayList<String>(chosen);
+        all.addAll(singles);
+        for (String value : all) {
             ModControls.Shortcut row = ModControls.shortcut(pack, value);
             if (row == null)
                 continue;
             row.source = source;
-            script.rows.add(row);
+            CleoInputAnalyzer.Kind kind = value.startsWith("cheat:") ? CleoInputAnalyzer.Kind.CHEAT
+                    : combos.contains(value) ? CleoInputAnalyzer.Kind.COMBINATION
+                    : singlesAreSwitches ? CleoInputAnalyzer.Kind.ACTIVATION : CleoInputAnalyzer.Kind.CONTROLS;
+            script.add(kind, row);
         }
         return script;
     }
@@ -620,6 +814,65 @@ final class CleoAutoScanner {
      * ini already.
      */
     static List<Script> scanFolder(File gameDir, Collection<String> offPacks, ModControls.Config config) {
+        return scanFolder(gameDir, offPacks, config, null);
+    }
+
+    /** v1.1.0 (56) P03: analyses by (path, size, mtime, the tables' version), bounded */
+    static final int CACHE_ENTRIES = 512;
+    private static final Map<String, Script> CACHE = java.util.Collections.synchronizedMap(
+            new LinkedHashMap<String, Script>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Script> eldest) {
+                    return size() > CACHE_ENTRIES;
+                }
+            });
+
+    static int cacheSize() {
+        return CACHE.size();
+    }
+
+    static void clearCache() {
+        CACHE.clear();
+    }
+
+    private static String cacheKey(File file, CleoInputAnalyzer analyzer) {
+        return (analyzer == null ? "pattern" : analyzer.version()) + "\u0000" + file.getAbsolutePath() + "\u0000"
+                + file.length() + "\u0000" + file.lastModified();
+    }
+
+    /** a copy, so the caller's removals never reach the cache */
+    private static Script copy(Script s) {
+        Script c = new Script(s.file);
+        c.name = s.name;
+        c.partial = s.partial;
+        c.reason = s.reason;
+        c.rows.addAll(s.rows);
+        c.rowKinds.addAll(s.rowKinds);
+        c.extra.addAll(s.extra);
+        c.extraKinds.addAll(s.extraKinds);
+        c.unresolved.addAll(s.unresolved);
+        return c;
+    }
+
+    static Script scanFile(File file, CleoInputAnalyzer analyzer) {
+        String key = cacheKey(file, analyzer);
+        Script cached = CACHE.get(key);
+        if (cached != null)
+            return copy(cached);
+        byte[] data = read(file);
+        if (data == null)
+            return null;
+        Script script = scan(file.getName(), data, analyzer);
+        CACHE.put(key, copy(script));
+        return script;
+    }
+
+    /**
+     * v1.1.0 (56) P03: the AUTO tab with analyzer (null: the pattern scan alone). Then the conflicts: a key or combo
+     * that switches two scripts (both see it: a shortcut is global), or switches one and is another's control.
+     */
+    static List<Script> scanFolder(File gameDir, Collection<String> offPacks, ModControls.Config config,
+                                   CleoInputAnalyzer analyzer) {
         List<Script> out = new ArrayList<Script>();
         Set<String> covered = new HashSet<String>();
         Set<String> coveredPacks = new HashSet<String>();
@@ -644,16 +897,11 @@ final class CleoAutoScanner {
             if (SKIPPED.contains(name) || covered.contains(name)
                     || (pack != null && coveredPacks.contains(pack.toLowerCase(Locale.ROOT))))
                 continue;
-            byte[] data = read(entry.getValue());
-            if (data == null)
+            Script script = scanFile(entry.getValue(), analyzer);
+            if (script == null)
                 continue;
-            Script script = scan(entry.getValue().getName(), data);
-            for (int i = script.rows.size() - 1; i >= 0; i--) {
-                ModControls.Shortcut row = script.rows.get(i);
-                if (taken.contains(row.type + ":" + Arrays.toString(sortedCodes(row)) + ":" + row.word))
-                    script.rows.remove(i);
-            }
-            if (!script.rows.isEmpty())
+            dropTaken(script, taken);
+            if (!script.empty())
                 out.add(script);
         }
         // v1.0.1: the packs' sub-scripts, one group a pack
@@ -668,16 +916,75 @@ final class CleoAutoScanner {
                 if (looksLikeScript(data))
                     codes.add(data);
             }
-            Script script = scanPack(pack, codes);
-            for (int i = script.rows.size() - 1; i >= 0; i--) {
-                ModControls.Shortcut row = script.rows.get(i);
-                if (taken.contains(row.type + ":" + Arrays.toString(sortedCodes(row)) + ":" + row.word))
-                    script.rows.remove(i);
-            }
-            if (!script.rows.isEmpty())
+            Script script = scanPack(pack, codes, analyzer);
+            dropTaken(script, taken);
+            if (!script.empty())
                 out.add(script);
         }
+        conflicts(out);
         return out;
+    }
+
+    /** an ini row covers the same shortcut: the AUTO tab does not repeat it (its switches only; v55's rule) */
+    private static void dropTaken(Script script, Set<String> taken) {
+        for (int i = script.rows.size() - 1; i >= 0; i--) {
+            ModControls.Shortcut row = script.rows.get(i);
+            if (!row.documented && taken.contains(row.type + ":" + Arrays.toString(sortedCodes(row)) + ":" + row.word)) {
+                script.rows.remove(i);
+                script.rowKinds.remove(i);
+            }
+        }
+    }
+
+    /** v1.1.0 (56) P03: "K: juga aktivasi di X" / "K: kontrol di X (kondisi berbeda)" on each script's switches */
+    static void conflicts(List<Script> scripts) {
+        Map<String, List<String>> switches = new LinkedHashMap<String, List<String>>();
+        Map<String, List<String>> controls = new LinkedHashMap<String, List<String>>();
+        for (Script s : scripts) {
+            for (ModControls.Shortcut row : s.rows)
+                switches.computeIfAbsent(shortcutKey(row), k -> new ArrayList<String>()).add(s.title());
+            for (ModControls.Shortcut row : s.extra)
+                controls.computeIfAbsent(shortcutKey(row), k -> new ArrayList<String>()).add(s.title());
+        }
+        for (Script s : scripts) {
+            s.conflicts.clear();
+            for (ModControls.Shortcut row : s.rows) {
+                String key = shortcutKey(row);
+                List<String> others = new ArrayList<String>(new LinkedHashSet<String>(switches.get(key)));
+                others.remove(s.title());
+                if (!others.isEmpty())
+                    s.conflicts.add(row.hint + ": juga aktivasi di " + String.join(", ", others));
+                List<String> uses = controls.get(key);
+                if (uses != null) {
+                    List<String> ctl = new ArrayList<String>(new LinkedHashSet<String>(uses));
+                    ctl.remove(s.title());
+                    if (!ctl.isEmpty())
+                        s.conflicts.add(row.hint + ": kontrol di " + String.join(", ", ctl) + " (kondisi berbeda)");
+                }
+            }
+        }
+    }
+
+    /** v1.1.0 (56) P03 (the AUTO tab's [+]): what the floating-shortcut dialog takes for a row: "CTRL+K", "Z", a cheat's word; null for pad rows */
+    static String shortcutKeys(ModControls.Shortcut shortcut) {
+        if (shortcut.type == ModControls.CHEAT)
+            return shortcut.word;
+        if (shortcut.type != ModControls.KEYS || shortcut.codes.length == 0)
+            return null;
+        StringBuilder b = new StringBuilder();
+        for (int vk : shortcut.codes) {
+            String name = ModControls.keyName(vk);
+            if (FloatingShortcut.keyCode(name) == -1)
+                return null;
+            if (b.length() > 0)
+                b.append('+');
+            b.append(name);
+        }
+        return b.toString();
+    }
+
+    private static String shortcutKey(ModControls.Shortcut row) {
+        return row.type + ":" + Arrays.toString(sortedCodes(row)) + ":" + row.word;
     }
 
     /**

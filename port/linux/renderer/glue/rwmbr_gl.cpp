@@ -13,11 +13,17 @@
 // (the camera's copies for the post effects, a read of its pixels, the swap and its screenshots) reads it resolved
 // into a single-sampled framebuffer first, as D3D9's StretchRect and GetRenderTargetData read a multisampled surface.
 #include <GLES2/gl2.h>
+#if defined(__ANDROID__)
+#include <time.h>
+#include "../../platform/world_scale.h"
+bool PortWorldRect(int &,int &,unsigned &,unsigned &);
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../../platform/graphics_parity.h"
 #include "../../platform/platform.h"
 #include "../OSWrapper/OS_BASE/OS/OSSystem.h"
 #include "fxaa_glsl.h"
@@ -186,6 +192,10 @@ void SizeBackBuffer()
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glDeleteFramebuffers(1, &backFramebuffer);
         backFramebuffer = 0;
+        if (backColour) { glDeleteRenderbuffers(1, &backColour); backColour = 0; }
+        if (backDepth) { glDeleteRenderbuffers(1, &backDepth); backDepth = 0; }
+        if (resolveFramebuffer) { glDeleteFramebuffers(1, &resolveFramebuffer); resolveFramebuffer = 0; }
+        if (resolveColour) { glDeleteRenderbuffers(1, &resolveColour); resolveColour = 0; }
     }
     // Phase 7G: always, so port.log proves the size the game really renders at (7F's scaled modes fell back to native)
     int windowWidth = 0, windowHeight = 0;
@@ -218,9 +228,13 @@ GLuint ReadableBackBuffer()
 void Screenshot(int frame, int width, int height, const char *what)
 {
     char name[1024];
-    if (!PortRendererScreenshotName(frame, name, sizeof(name)))
+    if (width <= 0 || height <= 0 || !PortRendererScreenshotName(frame, name, sizeof(name)))
         return;
-    unsigned char *pixels = (unsigned char *)malloc((size_t)width * height * 4);
+    if ((size_t)width > ((size_t)-1) / 4u / (size_t)height)
+        return;
+    unsigned char *pixels = (unsigned char *)malloc((size_t)width * (size_t)height * 4u);
+    if (!pixels)
+        return;
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     PortRendererWriteScreenshot(name, frame, what, width, height, pixels);
     free(pixels);
@@ -306,7 +320,15 @@ void PortRendererBlitFromBackBuffer(int srcX0, int srcY0, int srcX1, int srcY1, 
     if (scissor)
         glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, ReadableBackBuffer());
-    blitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    GLenum filter=GL_NEAREST;
+#if defined(__ANDROID__)
+    unsigned w=0,h=0;
+    if (PortWorldRect(srcX0,srcY0,w,h)) {
+        PortWorldRect(srcX1,srcY1,w,h);
+        filter=GL_LINEAR;
+    }
+#endif
+    blitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, GL_COLOR_BUFFER_BIT, filter);
     if (scissor)
         glEnable(GL_SCISSOR_TEST);
 }
@@ -348,8 +370,13 @@ GLuint rampProgram, rampBuffer, rampTable, rampScene, rampFramebuffer;
 GLuint fxaaProgram;  // the ramp's with the port's FXAA first (fxaa_glsl.h), made when FXAA is first on
 GLint fxaaTexel;     // its uniform: a texel's size in the scene's coordinates
 int rampSceneWidth, rampSceneHeight;
-unsigned rampTableVersion = ~0u;  // the ramp's version (PortRendererGetGammaRamp's) in the table
+// v1.1.0 (56) P11B: the context the objects above were made in, the ramp's version (PortRendererGetGammaRamp's) in
+// the table, and a program that didn't build (not built again each frame: it was, before P11B)
+graphics_parity::RampCache rampCache;
+graphics_parity::PresentNote presentNote;  // the last [graphics-parity] present line
 bool rampOn, fxaaOn, fxaaFailed;
+bool rampIdentity = true;  // the ramp as set, whether or not it can be drawn
+unsigned rampVersion;      // and its version
 
 const char rampVertexShader[] = "attribute vec2 a_position;\n"
                                 "varying vec2 v_uv;\n"
@@ -396,6 +423,8 @@ const char fxaaFragmentShader[] = "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
 GLuint CompileRampShader(GLenum type, const char *source)
 {
     GLuint shader = glCreateShader(type);
+    if (!shader)
+        return 0;
     glShaderSource(shader, 1, &source, NULL);
     glCompileShader(shader);
     GLint compiled = 0;
@@ -404,6 +433,8 @@ GLuint CompileRampShader(GLenum type, const char *source)
         char log[1024] = "";
         glGetShaderInfoLog(shader, sizeof(log), NULL, log);
         fprintf(stderr, "renderer: gamma ramp shader: %s\n", log);
+        glDeleteShader(shader);
+        return 0;
     }
     return shader;
 }
@@ -413,7 +444,17 @@ GLuint MakeRampProgram(const char *fragmentSource, const char *what)
 {
     GLuint vertex = CompileRampShader(GL_VERTEX_SHADER, rampVertexShader);
     GLuint fragment = CompileRampShader(GL_FRAGMENT_SHADER, fragmentSource);
+    if (!vertex || !fragment) {
+        if (vertex) glDeleteShader(vertex);
+        if (fragment) glDeleteShader(fragment);
+        return 0;
+    }
     GLuint program = glCreateProgram();
+    if (!program) {
+        glDeleteShader(vertex);
+        glDeleteShader(fragment);
+        return 0;
+    }
     glAttachShader(program, vertex);
     glAttachShader(program, fragment);
     glBindAttribLocation(program, 0, "a_position");
@@ -442,9 +483,16 @@ bool MakeRampResources()
 {
     if (rampProgram)
         return true;
-    rampProgram = MakeRampProgram(rampFragmentShader, "gamma ramp");
-    if (!rampProgram)
+    if (rampCache.failed)
         return false;
+    rampProgram = MakeRampProgram(rampFragmentShader, "gamma ramp");
+    if (!rampProgram) {
+        rampCache.failed = true;
+        fprintf(stderr, "[graphics-parity] error: the gamma ramp's program doesn't build (context %u): the brightness "
+                        "is not applied, the back buffer is blitted as it is\n",
+                rampCache.generation);
+        return false;
+    }
 
     static const GLfloat quad[] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
     GLint savedBuffer;
@@ -464,9 +512,18 @@ bool MakeRampResources()
 // identity's table then)
 void UpdateRampTable()
 {
+    // v1.1.0 (56) P11B: objects of another GL context mean nothing in this one: made again, the table uploaded again
+    if (graphics_parity::Invalidate(rampCache, PortWindowGLContextGeneration())) {
+        rampProgram = rampBuffer = rampTable = rampScene = rampFramebuffer = 0;
+        fxaaProgram = 0;
+        fxaaFailed = false;
+        rampSceneWidth = rampSceneHeight = 0;
+    }
     unsigned char table[256 * 3];
     bool identity;
     unsigned version = PortRendererGetGammaRamp(table, &identity);
+    rampIdentity = identity;
+    rampVersion = version;
     rampOn = !identity;
     fxaaOn = PortRendererFxaa() && !fxaaFailed;
     if (fxaaOn && !fxaaProgram && MakeRampResources()) {
@@ -476,13 +533,15 @@ void UpdateRampTable()
         if (fxaaProgram)
             fxaaTexel = glGetUniformLocation(fxaaProgram, "u_texel");
     }
-    if ((!rampOn && !fxaaOn) || version == rampTableVersion)
+    if (!rampOn && !fxaaOn)
         return;
     if (!MakeRampResources()) {
         rampOn = fxaaOn = false;
         return;
     }
-    rampTableVersion = version;
+    if (!graphics_parity::NeedsUpload(rampCache, version))
+        return;
+    rampCache.tableVersion = version;
     if (identity)
         for (int i = 0; i < 256 * 3; i++)
             table[i] = (unsigned char)(i / 3);
@@ -493,6 +552,65 @@ void UpdateRampTable()
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
+
+// A context-local VAO keeps the fullscreen passes from querying every game
+// vertex attribute on every frame. Drivers without ES3 keep the original path.
+struct ScreenQuadState {
+    using Bind = void (*)(GLuint);
+    using Gen = void (*)(GLsizei,GLuint *);
+    Bind bind = nullptr;
+    GLint old = 0;
+    GLint numAttributes = 0, enabled[32], size0, type0, normalized0, stride0, buffer0;
+    void *pointer0;
+    void save() {
+#if defined(__ANDROID__)
+        static unsigned generation;
+        static GLuint vao;
+        static Bind use;
+        unsigned now = PortWindowGLContextGeneration();
+        if (generation != now || !generation) {
+            generation = now;
+            vao = 0;
+            const char *ver = (const char *)glGetString(GL_VERSION);
+            if (ver && strstr(ver,"OpenGL ES 3.")) {
+                use = (Bind)PortWindowGLGetProcAddress("glBindVertexArray");
+                Gen gen = (Gen)PortWindowGLGetProcAddress("glGenVertexArrays");
+                if (use && gen) gen(1,&vao);
+            }
+        }
+        if (vao && use) {
+            bind = use;
+            glGetIntegerv(0x85B5 /* GL_VERTEX_ARRAY_BINDING */, &old);
+            bind(vao);
+            return;
+        }
+#endif
+        glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &numAttributes);
+        if (numAttributes > 32)
+            numAttributes = 32;
+        for (int i = 0; i < numAttributes; i++) {
+            glGetVertexAttribiv(i, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &enabled[i]);
+            if (i && enabled[i])
+                glDisableVertexAttribArray(i);
+        }
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_SIZE, &size0);
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_TYPE, &type0);
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED, &normalized0);
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &stride0);
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &buffer0);
+        glGetVertexAttribPointerv(0, GL_VERTEX_ATTRIB_ARRAY_POINTER, &pointer0);
+    }
+    void restore() {
+        if (bind) { bind((GLuint)old); return; }
+        glBindBuffer(GL_ARRAY_BUFFER, buffer0);
+        glVertexAttribPointer(0, size0, type0, normalized0, stride0, pointer0);
+        for (int i = 0; i < numAttributes; i++)
+            if (enabled[i])
+                glEnableVertexAttribArray(i);
+            else if (!i)
+                glDisableVertexAttribArray(i);
+    }
+};
 
 // on the GL thread, in place of the swap's blit: the back buffer (source: it or its resolve) into the window's
 // rectangle through the ramp and FXAA, or false if the ramp is the identity and FXAA off (the caller blits)
@@ -514,15 +632,32 @@ bool BlitThroughRamp(GLuint source, int x, int y, int width, int height, GLenum 
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &savedBuffer);
 
     // the back buffer into a texture of its size
+    if (!rampScene || !rampFramebuffer || backWidth <= 0 || backHeight <= 0) {
+        glBindTexture(GL_TEXTURE_2D, savedTextures[0]);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, savedTextures[1]);
+        glActiveTexture(savedActive);
+        return false;
+    }
     glBindTexture(GL_TEXTURE_2D, rampScene);
     if (rampSceneWidth != backWidth || rampSceneHeight != backHeight) {
-        rampSceneWidth = backWidth;
-        rampSceneHeight = backHeight;
+        while (glGetError() != GL_NO_ERROR) {}
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, backWidth, backHeight, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glBindFramebuffer(GL_FRAMEBUFFER, rampFramebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rampScene, 0);
+        if (glGetError() != GL_NO_ERROR || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            rampSceneWidth = rampSceneHeight = 0;
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glBindTexture(GL_TEXTURE_2D, savedTextures[0]);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, savedTextures[1]);
+            glActiveTexture(savedActive);
+            return false;
+        }
+        rampSceneWidth = backWidth;
+        rampSceneHeight = backHeight;
     }
     // FXAA's taps are bilinear
     if (fxaaOn)
@@ -542,24 +677,8 @@ bool BlitThroughRamp(GLuint source, int x, int y, int width, int height, GLenum 
     glDisable(GL_CULL_FACE);
     glDisable(GL_STENCIL_TEST);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    GLint numAttributes = 0;
-    glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &numAttributes);
-    if (numAttributes > 32)
-        numAttributes = 32;
-    GLint enabled[32];
-    for (int i = 0; i < numAttributes; i++) {
-        glGetVertexAttribiv(i, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &enabled[i]);
-        if (i && enabled[i])
-            glDisableVertexAttribArray(i);
-    }
-    GLint size0, type0, normalized0, stride0, buffer0;
-    void *pointer0;
-    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_SIZE, &size0);
-    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_TYPE, &type0);
-    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED, &normalized0);
-    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &stride0);
-    glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &buffer0);
-    glGetVertexAttribPointerv(0, GL_VERTEX_ATTRIB_ARRAY_POINTER, &pointer0);
+    ScreenQuadState quad;
+    quad.save();
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(x, y, width, height);
@@ -576,13 +695,7 @@ bool BlitThroughRamp(GLuint source, int x, int y, int width, int height, GLenum 
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
     // the render queue's state as it was
-    glBindBuffer(GL_ARRAY_BUFFER, buffer0);
-    glVertexAttribPointer(0, size0, type0, normalized0, stride0, pointer0);
-    for (int i = 0; i < numAttributes; i++)
-        if (enabled[i])
-            glEnableVertexAttribArray(i);
-        else if (!i)
-            glDisableVertexAttribArray(i);
+    quad.restore();
     glBindBuffer(GL_ARRAY_BUFFER, savedBuffer);
     glUseProgram(savedProgram);
     glBindTexture(GL_TEXTURE_2D, savedTextures[0]);
@@ -601,9 +714,32 @@ bool BlitThroughRamp(GLuint source, int x, int y, int width, int height, GLenum 
     return true;
 }
 
+// v1.1.0 (56) P11B: a [graphics-parity] line when the present path, the ramp's identity, FXAA or the context changes
+// (docs/GRAPHICS_PARITY.md), never each frame
+void NotePresent(bool backBuffer, bool fxaa)
+{
+    graphics_parity::PresentPath path =
+        graphics_parity::Decide(backBuffer, rampIdentity, fxaa, !rampCache.failed);
+    unsigned generation = PortWindowGLContextGeneration();
+    if (!graphics_parity::Changed(presentNote, path, rampIdentity, fxaa, generation))
+        return;
+    const char *reason = graphics_parity::FallbackReason(path, rampIdentity);
+    fprintf(stderr, "[graphics-parity] present: %s, ramp %s (LUT v%u), shader %s, FXAA %s, back buffer %dx%d, "
+                    "context %u%s%s\n",
+            graphics_parity::PathName(path), rampIdentity ? "identity" : "on", rampVersion,
+            rampCache.failed ? "failed" : rampProgram ? "ok" : "not needed", fxaa ? "on" : "off", backWidth,
+            backHeight, generation, reason[0] ? ": " : "", reason);
+}
+
 }  // namespace
+#if defined(__ANDROID__)
+#include "upscale_gl.inc"
+#endif
 void OS_ScreenSwapBuffers()
 {
+#if defined(__ANDROID__)
+    finishWorld();
+#endif
     static int frame;
     static const bool windowShots = getenv("GTASA_PORT_SCREENSHOT_WINDOW") != NULL;
     // what the swap reads: the back buffer, resolved first if it's multisampled
@@ -614,19 +750,26 @@ void OS_ScreenSwapBuffers()
         Screenshot(frame, backWidth, backHeight, "back buffer");
     frame++;
     if (backFramebuffer) {
-        int windowWidth, windowHeight;
+        int windowWidth = 0, windowHeight = 0;
         PortWindowGetDrawableSize(&windowWidth, &windowHeight);
+        if (windowWidth <= 0 || windowHeight <= 0 || backWidth <= 0 || backHeight <= 0) {
+            Swap();
+            return;
+        }
         GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
         if (scissor)
             glDisable(GL_SCISSOR_TEST);
         InvalidateDepthStencil();
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, windowWidth, windowHeight);
-        GLfloat clear[4];
-        glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
-        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glClearColor(clear[0], clear[1], clear[2], clear[3]);
+        // A full-window blit or opaque quad already overwrites every pixel.
+        if ((long long)windowWidth * backHeight != (long long)windowHeight * backWidth) {
+            GLfloat clear[4];
+            glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
+            glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glClearColor(clear[0], clear[1], clear[2], clear[3]);
+        }
         // the largest rectangle of the back buffer's aspect, centred
         int width = windowWidth, height = windowHeight;
         if ((long long)windowWidth * backHeight > (long long)windowHeight * backWidth)
@@ -639,6 +782,7 @@ void OS_ScreenSwapBuffers()
             glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
             blitFramebuffer(0, 0, backWidth, backHeight, x, y, x + width, y + height, GL_COLOR_BUFFER_BIT, filter);
         }
+        NotePresent(true, PortRendererFxaa() && !fxaaFailed);
         if (windowShots) {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             Screenshot(frame - 1, windowWidth, windowHeight, "window");
@@ -652,8 +796,13 @@ void OS_ScreenSwapBuffers()
         glViewport(0, 0, backWidth, backHeight);
         if (scissor)
             glEnable(GL_SCISSOR_TEST);
-    } else
+    } else {
+        // no back buffer (GL ES 2.0 without glBlitFramebuffer): nothing applies the ramp; the line says so
+        unsigned char table[256 * 3];
+        rampVersion = PortRendererGetGammaRamp(table, &rampIdentity);
+        NotePresent(false, false);
         Swap();
+    }
 }
 
 bool PortRendererCreateContext()

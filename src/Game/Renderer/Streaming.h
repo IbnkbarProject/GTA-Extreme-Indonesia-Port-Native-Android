@@ -357,6 +357,20 @@ public:
     static void PortStuckRequests(char *out, int size, uint32 minMs);
     // a model that can be read: not marked broken and with a file in one of the images
     static bool PortModelLoadable(int32 index);
+    // v1.0.4 (v54): the request list walk of GetNextFileOnCd (stream_dependency.h): prefer, the queued dependencies
+    // a priority request waits for, goes first; record collects why priority requests were passed over
+    static int32 PortWalkRequests(int32 cdPosn, bool bUsePriority, const struct PortDepHints *prefer,
+                                  struct PortDepHints *record);
+    // the priority requests really in the request list
+    static int32 PortCountPriorityRequests();
+    // v1.0.4 (v54): the memory watch's trim: RemoveAllUnusedModels keeping what a script or the game asked to keep
+    static int32 PortTrimUnusedModels();
+    // a TXD slot that exists in the pool
+    static bool PortTxdSlotValid(int32 slot);
+    // the [stream] lines since the last call (stream_telemetry.h), "" when nothing was streamed
+    static void PortTakeStreamLines(char *out, int size);
+    // a special model's slot that now holds another model: its request's clock starts again
+    static void PortStreamStampReset(int32 index);
 #endif
     static void LoadCdDirectory();
     static void LoadCdDirectory(const char *pDirName, int32 imgIndex);

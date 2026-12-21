@@ -1424,6 +1424,18 @@ void CMenuManager::DrawStandardMenus(bool8 DrawingCurrentScreen)
         }
     }
 
+#if defined(PLATFORM_LINUX)
+    // A full list uses all ten slots. Keep the same touch target without replacing a mission.
+    if (CurrentScreen == SCR_MISSIONPACKLIST &&
+        MissionPack[NUM_MENU_ENTRIES - MENU_FIRST_MISSION_PACK_ENTRY - 1].id > 0)
+    {
+        CFont::SetFontStyle(FO_FONT_STYLE_SPACEAGE);
+        CFont::SetScale(StretchX(0.7f), StretchY(1.0f));
+        CFont::SetOrientation(FO_LEFT);
+        CFont::SetEdge(1);
+        CFont::PrintString(StretchX(490.0f), StretchY(380.0f), TheText.Get("FEDS_TB"));
+    }
+#endif
     switch (CurrentScreen)
     {
     case SCR_STATS:
@@ -2114,8 +2126,14 @@ void CMenuManager::ProcessUserInput(bool8 GoDownMenu, bool8 GoUpMenu, bool8 Ente
         if (CurrentScreen != SCR_MAP)
             AudioEngine.ReportFrontendAudioEvent(AUDIO_EVENT_FRONTEND_HIGHLIGHT, 0.0f, 1.0f);
         CurrentOption++;
+#if defined(PLATFORM_LINUX)
+        while (CurrentOption < NUM_MENU_ENTRIES &&
+               aScreens[CurrentScreen].m_aEntries[CurrentOption].m_nAction == MENUOPT_SKIP)
+            CurrentOption++;
+#else
         while (aScreens[CurrentScreen].m_aEntries[CurrentOption].m_nAction == MENUOPT_SKIP)
             CurrentOption++;
+#endif
         if (CurrentOption >= NUM_MENU_ENTRIES || aScreens[CurrentScreen].m_aEntries[CurrentOption].m_nAction == MENUOPT_NONE)
             CurrentOption = aScreens[CurrentScreen].m_aEntries[0].m_nAction == MENU_SUBTITLE ? 1 : 0;
     }
@@ -2913,7 +2931,15 @@ void CMenuManager::AdditionalOptionInput(bool8 *pGoUpMenu, bool8 *pGoDownMenu)
                 {
                     float tapX, tapY;
                     if (PortTakeMapTap(&tapX, &tapY))
-                        PortMapTapWaypoint(tapX, tapY);
+                    {
+                        // A tap dismissing the legend must never move a waypoint.
+                        if (tapY >= MAP_WINDOW_BOTTOM / (float)DEFAULT_HUD_HEIGHT && tapX >= 0.77f)
+                            m_PrefsShowLegend = !m_PrefsShowLegend;
+                        else if (m_PrefsShowLegend)
+                            m_PrefsShowLegend = false;
+                        else
+                            PortMapTapWaypoint(tapX, tapY);
+                    }
                     float panX, panY, zoom, centreX, centreY;
                     if (PortTakeMapGesture(&panX, &panY, &zoom, &centreX, &centreY))
                     {

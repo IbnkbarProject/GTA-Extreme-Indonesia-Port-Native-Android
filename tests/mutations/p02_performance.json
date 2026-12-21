@@ -1,0 +1,101 @@
+[
+ {
+  "id": "M02-pacer-time-only",
+  "covers": "REG-107",
+  "kind": "cpp",
+  "suite": "stream_pacing",
+  "file": "port/linux/platform/stream_telemetry.h",
+  "find": "return elapsedNs < budgetNs && estimateNs <= budgetNs - elapsedNs;",
+  "replace": "return elapsedNs < budgetNs;"
+ },
+ {
+  "id": "M02-pacer-never-decays",
+  "covers": "REG-107",
+  "kind": "cpp",
+  "suite": "stream_pacing",
+  "file": "port/linux/platform/stream_telemetry.h",
+  "find": "void Frame() { estimateNs -= estimateNs / 8; }",
+  "replace": "void Frame() {}"
+ },
+ {
+  "id": "M02-adaptive-on-by-default",
+  "covers": "REG-108",
+  "kind": "cpp",
+  "suite": "adaptive_quality",
+  "file": "port/linux/platform/adaptive_quality.h",
+  "find": "explicit Controller(double targetMs = 1000.0 / 30.0) : m_target(targetMs) { Reset(false); }",
+  "replace": "explicit Controller(double targetMs = 1000.0 / 30.0) : m_target(targetMs) { Reset(true); }"
+ },
+ {
+  "id": "M02-adaptive-no-cooldown",
+  "covers": "REG-108",
+  "kind": "cpp",
+  "suite": "adaptive_quality",
+  "file": "port/linux/platform/adaptive_quality.h",
+  "find": "if (!clean || m_sinceChangeMs < kCooldownMs)",
+  "replace": "if (!clean)"
+ },
+ {
+  "id": "M02-adaptive-counts-cutscenes",
+  "covers": "REG-108",
+  "kind": "cpp",
+  "suite": "adaptive_quality",
+  "file": "port/linux/platform/adaptive_quality.h",
+  "find": "        if (suppressed)\n            m_windowSuppressed = true;\n",
+  "replace": ""
+ },
+ {
+  "id": "M02-adaptive-no-hysteresis",
+  "covers": "REG-108",
+  "kind": "cpp",
+  "suite": "adaptive_quality",
+  "file": "port/linux/platform/adaptive_quality.h",
+  "find": "average < m_target * 0.80",
+  "replace": "average < m_target * 1.0"
+ },
+ {
+  "id": "M02-auto-ignores-gpu",
+  "covers": "REG-110",
+  "kind": "java",
+  "suite": "AutoPreset",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/LauncherSettings.java",
+  "find": "        if (gpu == GPU_WEAK)\n            return new AutoPick(GFX_POTATO, gpuName + \": KENTANG\");\n",
+  "replace": ""
+ },
+ {
+  "id": "M02-auto-high-without-gpu",
+  "covers": "REG-110",
+  "kind": "java",
+  "suite": "AutoPreset",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/LauncherSettings.java",
+  "find": "if (gpu == GPU_STRONG && totalRamBytes >= (long) (5.4 * GIB)",
+  "replace": "if (gpu != GPU_WEAK && totalRamBytes >= (long) (5.4 * GIB)"
+ },
+ {
+  "id": "M02-auto-replaces-saved-choice",
+  "covers": "REG-110",
+  "kind": "java",
+  "suite": "AutoPreset",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "gfxAuto = prefs.getBoolean(LauncherSettings.KEY_GFX_AUTO, freshGraphics);",
+  "replace": "gfxAuto = prefs.getBoolean(LauncherSettings.KEY_GFX_AUTO, true);"
+ },
+ {
+  "id": "M02-adaptive-switch-on",
+  "covers": "REG-108,REG-110",
+  "kind": "java",
+  "suite": "AutoPreset",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "adaptiveSwitch = ui.toggle(false);",
+  "replace": "adaptiveSwitch = ui.toggle(true);"
+ },
+ {
+  "id": "M02-slot-log-every-scan",
+  "covers": "REG-109",
+  "kind": "cppsrc",
+  "suite": "save_log_rate",
+  "file": "src/Game/SaveLoad/PCSave.cpp",
+  "find": "if (lastSlotState[SlotIndex] != slotState)",
+  "replace": "if (true)"
+ }
+]

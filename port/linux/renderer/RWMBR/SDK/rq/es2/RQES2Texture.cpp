@@ -540,6 +540,18 @@ GLuint ES2RenderTarget::backBuffer = (GLuint)-1;
 static float curClearDepth = -1.0f;
 static int curClearStencil = -1;
 static ES2RenderTarget *currentTarget;
+#if defined(__ANDROID__)
+extern void PortWorldPhase(bool);
+extern bool PortWorldRect(int &,int &,unsigned &,unsigned &);
+extern "C" void PortQueueWorldPhase(int hud) {
+    static const bool enabled = getenv("GTASA_PORT_UPSCALE") != NULL;
+    if (!enabled) return;
+    renderQueue->QueueCommand(hud ? rqHudBegin : rqWorldBegin);
+    renderQueue->ApplyQueued();
+}
+void RQ_Command_rqWorldBegin(char *&) { PortWorldPhase(false); }
+void RQ_Command_rqHudBegin(char *&) { PortWorldPhase(true); }
+#endif
 
 RQRenderTarget *RQRenderTarget::Create(unsigned int width, unsigned int height, RQTargetColorType colorType,
                                        RQTargetDepthType depthType)
@@ -691,7 +703,12 @@ void RQ_Command_rqTargetSelect(char *&qData)
     {
         ES2RenderTarget::ResolveBackBuffer();
         glBindFramebuffer(GL_FRAMEBUFFER, ES2RenderTarget::backBuffer);
-        glViewport(0, 0, OS_ScreenGetWidth(), OS_ScreenGetHeight());
+        int x=0, y=0;
+        unsigned w=OS_ScreenGetWidth(), h=OS_ScreenGetHeight();
+#if defined(__ANDROID__)
+        PortWorldRect(x,y,w,h);
+#endif
+        glViewport(x,y,w,h);
     }
     else
     {
@@ -750,6 +767,9 @@ void RQ_Command_rqTargetViewport(char *&qData)
     int y = RQ_PopFromQueue<int>(qData);
     unsigned int width = RQ_PopFromQueue<unsigned int>(qData);
     unsigned int height = RQ_PopFromQueue<unsigned int>(qData);
+#if defined(__ANDROID__)
+    if (!currentTarget) PortWorldRect(x,y,width,height);
+#endif
     glViewport(x, y, width, height);
 }
 
@@ -769,7 +789,11 @@ void RQ_Command_rqTargetScissor(char *&qData)
             targetHeight = currentTarget->GetHeight();
         else
             targetHeight = OS_ScreenGetHeight();
-        glScissor(x, targetHeight - (y + height), width, height);
+        y = targetHeight - (y + (int)height);
+#if defined(__ANDROID__)
+        if (!currentTarget) PortWorldRect(x,y,width,height);
+#endif
+        glScissor(x, y, width, height);
         glEnable(GL_SCISSOR_TEST);
     }
 }

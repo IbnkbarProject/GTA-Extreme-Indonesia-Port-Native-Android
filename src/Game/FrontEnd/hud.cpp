@@ -64,6 +64,10 @@ int IsInRange10To15(int n) // real name unknown: named from what it does; nothin
 #include "../Control/replay.h"
 #if defined(PLATFORM_LINUX)
 #include "../../../port/linux/platform/render_fixes_7i.h"
+#include "../../../port/linux/platform/health_bar.h"
+#include "../../../port/linux/platform/asi_visuals.h"
+#include "../../../port/linux/platform/gtaind_mods.h"  // v1.0.4 (v54): PortSniperScopeLayout
+#include "../../../port/linux/platform/moonloader.h"  // v1.1.0 (55) P10: PortMoonLoaderDraw
 // v1.0.0: the right of the HUD (the clock, the money, the bars, the weapon and its ammo, the wanted stars, the vehicle and
 // zone names, the mission timers, the subtitles' right margin) moved in by the display cutout's right safe inset, so a
 // notch or an OEM "hide notch" bar on the right no longer cuts it (gtaind_mods.cpp; 0 without a cutout)
@@ -485,31 +489,99 @@ void CHud::ResetWastedText()
 }
 
 // the labels' names (CHud__PrintArmourForPlayer...): Android draws these with its widgets
+#if defined(PLATFORM_LINUX)
+// One draw after the radar. Keep the normal gauges for hidden radar and co-op.
+static bool gRadarVitals = false;
+static bool gRadarBreath = false;
+static void DrawRadarVitals()
+{
+    CPed *ped = FindPlayerPed();
+    if (!ped || !ped->GetPlayerData()) return;
+    CVector2D a,b;
+    CRadar::TransformRadarPointToScreenSpace(a, CVector2D(-1.0f,1.0f));
+    CRadar::TransformRadarPointToScreenSpace(b, CVector2D(1.0f,-1.0f));
+    const float w = b.x-a.x;
+    if (w <= 16.0f) return;
+    const float h = w * 0.052f;
+    const float top = b.y + h*1.8f < SCREEN_HEIGHT ? b.y + h*0.65f : b.y - h*1.7f;
+    const float hp = CWorld::Players[CWorld::PlayerInFocus].MaxHealth;
+    const float armour = CWorld::Players[CWorld::PlayerInFocus].MaxArmour;
+    const float air = CStats::GetFatAndMuscleModifier(STAT_MODIFIER_BREATH_UNDERWATER);
+    float level[3] = {hp>0 ? ped->m_nHealth/hp : 0.0f, armour>0 ? ped->m_nArmour/armour : 0.0f,
+                      air>0 ? ped->GetPlayerData()->m_fBreath/air : 0.0f};
+    const asi_visuals::Settings &cfg = asi_visuals::current;
+    CSprite2d::DrawRect(CRect(a.x,top,b.x,top+h),CRGBA(0,0,0,cfg.alpha));
+    for (int i=0;i<(gRadarBreath ? 3 : 2);++i) {
+        const unsigned col = cfg.rgb[i];
+        float left = a.x + w * (i==0 ? 0.0f : i==1 ? 0.5f : 0.75f) + 1.0f;
+        float width = w * (i==0 || !gRadarBreath ? 0.5f : 0.25f) - 2.0f;
+        const float fraction = level[i]>0 ? (level[i]<1 ? level[i] : 1.0f) : 0.0f;
+        if (fraction>0 && h>2)
+            CSprite2d::DrawRect(CRect(left,top+1,left+width*fraction,top+h-1),
+                                CRGBA((col>>16)&255,(col>>8)&255,col&255,255));
+    }
+}
+#endif
+#if defined(PLATFORM_LINUX)
+// One backing rectangle, with all four edges snapped to the same pixel grid.
+static void DrawVitalBar(const health_bar::Layout &bar, const CRGBA &colour)
+{
+    const int top = bar.top + bar.stroke, bottom = bar.bottom - bar.stroke;
+    RwRenderStateSet(rwRENDERSTATESHADEMODE, (void *)rwSHADEMODEFLAT);
+    CSprite2d::DrawRect(CRect(bar.left, bar.top, bar.right, bar.bottom), CRGBA(0, 0, 0, colour.alpha));
+    if (bar.split > bar.left + bar.stroke)
+        CSprite2d::DrawRect(CRect(bar.left + bar.stroke, top, bar.split, bottom), colour);
+    if (bar.split < bar.right - bar.stroke)
+        CSprite2d::DrawRect(CRect(bar.split, top, bar.right - bar.stroke, bottom),
+                            CRGBA(colour.red / 2, colour.green / 2, colour.blue / 2, colour.alpha));
+}
+#endif
 void CHud::PrintArmourForPlayer(Int32 player, Int32 x, Int32 y)
 {
+#if defined(PLATFORM_LINUX)
+    if (gRadarVitals) return;
+#endif
     if (m_ItemToFlash != HUD_FLASH_ARMOUR || FLASH_EVERY_N_FRAME(8))
     {
         if (CWorld::Players[player].pPed->m_nArmour > 1.0f)
         {
+#if defined(PLATFORM_LINUX)
+            const float maxArmour = CWorld::Players[player].MaxArmour;
+            const float span = HUD_PLAYERINFO_ARMOUR_BAR_WIDTH * HUD_MULT_X;
+            DrawVitalBar(health_bar::Make(x + span, y, int(span + 0.5f), HUD_PLAYERINFO_BAR_HEIGHT * HUD_MULT_Y,
+                maxArmour > 0.0f ? CWorld::Players[player].pPed->m_nArmour * 100.0f / maxArmour : 0.0f),
+                HudColour.GetRGBA(HUD_COLOUR_WHITE));
+#else
             CSprite2d::DrawBarChart(x, y, HUD_PLAYERINFO_ARMOUR_BAR_WIDTH * HUD_MULT_X,
                                     HUD_PLAYERINFO_BAR_HEIGHT * HUD_MULT_Y,
                                     CWorld::Players[player].pPed->m_nArmour / CWorld::Players[player].MaxArmour *
                                         100.0f,
                                     0, false, true, HudColour.GetRGBA(HUD_COLOUR_WHITE), CRGBA(0, 0, 0, 0));
+#endif
         }
     }
 }
 
 void CHud::PrintBreathForPlayer(Int32 player, Int32 x, Int32 y)
 {
+#if defined(PLATFORM_LINUX)
+    if (gRadarVitals) { gRadarBreath=true; return; }
+#endif
     if (m_ItemToFlash != HUD_FLASH_BREATH || FLASH_EVERY_N_FRAME(8))
     {
         float breath = CWorld::Players[player].pPed->GetPlayerData()->m_fBreath /
                        CStats::GetFatAndMuscleModifier(STAT_MODIFIER_BREATH_UNDERWATER);
 
+#if defined(PLATFORM_LINUX)
+        const float span = HUD_PLAYERINFO_BREATH_BAR_WIDTH * HUD_MULT_X;
+        DrawVitalBar(health_bar::Make(x + span, y, int(span + 0.5f), HUD_PLAYERINFO_BAR_HEIGHT * HUD_MULT_Y,
+            breath * 100.0f),
+            HudColour.GetRGBA(HUD_COLOUR_LIGHTBLUE));
+#else
         CSprite2d::DrawBarChart(x, y, HUD_PLAYERINFO_BREATH_BAR_WIDTH * HUD_MULT_X,
                                 HUD_PLAYERINFO_BAR_HEIGHT * HUD_MULT_Y, breath * 100.0f, 0,
                                 false, true, HudColour.GetRGBA(HUD_COLOUR_LIGHTBLUE), CRGBA(0, 0, 0, 0));
+#endif
     }
 }
 
@@ -522,10 +594,24 @@ void nullsub_344()
 
 void CHud::PrintHealthForPlayer(Int32 player, Int32 x, Int32 y)
 {
+#if defined(PLATFORM_LINUX)
+    if (gRadarVitals) return;
+#endif
     if (m_ItemToFlash != HUD_FLASH_HEALTH || FLASH_EVERY_N_FRAME(8))
     {
         if ((Int16)CWorld::Players[player].pPed->m_nHealth >= HUD_HEALTH_FLASH_LEVEL || FLASH_EVERY_N_FRAME(8))
         {
+#if defined(PLATFORM_LINUX)
+            // A single black backing avoids mismatched X/Y scaling and reversed bottom/right strips.
+            const float cap = CStats::GetFatAndMuscleModifier(STAT_MODIFIER_MAX_HEALTH_LIMIT);
+            const float maxHealth = CWorld::Players[player].MaxHealth;
+            if (!(cap > 0.0f && maxHealth > 0.0f))
+                return;
+            const float span = HUD_PLAYERINFO_HEALTH_BAR_WIDTH * HUD_MULT_X;
+            const health_bar::Layout bar = health_bar::Make(x + span, y, int(span * maxHealth / cap),
+                HUD_PLAYERINFO_BAR_HEIGHT * HUD_MULT_Y, CWorld::Players[player].pPed->m_nHealth * 100.0f / maxHealth);
+            DrawVitalBar(bar, HudColour.GetRGBA(HUD_COLOUR_RED));
+#else
             UInt16 width = CWorld::Players[player].MaxHealth * HUD_MULT_X *
                            HUD_PLAYERINFO_HEALTH_BAR_WIDTH / CStats::GetFatAndMuscleModifier(STAT_MODIFIER_MAX_HEALTH_LIMIT);
             float health = CWorld::Players[player].pPed->m_nHealth * 100.0f / CWorld::Players[player].MaxHealth;
@@ -533,6 +619,7 @@ void CHud::PrintHealthForPlayer(Int32 player, Int32 x, Int32 y)
             CSprite2d::DrawBarChart(HUD_PLAYERINFO_HEALTH_BAR_WIDTH * HUD_MULT_X - width + x, y,
                                     width, HUD_PLAYERINFO_BAR_HEIGHT * HUD_MULT_Y, health, 0,
                                     false, true, HudColour.GetRGBA(HUD_COLOUR_RED), CRGBA(0, 0, 0, 0));
+#endif
         }
     }
 }
@@ -848,6 +935,12 @@ void CHud::DrawRadar()
         // They are #615 nodes that cut the block's scheduler regions where the original's are: three more nodes ahead
         // of the second quarter's `fmul 0.5` and exactly five more in the next region (four, six or seven fail) put
         // the second and fourth quarters' CRGBA pushes where the original has them
+#if defined(PLATFORM_LINUX)
+        // v1.1.0 (56) P08: hud.txd's radardisc only when its shape is the radar's (radar_shape.h); else a native
+        // ring or square on the mask's edge: never a round ring round a square map, or both
+        if (PortRadarBorderKind() == 0)
+        {
+#endif
         Sprites[HUD_RADAR_DISC].Draw(CRect((SCALE_HUD_X(RADAR_LEFT) - SCALE_HUD_X(HUD_RADAR_DISC_BORDER)),
                                            HUD_BOTTOM_Y(RADAR_TOP_FROM_BOTTOM) - SCALE_HUD_Y(HUD_RADAR_DISC_BORDER),
                                            SCALE_HUD_X(RADAR_LEFT) + (SCALE_HUD_X(RADAR_WIDTH) * 0.5f),
@@ -868,9 +961,17 @@ void CHud::DrawRadar()
                                            SCALE_HUD_X(RADAR_LEFT) + SCALE_HUD_X(RADAR_WIDTH) * 0.5f,
                                            HUD_BOTTOM_Y(RADAR_TOP_FROM_BOTTOM) + SCALE_HUD_Y(RADAR_HEIGHT) * 0.5f),
                                      CRGBA(0, 0, 0, 255));
+#if defined(PLATFORM_LINUX)
+        }
+        else
+            PortRadarDrawNativeBorder();
+#endif
     }
 
     CRadar::DrawBlips();
+#if defined(PLATFORM_LINUX)
+    if (gRadarVitals) DrawRadarVitals();
+#endif
 }
 
 void nullsub_345()
@@ -1611,10 +1712,17 @@ void CHud::DrawScriptText(Bool8 bBeforeFade)
 
                 char *pString = TheText.Get(CTheScripts::IntroTextLines[loop].ScriptTextLabel);
 
+#if defined(PLATFORM_LINUX)
+                CMessages::InsertNumberInStringBounded(pString, CTheScripts::IntroTextLines[loop].NumberToInsert1,
+                                                       CTheScripts::IntroTextLines[loop].NumberToInsert2, -1, -1, -1,
+                                                       -1, TempString, sizeof(TempString));
+                CMessages::InsertPlayerControlKeysInStringBounded(TempString, sizeof(TempString));
+#else
                 CMessages::InsertNumberInString(pString, CTheScripts::IntroTextLines[loop].NumberToInsert1,
                                                 CTheScripts::IntroTextLines[loop].NumberToInsert2, -1, -1, -1, -1,
                                                 TempString);
                 CMessages::InsertPlayerControlKeysInString(TempString);
+#endif
 
                 CFont::PrintString(
                     RsGlobal.screenWidth - (DEFAULT_HUD_WIDTH - CTheScripts::IntroTextLines[loop].ScriptTextAtX) *
@@ -1860,6 +1968,14 @@ void CHud::Draw()
     if (!TheCamera.m_WideScreenOn)
     {
         DrawCrossHairs();
+#if defined(PLATFORM_LINUX)
+        gRadarBreath=false;
+        gRadarVitals=asi_visuals::current.hud && !bScriptDontDisplayRadar && !CWorld::Players[1].pPed &&
+            FrontEndMenuManager.m_PrefsDisplayHud && CTheScripts::bDisplayHud &&
+            FrontEndMenuManager.m_field24 != RADAR_MODE_OFF && m_ItemToFlash != HUD_FLASH_RADAR &&
+            CEntryExitManager::GetEnterState()!=EE_ENTERING && CEntryExitManager::GetEnterState()!=EE_CAMERA_FADE &&
+            !(CPad::GetPad(0)->GetDisplayVitalStats(FindPlayerPed()) && !FindPlayerVehicle());
+#endif
 
         if (FrontEndMenuManager.m_PrefsDisplayHud && CTheScripts::bDisplayHud)
         {
@@ -2135,6 +2251,10 @@ void CHud::DrawAfterFade()
     if (!m_BigMessage[BIG_MESSAGE_COMPLETE][0])
         DrawScriptText(false);
 
+#if defined(PLATFORM_LINUX)
+    // v1.1.0 (55) P10: the MoonLoader scripts' frame (moonloader.cpp's queue), over the script text, in screen pixels
+    PortMoonLoaderDraw();
+#endif
     if (!CTheScripts::bDrawSubtitlesBeforeFade)
         DrawSubtitles();
 
@@ -2554,8 +2674,17 @@ void CHud::DrawCrossHairs()
                 }
                 else
                 {
+#if defined(PLATFORM_LINUX)
+                    // v1.0.4 (v54): the same layout as Main.cpp's black borders (sniper_scope.h)
+                    PortSniperScope scope;
+                    PortSniperScopeLayout((float)RsGlobal.screenWidth, (float)RsGlobal.screenHeight,
+                                          HUD_SNIPER_SCOPE_SIZE, &scope);
+                    fSizex = scope.hw;
+                    fSizey = scope.hh;
+#else
                     fSizex = SCALE_HUD_X(HUD_SNIPER_SCOPE_SIZE);
                     fSizey = SCALE_HUD_Y(HUD_SNIPER_SCOPE_SIZE);
+#endif
                     fOffsetx = fOffsety = 0.0f;
                 }
 

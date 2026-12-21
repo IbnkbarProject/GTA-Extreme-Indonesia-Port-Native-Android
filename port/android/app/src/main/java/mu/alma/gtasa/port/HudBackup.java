@@ -25,7 +25,10 @@ final class HudBackup {
 
     static File file(Context context) {
         SharedPreferences prefs = prefs(context);
-        return HudBackupStore.fileIn(new File(prefs.getString(LauncherSettings.KEY_DIR, LauncherSettings.DEFAULT_DIR)));
+        // v1.1.0 (55) P04: in the game's process, this launch's folder (LaunchConfiguration); in the launcher's, the
+        // active installation's (KEY_DIR follows it)
+        return HudBackupStore.fileIn(new File(LaunchConfiguration.gameDirOr(
+                prefs.getString(LauncherSettings.KEY_DIR, LauncherSettings.DEFAULT_DIR))));
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -89,6 +92,11 @@ final class HudBackup {
 
     /** The same a moment later (a drag's prefs are written with apply()): one write for a burst of changes. */
     static void saveSoon(Context context) {
+        saveSoon(context, null);
+    }
+
+    /** v1.1.0 (55): as saveSoon, and onFailure (on the main thread) when the backup could not be written. */
+    static void saveSoon(Context context, final Runnable onFailure) {
         final Context app = context.getApplicationContext();
         synchronized (HudBackup.class) {
             if (pending != null)
@@ -97,11 +105,15 @@ final class HudBackup {
                 synchronized (HudBackup.class) {
                     pending = null;
                 }
+                boolean ok;
                 try {
-                    HudBackupStore.save(of(prefs(app)), file(app));
+                    ok = HudBackupStore.save(of(prefs(app)), file(app));
                 } catch (RuntimeException e) {
                     Log.w(TAG, "hud_layout.ini save failed", e);
+                    ok = false;
                 }
+                if (!ok && onFailure != null)
+                    onFailure.run();
             };
             MAIN.postDelayed(pending, 500);
         }

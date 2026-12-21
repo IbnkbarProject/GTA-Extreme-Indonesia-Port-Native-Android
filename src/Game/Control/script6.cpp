@@ -5,6 +5,9 @@
 #if defined(GTA_PORT)
 extern "C" void PortMissionRecordLaunch(int missionIndex);  // port/linux/platform/mission_tools.cpp
 #endif
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/script_hud_guard.h"
+#endif
 #include "../Core/ModelIds.h"
 // the original's file works out Camera.h and handlingMgr.h's constants at startup (84ade0-84ae80, #383)
 #include "../Core/Camera.h"
@@ -734,6 +737,43 @@ Int8 CRunningScript::ProcessCommands1100To1199(Int32 CurrCommand)
         }
         return 0;
     case COMMAND_DISPLAY_TEXT_WITH_NUMBER:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(2);
+        ReadTextLabelFromScript(TextLabel, SCRIPT_TEXT_LABEL_LENGTH);
+        pString = TheText.Get(TextLabel);
+        CollectParameters(1);
+        if (!script_hud_guard::CanAppendTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame, NUM_INTRO_TEXT_LINES,
+                                                 ScriptName, "DISPLAY_TEXT_WITH_NUMBER"))
+            return 0;
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextAtX =
+            *(float *)&ScriptParams[0];
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextAtY =
+            *(float *)&ScriptParams[1];
+        strncpy(CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextLabel, TextLabel,
+                SCRIPT_TEXT_LABEL_LENGTH);
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].NumberToInsert1 = ScriptParams[0];
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].NumberToInsert2 = -1;
+        CTheScripts::NumberOfIntroTextLinesThisFrame++;
+        return 0;
+    case COMMAND_DISPLAY_TEXT_WITH_2_NUMBERS:
+        CollectParameters(2);
+        ReadTextLabelFromScript(TextLabel, SCRIPT_TEXT_LABEL_LENGTH);
+        pString = TheText.Get(TextLabel);
+        CollectParameters(2);
+        if (!script_hud_guard::CanAppendTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame, NUM_INTRO_TEXT_LINES,
+                                                 ScriptName, "DISPLAY_TEXT_WITH_2_NUMBERS"))
+            return 0;
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextAtX =
+            *(float *)&ScriptParams[0];
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextAtY =
+            *(float *)&ScriptParams[1];
+        strncpy(CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextLabel, TextLabel,
+                SCRIPT_TEXT_LABEL_LENGTH);
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].NumberToInsert1 = ScriptParams[0];
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].NumberToInsert2 = ScriptParams[1];
+        CTheScripts::NumberOfIntroTextLinesThisFrame++;
+        return 0;
+#else
         CollectParameters(2);
         ReadTextLabelFromScript(TextLabel, SCRIPT_TEXT_LABEL_LENGTH);
         pString = TheText.Get(TextLabel);
@@ -763,6 +803,7 @@ Int8 CRunningScript::ProcessCommands1100To1199(Int32 CurrCommand)
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].NumberToInsert2 = ScriptParams[1];
         CTheScripts::NumberOfIntroTextLinesThisFrame++;
         return 0;
+#endif
     case COMMAND_FAIL_CURRENT_MISSION:
         CTheScripts::FailCurrentMission = 2;
         return 0;

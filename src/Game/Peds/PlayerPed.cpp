@@ -2392,12 +2392,46 @@ CPed *CPlayerPed::FindPedToAttack()
     return pTargetPed;
 }
 
+#if defined(PLATFORM_LINUX)
+extern "C" int PortGroupAction();
+extern "C" int PortRecruitHeld();
+#endif
 void CPlayerPed::ProcessGroupBehaviour(CPad *pPad)
 {
     CEntity *pTargetEnt = GetWeaponLockOnTarget();
     if (CCamera::m_bUseMouse3rdPerson && pTargetEnt == NULL)
         pTargetEnt = m_pMouseLockOnRecruitPed;
 
+#if defined(PLATFORM_LINUX)
+    // One touch recruits on the D-pad press. Don't let the vanilla hold/release
+    // timer disband everyone or recruit another ped after the aim target changes.
+    if (pPad == CPad::GetPad(0) && !FindPlayerVehicle()) {
+        const int intent = PortGroupAction();
+        if (intent || PortRecruitHeld()) {
+            CPlayerPedData *data = GetPlayerData();
+            if (!data) return;
+            data->m_DPadUpPressedInMilliseconds = 0;
+            data->m_DPadDownPressedInMilliseconds = 0;
+            const int group = data->m_PlayerGroup;
+            if (!intent || pPad->DisablePlayerControls || data->m_GroupStuffDisabled ||
+                group < 0 || group >= CPedGroups::MAX_NUM_GROUPS || !pTargetEnt || !pTargetEnt->GetIsTypePed())
+                return;
+            CPed *target = (CPed *)pTargetEnt;
+            if (target == this || target->IsPlayer() || !target->IsAlive()) return;
+            CPedGroupMembership *members = CPedGroups::ms_groups[group].GetGroupMembership();
+            if (intent < 0 && members->IsMember(target)) {
+                if (members->CountMembersExcludingLeader() == 1)
+                    DisbandPlayerGroup();
+                else
+                    members->RemoveMember(target);
+            } else if (intent > 0 && pPad->GetGroupControlForward() && !members->IsMember(target) &&
+                       (target->GetPedType() == PEDTYPE_GANG2 || CCheat::IsRecruitCheatActive())) {
+                MakeThisPedJoinOurGroup(target);
+            }
+            return;
+        }
+    }
+#endif
     // ME (#3296): libGTASA's bIsMember, bHasGangMember, NumInGroup, nCurMember and pPed are mobile's group-member loop
     // (Android's text), which PC's group controls, driven by the press time alone, don't have (spl, rvn, 2026-11-21)
     if (FindPlayerVehicle() == NULL)

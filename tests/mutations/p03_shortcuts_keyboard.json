@@ -1,0 +1,101 @@
+[
+ {
+  "id": "M03-cap-16-back-decode",
+  "covers": "REG-113",
+  "kind": "java",
+  "suite": "ShortcutsKeyboard",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/FloatingShortcut.java",
+  "find": "            FloatingShortcut s = deserialize(line);\n            if (s != null)\n                out.add(s);\n        }\n        return out;",
+  "replace": "            FloatingShortcut s = deserialize(line);\n            if (s != null && out.size() < 16)\n                out.add(s);\n        }\n        return out;"
+ },
+ {
+  "id": "M03-cap-16-encode",
+  "covers": "REG-113",
+  "kind": "java",
+  "suite": "ShortcutsKeyboard",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/FloatingShortcut.java",
+  "find": "        for (FloatingShortcut s : list) {\n            if (out.length() > 0)",
+  "replace": "        int n = 0;\n        for (FloatingShortcut s : list) {\n            if (n++ >= 16)\n                break;\n            if (out.length() > 0)"
+ },
+ {
+  "id": "M03-17th-refused",
+  "covers": "REG-113",
+  "kind": "java",
+  "suite": "ShortcutsKeyboard",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/FloatingShortcutOverlay.java",
+  "find": "        shortcuts.addAll(list);  // v1.1.0 (55): every one (no cap)",
+  "replace": "        shortcuts.addAll(list.subList(0, Math.min(list.size(), 16)));"
+ },
+ {
+  "id": "M03-default-compact",
+  "covers": "REG-111",
+  "kind": "java",
+  "suite": "ShortcutsKeyboard",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/KeyboardModes.java",
+  "find": "        return EXT.equals(saved) ? EXT : QWERTY;",
+  "replace": "        return EXT.equals(saved) ? EXT : QWERTY.equals(saved) ? QWERTY : LEGACY_COMPACT;"
+ },
+ {
+  "id": "M03-ringkas-tab-back",
+  "covers": "REG-111",
+  "kind": "java",
+  "suite": "ShortcutsKeyboard",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModToolbar.java",
+  "find": "        Button qwerty = new Button(\"QWERTY\", KB_MODE);",
+  "replace": "        Button compact = new Button(\"RINGKAS\", KB_MODE);\n        compact.value = 0;\n        Button qwerty = new Button(\"QWERTY\", KB_MODE);"
+ },
+ {
+  "id": "M03-cancel-no-release",
+  "covers": "REG-113,REG-046",
+  "kind": "java",
+  "suite": "ShortcutsKeyboard",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchControlsView.java",
+  "find": "            case MotionEvent.ACTION_CANCEL:\n            case MotionEvent.ACTION_OUTSIDE:\n                releaseAll();",
+  "replace": "            case MotionEvent.ACTION_CANCEL:\n            case MotionEvent.ACTION_OUTSIDE:\n                invalidate();"
+ },
+ {
+  "id": "M03-placement-ignores-overlap",
+  "covers": "REG-114",
+  "kind": "java",
+  "suite": "ShortcutsKeyboard",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ShortcutPlacement.java",
+  "find": "if (overlap < bestOverlap || (overlap == bestOverlap && distance < bestDistance)) {",
+  "replace": "if (distance < bestDistance) {"
+ },
+ {
+  "id": "M03-backup-silent-oversize",
+  "covers": "REG-113",
+  "kind": "java",
+  "suite": "ShortcutsKeyboard",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudBackupStore.java",
+  "find": "        if (bytes.length > MAX_BYTES)\n            return false;\n",
+  "replace": ""
+ },
+ {
+  "id": "M03-stm-plus-as-sequence",
+  "covers": "REG-112",
+  "kind": "java",
+  "suite": "ShortcutsKeyboard",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/FloatingShortcut.java",
+  "find": "        if (text.indexOf('+') >= 0)\n            return parse(COMBO, text, labelText, x, y);\n",
+  "replace": ""
+ },
+ {
+  "id": "M03-saved-kind-reparsed",
+  "covers": "REG-113,REG-070",
+  "kind": "java",
+  "suite": "ShortcutsKeyboard",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/FloatingShortcut.java",
+  "find": "            return new FloatingShortcut(type, keys, label, clamp01(x), clamp01(y));",
+  "replace": "            return new FloatingShortcut(label.indexOf('+') >= 0 ? COMBO : type, keys, label, clamp01(x), clamp01(y));"
+ },
+ {
+  "id": "M03-music-card-back",
+  "covers": "REG-115",
+  "kind": "java",
+  "suite": "ShortcutsKeyboard",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        // v1.1.0 (55) P03: the MUSIC & LOG card is gone.",
+  "replace": "        ui.cardTitle(ui.card(), \"MUSIC & LOG\", null);\n        // v1.1.0 (55) P03: the MUSIC & LOG card is gone."
+ }
+]

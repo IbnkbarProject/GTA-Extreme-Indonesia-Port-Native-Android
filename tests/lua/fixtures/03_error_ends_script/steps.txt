@@ -1,0 +1,12 @@
+# REG-170: an error ends the whole script (its threads, font, buttons), noted with the reason; another script goes on
+reset
+frames 2
+expect_buttons 2
+expect_live 4
+frames 6
+expect_log boom here
+expect_note bad.lua failed boom here
+expect_buttons 1
+expect_live 2
+frames 2
+expect_draw text alive

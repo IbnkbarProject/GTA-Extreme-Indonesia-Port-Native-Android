@@ -1,0 +1,3 @@
+# archive fixtures are byte-exact test inputs: no line-ending conversion
+* binary
+.gitattributes text eol=lf

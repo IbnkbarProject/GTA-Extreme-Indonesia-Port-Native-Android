@@ -79,6 +79,14 @@ void PortWindowSwap(bool)
     }
 }
 
+// v1.0.4 (v54): the render queue's (rq/RenderQueue.cpp): no swap fails headless; a quit ends the frames
+extern "C" int PortWindowTakeSwapFailure(void) { return 0; }
+extern "C" void PortWindowRequestQuit(const char *why)
+{
+    fprintf(stderr, "headless: quitting: %s\n", why ? why : "?");
+    framesLeft = 0;
+}
+
 void PortWindowMessageBox(bool error, const char *title, const char *text)
 {
     fprintf(stderr, "%s: %s: %s\n", error ? "error" : "warning", title ? title : "", text ? text : "");
@@ -97,6 +105,7 @@ bool PortWindowSelectionDialog(PortSelectionDialog *) { return true; }
 
 // no display, so no GL context: the headless build keeps the null device (stubs/render_null.cpp)
 bool PortWindowCreateGLContext() { return false; }
+unsigned PortWindowGLContextGeneration(void) { return 0; }  // v1.1.0 (56) P11B: no context
 void PortWindowGLMakeCurrent(bool) {}
 void PortWindowGetDrawableSize(int *width, int *height) { *width = *height = 0; }
 void *PortWindowGLGetProcAddress(const char *) { return 0; }

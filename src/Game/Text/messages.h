@@ -98,6 +98,12 @@ public:
     static void InsertNumberInString(char *pOriginalString, Int32 NumberToInsert, Int32 NumberToInsert2,
                                      Int32 NumberToInsert3, Int32 NumberToInsert4, Int32 NumberToInsert5,
                                      Int32 NumberToInsert6, char *pNewString);
+#if defined(PLATFORM_LINUX)
+    static void InsertNumberInStringBounded(char *pOriginalString, Int32 NumberToInsert, Int32 NumberToInsert2,
+                                            Int32 NumberToInsert3, Int32 NumberToInsert4, Int32 NumberToInsert5,
+                                            Int32 NumberToInsert6, char *pNewString, UInt32 Capacity);
+    static void InsertPlayerControlKeysInStringBounded(char *pString, UInt32 Capacity);
+#endif
     static void InsertStringInString(char *pBigString, char *pSmallString);
     static void InsertPlayerControlKeysInString(char *pString);
     static void AddMessageWithNumber(char *pText, UInt32 Duration, UInt16 Colour, Int32 NumToInsert,

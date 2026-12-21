@@ -12,7 +12,13 @@ final class TouchIconAtlas {
         "melee","fire","aim","sprint","jump","crouch","enter","phone",
         "gas","brake","handbrake","horn","radio","lights","behind","submission",
         "steer_left","steer_right","weapon_prev","weapon_next","throttle_up","throttle_down","yaw_left","yaw_right",
-        "view","pause","gear","eye","cleo","cheat","keyboard","bell","pedal"
+        "view","pause","gear","eye","cleo","cheat","keyboard","bell","pedal",
+        // v1.1.0 (56) P07: the contextual buttons (NativeControls.NEW_ICONS; look behind on foot is behind)
+        "alt_fire","camera_zoom_in","camera_zoom_out","conv_no","conv_yes","dive","gang_follow","gang_stay",
+        "jetpack_down","jetpack_drop","jetpack_up","kick","lean_down","look_left","look_right","nitro",
+        "parachute_brake","parachute_open","sniper_zoom_in","sniper_zoom_out","special_down","special_up",
+        "turret_left","turret_right","wheelie_up",
+        "hydraulics_jump","interact","crane_magnet","gang_recruit","gang_disband"
     };
     private final HashMap<String, Bitmap> images = new HashMap<>();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);

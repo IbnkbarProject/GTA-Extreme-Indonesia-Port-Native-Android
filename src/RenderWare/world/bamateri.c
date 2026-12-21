@@ -5,6 +5,9 @@
 /* RWERROR: rpdbgerr.h's release one, with the world plugin's ID from this folder's rpplugin.h */
 #include <rpdbgerr.h>
 #include "bamateri.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/material_tex_recovery.h"
+#endif
 
 /* The file's RCS id, which the exe holds with these bytes */
 static const char rcsid[] = "@@(#)$Id: //RenderWare/RW36Active/rwsdk/world/bamateri.c#1 $";
@@ -154,6 +157,9 @@ RwBool RpMaterialDestroy(RpMaterial *material)
 {
     if (material->refCount == 1)
     {
+#if defined(PLATFORM_LINUX)
+        PortMaterialTexOnMaterialDestroy(material);
+#endif
         _rwPluginRegistryDeInitObject(&materialTKList, material);
 
         RpMaterialSetTexture(material, NULL);
@@ -317,7 +323,16 @@ RpMaterial *RpMaterialStreamRead(RwStream *stream)
             }
 
             if (version >= rwLIBRARYBASEVERSION && version <= rwLIBRARYCURRENTVERSION)
+#if defined(PLATFORM_LINUX)
+            {
+                PortMaterialTexClearLastMissing();
                 material->texture = RwTextureStreamRead(stream);
+                if (!material->texture)
+                    material->texture = (RwTexture *)PortMaterialTexOnMissing(material);
+            }
+#else
+                material->texture = RwTextureStreamRead(stream);
+#endif
             else
             {
                 RpMaterialDestroy(material);

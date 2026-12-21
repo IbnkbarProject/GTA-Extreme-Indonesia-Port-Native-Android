@@ -1,0 +1,209 @@
+[
+ {
+  "id": "M56-P07-kick-melee-only",
+  "covers": "REG-250",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "                return InputContract.CAP_MELEE | InputContract.CAP_LOCK_ON;",
+  "replace": "                return InputContract.CAP_MELEE;"
+ },
+ {
+  "id": "M56-P07-cutscene-shown",
+  "covers": "REG-250",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "        if ((s.legacy & (LEGACY_NOT_PLAYING | LEGACY_CUTSCENE)) != 0)\n            return false;",
+  "replace": "        if ((s.legacy & LEGACY_NOT_PLAYING) != 0)\n            return false;"
+ },
+ {
+  "id": "M56-P07-disabled-blocks-talk",
+  "covers": "REG-250",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "        if ((s.caps & InputContract.CAP_CONTROLS_DISABLED) != 0 && !conversation)",
+  "replace": "        if ((s.caps & InputContract.CAP_CONTROLS_DISABLED) != 0)"
+ },
+ {
+  "id": "M56-P07-talk-without-bit",
+  "covers": "REG-250",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "            return (s.legacy & LEGACY_CONVERSATION) != 0;",
+  "replace": "            return true;"
+ },
+ {
+  "id": "M56-P07-wheelie-any-vehicle",
+  "covers": "REG-250",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "            return s.category == InputContract.CAT_MOTORBIKE || s.category == InputContract.CAT_BICYCLE;",
+  "replace": "            return true;"
+ },
+ {
+  "id": "M56-P07-classic-pad-shown",
+  "covers": "REG-250",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "        if (!mobile || hidden || s == null)",
+  "replace": "        if (hidden || s == null)"
+ },
+ {
+  "id": "M56-P07-any-context",
+  "covers": "REG-250",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "        if (context != HudLayoutManager.FOOT && context != HudLayoutManager.VEHICLE",
+  "replace": "        if (false && context != HudLayoutManager.VEHICLE"
+ },
+ {
+  "id": "M56-P07-behind-own-icon",
+  "covers": "REG-251",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "        return action == InputContract.ACT_FOOT_BEHIND ? \"behind\" : SLOTS[action];",
+  "replace": "        return SLOTS[action];"
+ },
+ {
+  "id": "M56-P07-atlas-misses-nitro",
+  "covers": "REG-251",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchIconAtlas.java",
+  "find": "\"look_right\",\"nitro\",",
+  "replace": "\"look_right\","
+ },
+ {
+  "id": "M56-P07-left-half",
+  "covers": "REG-252",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "        float minX = Math.max(w * 0.5f, insetLeft) + r * (1f + GAP);",
+  "replace": "        float minX = insetLeft + r * (1f + GAP);"
+ },
+ {
+  "id": "M56-P07-zones-ignored",
+  "covers": "REG-252",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "                if (z.touches(x, y, r, w, h))\n                    return false;",
+  "replace": "                if (false)\n                    return false;"
+ },
+ {
+  "id": "M56-P07-taken-ignored",
+  "covers": "REG-252",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "            for (HudLayoutManager.Slot o : taken)\n                if (near(x, y, room, o))",
+  "replace": "            for (HudLayoutManager.Slot o : taken)\n                if (false)"
+ },
+ {
+  "id": "M56-P07-stacked-on-each-other",
+  "covers": "REG-252",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "        for (HudLayoutManager.Slot o : placed)\n            if (near(x, y, room, o))",
+  "replace": "        for (HudLayoutManager.Slot o : placed)\n            if (false)"
+ },
+ {
+  "id": "M56-P07-notch-ignored",
+  "covers": "REG-252",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "        float maxX = w - insetRight - r * (1f + GAP);",
+  "replace": "        float maxX = w - r * (1f + GAP);"
+ },
+ {
+  "id": "M56-P07-pair-apart",
+  "covers": "REG-252",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "                out.add(new HudLayoutManager.Slot(SLOTS[p], stacked ? at[0] : at[0] + step,",
+  "replace": "                out.add(new HudLayoutManager.Slot(SLOTS[p], stacked ? at[0] : at[0] + step * 1.5f,"
+ },
+ {
+  "id": "M56-P07-drop-uncounted",
+  "covers": "REG-252",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "                lost++;\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P07-size-ignored",
+  "covers": "REG-252",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "        float r = RADIUS * Math.min(w, h) * s;",
+  "replace": "        float r = RADIUS * Math.min(w, h);"
+ },
+ {
+  "id": "M56-P07-press-not-sent",
+  "covers": "REG-253",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchControlsView.java",
+  "find": "            nativeActTokens[c.nativeAct]++;\n            nativeAction(c.nativeAct, true);",
+  "replace": "            nativeActTokens[c.nativeAct]++;"
+ },
+ {
+  "id": "M56-P07-release-kills-new-press",
+  "covers": "REG-253",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchControlsView.java",
+  "find": "                if (nativeActTokens[act] == token)\n                    nativeAction(act, false);",
+  "replace": "                nativeAction(act, false);"
+ },
+ {
+  "id": "M56-P07-no-brief-hold",
+  "covers": "REG-253",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchControlsView.java",
+  "find": "            if (left > 0)\n                postDelayed(up, left);\n            else\n                up.run();\n            return;",
+  "replace": "            up.run();\n            return;"
+ },
+ {
+  "id": "M56-P07-binding-ignores-action",
+  "covers": "REG-253",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchControlsView.java",
+  "find": "&& action == o.action && nativeAct == o.nativeAct;",
+  "replace": "&& action == o.action;"
+ },
+ {
+  "id": "M56-P07-sprite-unmapped",
+  "covers": "REG-253",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudLayoutManager.java",
+  "find": "        if (contextual != null) return contextual;\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P07-not-in-play",
+  "covers": "REG-253",
+  "kind": "java",
+  "suite": "NativeControlsTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchControlsView.java",
+  "find": "        int mask = NativeControls.shown(nativeState, mobile, context, false);",
+  "replace": "        int mask = 0;"
+ }
+]

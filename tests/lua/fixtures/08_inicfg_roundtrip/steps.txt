@@ -1,0 +1,10 @@
+# REG-172: inicfg keeps types (number, boolean, text), merges the defaults, writes config/<name>.ini sorted (no name: the script_name), the previous file kept as .bak
+reset
+frames 2
+expect_log default 5 true
+expect_log saved true
+expect_log loaded 7 false jalan raya n 1 number
+expect_log noname true
+expect_file moonloader/config/cfgtest.ini.bak [extra]\nk=1\n[main]\nname=jalan raya\non=false\nspeed=7\n
+expect_file moonloader/config/cfgtest.ini [a]\nb=1\n
+expect_nofile moonloader/config/settings.ini

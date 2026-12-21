@@ -2015,6 +2015,15 @@ CPed *CPopulation::AddPedInCar(CVehicle *pVehicle, bool bDriver, Int32 CarRating
         NewPedType = ((CPedModelInfo *)CModelInfo::GetModelInfo(NewPedOccupation))->GetDefaultPedType();
     }
 
+#if defined(PLATFORM_LINUX)
+    // AddPed has no constructor for player types or BUM. Never pass one
+    // through from a traffic model, even when supplied by a custom pack.
+    if (NewPedType < PEDTYPE_CIVMALE || NewPedType >= PEDTYPE_LAST_PEDTYPE || NewPedType == PEDTYPE_BUM)
+    {
+        NewPedType = PEDTYPE_CIVMALE;
+        NewPedOccupation = defaultPed;
+    }
+#endif
     CPed *pPed = AddPed(NewPedType, NewPedOccupation, vecDriverPosition, false);
 
     if (seat_num < 0)

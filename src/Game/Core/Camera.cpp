@@ -15,6 +15,9 @@
 #include "World.h"
 #include "Entity.h"
 #include "Camera.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/swim_steering.h"
+#endif
 #include "General.h"
 #include "Game.h"
 #include "ModelIndices.h"
@@ -44,6 +47,7 @@ extern "C" float PortPerfDrawDistScale();  // port/linux/platform/perf_tuning.cp
 #if defined(PLATFORM_LINUX)
 #include "../Animation/AnimManagerData.h"
 #include "../../../port/linux/platform/gtaind_formats.h"
+#include "../../../port/linux/platform/asi_visuals.h"
 #include "../../../port/linux/platform/gtaind_mods.h"
 #endif
 #include "../Peds/Ped.h"
@@ -11035,6 +11039,16 @@ void CCam::Process_AimWeapon(const CVector &ThisCamsTarget, float TargetOrientat
         fSide = 0.3f;
     else if (FOV < DEFAULT_FOV)
         fSide = CMaths::Min(1.0f, (DEFAULT_FOV - FOV) / (DEFAULT_FOV - AIMWEAPON_RIFLE2_ZOOM)) * 0.1f + 0.2f;
+#if defined(PLATFORM_LINUX)
+    const int profileWeapon = (int)pPed->GetWeapon()->GetWeaponType();
+    const asi_visuals::Settings &profile = asi_visuals::current;
+    const bool shoulder = nAimType == AIMWEAPON_ONFOOT && profile.Firearm(profileWeapon);
+    const int profileIndex = profileWeapon - asi_visuals::FIRST;
+    if (shoulder) {
+        fSide = profile.side[profileIndex] * (asi_visuals::LeftShoulder() ? -0.001f : 0.001f);
+        vecTargetCoords.z += profile.lift[profileIndex] * 0.001f;
+    }
+#endif
 
     static bool TEST_POSITION_AIM_CAM_USING_CAM = true;
     if (TEST_POSITION_AIM_CAM_USING_CAM)
@@ -11333,6 +11347,11 @@ void CCam::Process_AimWeapon(const CVector &ThisCamsTarget, float TargetOrientat
             AIMWEAPON_SETTINGS[nAimType][1] * CMaths::Cos(MIN(HALFPI, Alpha * AIMWEAPON_SETTINGS[nAimType][2]));
     else
         fDefaultDistFromPed += AIMWEAPON_SETTINGS[nAimType][1] * CMaths::Cos(Alpha);
+#if defined(PLATFORM_LINUX)
+    // Retain the pitch correction and all following collision / near-clip tests.
+    if (shoulder)
+        fDefaultDistFromPed *= profile.distance[profileIndex] / 2600.0f;
+#endif
 
     Front =
         CVector(-CMaths::Cos(Beta) * CMaths::Cos(Alpha), -CMaths::Sin(Beta) * CMaths::Cos(Alpha), CMaths::Sin(Alpha));
@@ -11812,6 +11831,15 @@ void CCam::Process_FollowPed_SA(const CVector &ThisCamsTarget, float TargetOrien
     if (CCamera::m_bUseMouse3rdPerson && !pPad->DisablePlayerControls)
     {
         StickBetaOffset = (pPad->GetAmountMouseMoved().x * -2.5f) * (FOV / 80.0f) * CCamera::m_fMouseAccelHorzntl;
+#if defined(PLATFORM_LINUX)
+        // The swim task steers by camera heading in mouse mode, discarding stick X.
+        // Integrate lateral input only when the player is not actively swiping.
+        // Do not scale the swipe by dt: it already measures distance since the last frame.
+        if (pPed->GetPedIntelligence()->GetTaskSwim() && !bScriptSetAngles &&
+            !pPad->GetForceCameraBehindPlayer())
+            StickBetaOffset += PortSwimYaw(pPad->GetPedWalkLeftRight(), pPad->GetAmountMouseMoved().x,
+                                            CTimer::GetTimeStep());
+#endif
         Beta += StickBetaOffset;
         BetaSpeed = 0.0f;
     }

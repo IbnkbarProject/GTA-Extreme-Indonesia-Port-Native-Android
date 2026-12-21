@@ -621,6 +621,10 @@ void CAutomobile::SetupSuspensionLines()
    standard ones (Android folds it to 0.15f); the lowering test is `< ACTIVE_COUNTER + 1` (`cmp cx, 3Dh; jae`, where
    `<= ACTIVE_COUNTER` gives `cmp cx, 3Ch; ja`); the control array is cleared from [3] down to [0]. The jacked upper limit's
    Max is an `if (fJackedUpper < X)` (`test ah, 5; jp`, where CMaths::Max gives `test ah, 41h; je`) */
+#if defined(PLATFORM_LINUX)
+extern "C" int PortHydraulicToggle();
+extern "C" int PortHydraulicHeld();
+#endif
 void CAutomobile::HydraulicControl()
 {
     CVehicleModelInfo *pModelInfo = (CVehicleModelInfo *)CModelInfo::GetModelInfo(m_nModelIndex);
@@ -747,7 +751,13 @@ void CAutomobile::HydraulicControl()
             m_VehicleAudioEntity.AddAudioEvent(AUDIO_EVENT_SUSPENSION_OFF, 0.0f);
     }
 
+#if defined(PLATFORM_LINUX)
+    const bool localHydraulics = pPlayerPed && pPlayerPed->GetPadFromPlayer() == CPad::GetPad(0) &&
+                                 !CPad::GetPad(0)->DisablePlayerControls;
+    if (localHydraulics && PortHydraulicToggle())
+#else
     if (pPlayerPed && pPlayerPed->GetPadFromPlayer()->HornJustDown())
+#endif
     {
         if (m_nSuspensionHydraulics < JACKED_COUNTER)
             m_nSuspensionHydraulics = JACKED_COUNTER;
@@ -820,7 +830,11 @@ void CAutomobile::HydraulicControl()
             fControlArray[2] = m_aSpecialHydraulicData[m_nSpecialColModel].aScriptControl[2];
             fControlArray[3] = m_aSpecialHydraulicData[m_nSpecialColModel].aScriptControl[3];
         }
+#if defined(PLATFORM_LINUX)
+        else if (pPlayerPed && !(localHydraulics && PortHydraulicHeld()))
+#else
         else if (pPlayerPed && !pPlayerPed->GetPadFromPlayer()->GetHydraulicJump())
+#endif
         {
             float fGunLR = pPlayerPed->GetPadFromPlayer()->GetCarGunLeftRight();
             float fGunUD = pPlayerPed->GetPadFromPlayer()->GetCarGunUpDown();
@@ -3591,8 +3605,13 @@ void CAutomobile::ProcessControl()
 
         if (GetStatus() == STATUS_PLAYER)
         {
+#if defined(PLATFORM_LINUX)
+            ProcessSirenAndHorn((hFlagsLocal & HF_HYDRAULICS_INSTALLED) ||
+                                (!CCheat::IsCheatActive(CCheat::STRONGGRIP_CHEAT) && !(nCarFlags & PROCCONT_TAXI_BOOST)));
+#else
             ProcessSirenAndHorn(!(hFlagsLocal & HF_HYDRAULICS_INSTALLED) &&
                                 !CCheat::IsCheatActive(CCheat::STRONGGRIP_CHEAT) && !(nCarFlags & PROCCONT_TAXI_BOOST));
+#endif
         }
         else if (!IsAlarmActivated())
         {
@@ -7601,6 +7620,9 @@ void CAutomobile::StopNitroEffect()
     }
 }
 
+#if defined(PLATFORM_LINUX)
+extern "C" int PortNativeNitroRequested(void);  // port/linux/platform/native_input.cpp
+#endif
 void CAutomobile::NitrousControl(int8 nGiveBoosts)
 {
     CPad *pPad = NULL;
@@ -7625,8 +7647,18 @@ void CAutomobile::NitrousControl(int8 nGiveBoosts)
     }
     else if (m_fTyreTemp == 1.0f && m_nNitroBoosts > 0)
     {
+#if defined(PLATFORM_LINUX)
+        // v1.1.0 (56) P07: the overlay's NITRO button (native_actions.h) fires the boost under the same conditions as
+        // the fire button, without pressing it (Circle would also fire a gun or a drive-by)
+        if (GetStatus() == STATUS_PHYSICS ||
+            (pPad &&
+             (pPad->GetCarGunFired() ||
+              (PortNativeNitroRequested() && pPad == CPad::GetPad(0) && !pPad->DisablePlayerControls)) &&
+             !pPad->GetLookLeft() && !pPad->GetLookRight() && !pPad->GetLookBehindForCar()))
+#else
         if (GetStatus() == STATUS_PHYSICS || (pPad && pPad->GetCarGunFired() && !pPad->GetLookLeft() &&
                                               !pPad->GetLookRight() && !pPad->GetLookBehindForCar()))
+#endif
         {
             m_fTyreTemp = -0.000001f;
             if (m_nNitroBoosts < NITRO_INFINITE_BOOSTS)

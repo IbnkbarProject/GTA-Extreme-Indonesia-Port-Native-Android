@@ -1,0 +1,5 @@
+# REG-178: the ImGui subset is EXPERIMENTAL and off unless the launcher switch is on: require says so
+reset
+frames 2
+expect_log imgui false
+expect_log EXPERIMENTAL, off

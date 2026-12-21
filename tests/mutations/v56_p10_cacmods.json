@@ -1,0 +1,263 @@
+[
+  {
+    "id": "M56-P10-parse-weather-unbounded",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "    c.hour = Int(hour, -1, 23, -1);",
+    "replace": "    c.hour = Int(hour, -1, 99, -1);"
+  },
+  {
+    "id": "M56-P10-lock-without-hour",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "    c.lockTime = Flag(lock) && c.hour >= 0;",
+    "replace": "    c.lockTime = Flag(lock);"
+  },
+  {
+    "id": "M56-P10-damage-ms-unbounded",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "    c.damageMs = Int(damageMs, DAMAGE_MS_MIN, DAMAGE_MS_MAX, DAMAGE_MS_DEFAULT);",
+    "replace": "    c.damageMs = Int(damageMs, 0, 1000000, DAMAGE_MS_DEFAULT);"
+  },
+  {
+    "id": "M56-P10-safe-mode-runs",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "    bool Enabled(bool safeMode) const { return config_.enabled && !safeMode; }",
+    "replace": "    bool Enabled(bool safeMode) const { return config_.enabled || safeMode; }"
+  },
+  {
+    "id": "M56-P10-weather-not-reapplied",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "        if (config_.weather >= 0 && (weatherDirty_ || currentForced != config_.weather))",
+    "replace": "        if (config_.weather >= 0 && weatherDirty_)"
+  },
+  {
+    "id": "M56-P10-clock-every-frame",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "            if (clockDirty_ || (config_.lockTime && moved && nowMs >= nextClock_))",
+    "replace": "            if (clockDirty_ || (config_.lockTime && moved))"
+  },
+  {
+    "id": "M56-P10-clock-unlocked-held",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "            if (clockDirty_ || (config_.lockTime && moved && nowMs >= nextClock_))",
+    "replace": "            if (clockDirty_ || (moved && nowMs >= nextClock_))"
+  },
+  {
+    "id": "M56-P10-thermal-script-off",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "        else if (!config_.thermal && thermalOn_)",
+    "replace": "        else if (!config_.thermal)"
+  },
+  {
+    "id": "M56-P10-stop-keeps-weather",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "        a.releaseWeather = config_.weather >= 0;",
+    "replace": "        a.releaseWeather = false;"
+  },
+  {
+    "id": "M56-P10-hour-no-wrap",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "                            + 1) % 24;",
+    "replace": "                            + 1);"
+  },
+  {
+    "id": "M56-P10-weather-no-wrap",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "            config_.weather = (config_.weather + 1) % WEATHER_COUNT;",
+    "replace": "            config_.weather = config_.weather + 1;"
+  },
+  {
+    "id": "M56-P10-damage-zero-counted",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "        if (!config_.damage || !(amount > 0.0f) || amount > 100000.0f)",
+    "replace": "        if (!config_.damage)"
+  },
+  {
+    "id": "M56-P10-damage-never-expires",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "            if (nowMs >= hit_[i].until)\n                continue;\n",
+    "replace": ""
+  },
+  {
+    "id": "M56-P10-damage-health-negative",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "        hit_[0].health = health > 0.0f ? health : 0.0f;",
+    "replace": "        hit_[0].health = health;"
+  },
+  {
+    "id": "M56-P10-fps-garbage",
+    "covers": "REG-270",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_policy.h",
+    "find": "        snprintf(out, cap, \"Live FPS: (%.1f)\", fps >= 0.0f && fps < 1000.0f ? fps : 0.0f);",
+    "replace": "        snprintf(out, cap, \"Live FPS: (%.1f)\", fps);"
+  },
+  {
+    "id": "M56-P10-native-safe-ignored",
+    "covers": "REG-272",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_native.cpp",
+    "find": "ADAPTER_ATOMIC_STORE(&gState, gCacmods.Enabled(safe) ? 2 : 1);",
+    "replace": "ADAPTER_ATOMIC_STORE(&gState, gCacmods.Enabled(false) ? 2 : 1);"
+  },
+  {
+    "id": "M56-P10-native-paused-runs",
+    "covers": "REG-272",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_native.cpp",
+    "find": "    if (!inPlay || paused)\n        return;",
+    "replace": "    if (!inPlay)\n        return;"
+  },
+  {
+    "id": "M56-P10-svc-weather-unbounded",
+    "covers": "REG-272",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/adapter_services.cpp",
+    "find": "if (type >= 0 && type <= 22)",
+    "replace": "if (type >= 0)"
+  },
+  {
+    "id": "M56-P10-frame-hook-gone",
+    "covers": "REG-272",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/osw_linux.cpp",
+    "find": "            PortAdapterFrame(gGameState == GS_PLAYING_GAME, CTimer::m_UserPause || CTimer::m_CodePause);\n",
+    "replace": ""
+  },
+  {
+    "id": "M56-P10-damage-hook-gone",
+    "covers": "REG-272",
+    "kind": "cppsrc",
+    "suite": "asi_adapters",
+    "file": "src/Game/Event/Events.cpp",
+    "find": "        PortAdapterDamage(damageResponse.m_fHealthLost + damageResponse.m_fArmourLost, pVictim->m_nHealth,",
+    "replace": "        (void)(damageResponse.m_fHealthLost + damageResponse.m_fArmourLost + pVictim->m_nHealth +"
+  },
+  {
+    "id": "M56-P10-java-conf-safe-on",
+    "covers": "REG-276",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CacmodsSetting.java",
+    "find": "        if (v == null || !v.enabled || !fileMatches || safeMode)",
+    "replace": "        if (v == null || !v.enabled || !fileMatches)"
+  },
+  {
+    "id": "M56-P10-java-conf-any-file",
+    "covers": "REG-276",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CacmodsSetting.java",
+    "find": "        if (v == null || !v.enabled || !fileMatches || safeMode)",
+    "replace": "        if (v == null || !v.enabled || safeMode)"
+  },
+  {
+    "id": "M56-P10-java-match-hash-ignored",
+    "covers": "REG-276",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CacmodsSetting.java",
+    "find": "                if (a.sha256.equals(hasher.sha256(f)))",
+    "replace": "                if (hasher.sha256(f) != null)"
+  },
+  {
+    "id": "M56-P10-java-match-hash-all",
+    "covers": "REG-276",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CacmodsSetting.java",
+    "find": "                if (!f.isFile() || f.length() != a.size || !f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(\".asi\"))",
+    "replace": "                if (!f.isFile())"
+  },
+  {
+    "id": "M56-P10-java-shared-prefs",
+    "covers": "REG-276",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CacmodsSetting.java",
+    "find": "        return \"cacmods.\" + (installationId == null || installationId.isEmpty() ? \"default\" : installationId) + \".\"",
+    "replace": "        return \"cacmods.\" + \"default\" + \".\""
+  },
+  {
+    "id": "M56-P10-java-lock-without-hour",
+    "covers": "REG-276",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CacmodsSetting.java",
+    "find": "        v.lock = boolOf(prefs, key(id, LOCK)) && v.hour >= 0;",
+    "replace": "        v.lock = boolOf(prefs, key(id, LOCK));"
+  },
+  {
+    "id": "M56-P10-java-damage-ms-range",
+    "covers": "REG-276",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CacmodsSetting.java",
+    "find": "        v.damageMs = intOf(prefs, key(id, DAMAGE_MS), 500, 10000, 3000);",
+    "replace": "        v.damageMs = intOf(prefs, key(id, DAMAGE_MS), 0, 100000, 3000);"
+  },
+  {
+    "id": "M56-P10-java-gate-safe-ignored",
+    "covers": "REG-276",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+    "find": "        boolean cacmodsSafe = launch != null && launch.safeMode;",
+    "replace": "        boolean cacmodsSafe = false;"
+  },
+  {
+    "id": "M56-P10-ui-thread-configures",
+    "covers": "REG-272",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/cacmods_native.cpp",
+    "find": "extern \"C\" int PortAdapterActive() { return ADAPTER_ATOMIC_LOAD(&gState) == 2 ? 1 : 0; }",
+    "replace": "extern \"C\" int PortAdapterActive() { return On() ? 1 : 0; }"
+  }
+]

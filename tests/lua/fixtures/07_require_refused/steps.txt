@@ -1,0 +1,16 @@
+# REG-171: names outside lib/, bytecode and the modules this build has not (FFI, mimgui, SA-MP, C modules) are refused with the reason
+reset
+frames 2
+expect_log ../evil -> false
+expect_log invalid module name
+expect_log a..b -> false
+expect_log bytecode -> false
+expect_log invalid module
+expect_log ffi -> false
+expect_log no FFI
+expect_log mimgui -> false
+expect_log unsupported module mimgui: EXPERIMENTAL, off
+expect_log samp.events -> false
+expect_log lib.samp.events -> false
+expect_log lfs -> false
+expect_nolog EVIL RAN

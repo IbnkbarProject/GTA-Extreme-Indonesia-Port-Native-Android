@@ -51,6 +51,13 @@ final class GtaMenu {
     static final int CHEAT = 0, KEYS = 1, PADS = 2, TYPE_CODE = 3, HOLD = 4, LATCH = 5, HEADING = 6;
     /** v1.0.0: a switch row with its own AKTIF / MATI badge (Madara Loncat Tinggi). */
     static final int TOGGLE = 7;
+    /** v1.1.0 (56) P03: "[+]": the floating-shortcut dialog, filled with the row above (word: the keys, as typed). */
+    static final int ADD_SHORTCUT = 8;
+    /** v1.1.0 (56) P10: a native adapter's command (word: the number, cacmods_policy.h Command). */
+    static final int ADAPTER = 9;
+    private static final int SCRIPT_PAGE = 10;
+    static final int SKIN = 11, WEATHER = 12, TIME = 13;
+    static final String ADAPTER_TAB = "Cacmods";
 
     // the look (Phase 7E): a compact dark card with a hairline rim, GTA SA's gold as the amber accent, and greys
     static final int PANEL = 0xE610141A;
@@ -74,6 +81,7 @@ final class GtaMenu {
         String hint;      // the key, shown grey on the right
         String pack;      // the ModLoader folder that must be on, or null
         boolean packOff;
+        Tab page;
         boolean on;       // a TOGGLE's state
         String source;    // v1.0.0: the script a row of the AUTO tab came from
         final RectF rect = new RectF();   // where it is, in the list's own coordinates
@@ -529,6 +537,14 @@ final class GtaMenu {
     }
 
     void tap(Item item) {
+        if (item.kind == SCRIPT_PAGE && item.page != null) {
+            releaseHeld();
+            tabs.set(tab, item.page);
+            scroll = 0;
+            selected = firstTappable();
+            layout();
+            return;
+        }
         selected = item;
         if (item.packOff) {
             host.packOff(item);
@@ -895,6 +911,22 @@ final class GtaMenu {
         menu.layout();
     }
 
+    /** v1.1.0 (56) P10: the Cacmods tab (once), when the adapter runs this session. */
+    static void addAdapterTab(GtaMenu menu) {
+        for (Tab t : menu.tabs)
+            if (ADAPTER_TAB.equals(t.name))
+                return;
+        Tab tab = new Tab(ADAPTER_TAB, false);
+        tab.heading("Adapter native cacmods (file .asi tidak dijalankan)");
+        for (String[] m : CacmodsSetting.MENU) {
+            Item it = item(m[0], ADAPTER, "");
+            it.word = m[1];
+            tab.row(it);
+        }
+        menu.tabs.add(tab);
+        menu.layout();
+    }
+
     private static Item cheatItem(String[] cheat) {
         Item item = item(cheat[0], CHEAT, cheat[1]);
         item.word = cheat[1];
@@ -944,6 +976,10 @@ final class GtaMenu {
         menu.tabs.clear();
         Tab[] fixed = {new Tab("Utama", false), new Tab("Mod Pack", false), new Tab("Jutsu", false)};
         Tab custom = new Tab("Custom", false);
+        fixed[0].heading("Dunia game");
+        fixed[0].row(item("Ganti skin", SKIN, "Ped / CJ  ›"));
+        fixed[0].row(item("Ganti cuaca", WEATHER, "›"));
+        fixed[0].row(item("Atur waktu", TIME, "Jam & menit  ›"));
         Set<String> present = extras != null ? extras.present : null;
         if (extras != null && extras.madaraShown) {
             Item madara = item(MADARA_LABEL, TOGGLE, "");
@@ -979,23 +1015,81 @@ final class GtaMenu {
         if (!custom.lines.isEmpty())
             menu.tabs.add(custom);
         if (extras != null && !extras.auto.isEmpty()) {
-            Tab auto = new Tab(AUTO_TAB, false);
+            // Keep a single scrollable index. Arbitrarily many header pills would cover the list.
+            Tab index = new Tab(AUTO_TAB, false);
             for (CleoAutoScanner.Script script : extras.auto) {
-                auto.heading(script.title() + "  ·  " + script.file);
-                for (ModControls.Shortcut shortcut : script.rows) {
-                    Item item = shortcutItem(shortcut);
-                    item.source = shortcut.source;
-                    auto.row(item);
-                }
+                if (script.actionCount() == 0)
+                    continue;
+                Tab auto = new Tab(AUTO_TAB, false);
+                Item link = item(script.title().replace('_', ' '), SCRIPT_PAGE, script.actionCount() + " aksi  ›");
+                link.page = auto;
+                index.row(link);
+                Item back = item("‹  Semua skrip", SCRIPT_PAGE, "");
+                back.page = index;
+                auto.row(back);
+                fillAutoScript(auto, script);
             }
-            menu.tabs.add(auto);
+            if (!index.lines.isEmpty())
+                menu.tabs.add(index);
         }
         if (menu.tabs.isEmpty()) {
             Tab empty = new Tab("Utama", false);
             empty.heading("Tidak ada script CLEO aktif");
             menu.tabs.add(empty);
         }
+        menu.tab = Math.min(menu.tab, menu.tabs.size() - 1);
         menu.layout();
+    }
+
+    /** Context keys are separate from named actions. Never offer a release wait or partial pattern. */
+    static void fillAutoScript(Tab auto, CleoAutoScanner.Script script) {
+        auto.heading(script.title().replace('_', ' '));
+        int order = 0, count = script.actionCount();
+        for (int i = 0; i < script.rows.size(); i++) {
+            ModControls.Shortcut shortcut = script.rows.get(i);
+            if (!shortcut.detectedAction)
+                continue;
+            Item action = shortcutItem(shortcut, shortcut.documented ? shortcut.label : script.rowKinds.get(i).label
+                    + (count > 1 ? " " + (++order) : ""));
+            action.source = shortcut.source;
+            auto.row(action);
+            Item add = addShortcutItem(shortcut);
+            if (add != null)
+                auto.row(add);
+        }
+        boolean heading = false;
+        for (ModControls.Shortcut key : script.extra) {
+            if (!key.candidate) continue;
+            if (!heading) auto.heading("Tombol terdeteksi · tergantung kondisi");
+            heading = true;
+            Item action = shortcutItem(key, "Tombol " + key.hint);
+            action.source = key.source;
+            auto.row(action);
+            Item add = addShortcutItem(key);
+            if (add != null) auto.row(add);
+        }
+        for (String conflict : script.conflicts)
+            auto.heading("Konflik  ·  " + conflict);
+    }
+
+    /** "[+]" for a key, combo or cheat row (a pad combo has no floating shortcut); null for none */
+    static Item addShortcutItem(ModControls.Shortcut shortcut) {
+        String keys = CleoAutoScanner.shortcutKeys(shortcut);
+        if (keys == null)
+            return null;
+        Item add = item("[+] Shortcut melayang", ADD_SHORTCUT, keys);
+        add.word = keys;
+        add.source = shortcut.source;
+        return add;
+    }
+
+    private static Item shortcutItem(ModControls.Shortcut shortcut, String label) {
+        Item item = shortcutItem(shortcut);
+        Item named = item(label, item.kind, item.hint);
+        named.keys = item.keys;
+        named.pads = item.pads;
+        named.word = item.word;
+        return named;
     }
 
     private static Item shortcutItem(ModControls.Shortcut shortcut) {

@@ -1,0 +1,6 @@
+# REG-171: require: lib/a/b.lua or lib/a/b/init.lua, run once and cached, a missing module is an error
+reset
+frames 2
+expect_log same true add 5 pack pack-init loads 1
+expect_log missing false
+expect_log module missing: nothere

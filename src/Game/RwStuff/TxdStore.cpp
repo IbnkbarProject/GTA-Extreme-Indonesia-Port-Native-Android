@@ -10,6 +10,10 @@
 #define rwID_TXDPARENTPLUGIN 0x0253F2F5
 
 #include "TxdLoad.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/material_tex_recovery.h"
+extern bool PortTxdWouldCycle(int32 childSlot, int32 parentSlot);
+#endif
 
 static RwInt32 ms_txdPluginOffset;
 int32 CTxdStore::ms_lastSlotFound;
@@ -72,6 +76,9 @@ void CTxdStore::GameShutdown()
         if (IsValidSlot(i) && GetNumRefs(i) == 0)
             RemoveTxdSlot(i);
     }
+#if defined(PLATFORM_LINUX)
+    PortMaterialTexReset();
+#endif
 }
 
 int32 CTxdStore::AddTxdSlot(const char *pName)
@@ -84,7 +91,13 @@ int32 CTxdStore::AddTxdSlot(const char *pName)
 
     pTxdDef->m_hashKey = CKeyGen::GetUppercaseKey(pName);
 
+#if defined(PLATFORM_LINUX)
+    int32 slot = ms_pTxdPool->GetJustIndex(pTxdDef);
+    PortMaterialTexOnTxdRegistered(slot, pName);
+    return slot;
+#else
     return ms_pTxdPool->GetJustIndex(pTxdDef);
+#endif
 }
 
 void CTxdStore::RemoveTxdSlot(int32 index)
@@ -165,6 +178,24 @@ void CTxdStore::SetupTxdParent(int32 index)
 {
     TxdDef *pTxdDef = ms_pTxdPool->GetSlot(index);
 
+#if defined(PLATFORM_LINUX)
+    if (pTxdDef->parentId != -1)
+    {
+        if (PortTxdWouldCycle(index, pTxdDef->parentId))
+        {
+            pTxdDef->parentId = -1;
+        }
+        else
+        {
+            TxdDef *pParentTxdDef = ms_pTxdPool->GetSlot(pTxdDef->parentId);
+            if (pParentTxdDef)
+            {
+                SetTxdParent(pTxdDef->pTxd, pParentTxdDef->pTxd);
+                AddRef(pTxdDef->parentId);
+            }
+        }
+    }
+#else
     if (pTxdDef->parentId != -1)
     {
         TxdDef *pParentTxdDef = ms_pTxdPool->GetSlot(pTxdDef->parentId);
@@ -172,6 +203,7 @@ void CTxdStore::SetupTxdParent(int32 index)
         SetTxdParent(pTxdDef->pTxd, pParentTxdDef->pTxd);
         AddRef(pTxdDef->parentId);
     }
+#endif
 }
 
 bool CTxdStore::LoadTxd(int32 index, RwStream *pStream)
@@ -182,8 +214,16 @@ bool CTxdStore::LoadTxd(int32 index, RwStream *pStream)
     {
         pTxdDef->pTxd = RwTexDictionaryGtaStreamRead(pStream);
 
+#if defined(PLATFORM_LINUX)
+        if (pTxdDef->pTxd)
+        {
+            SetupTxdParent(index);
+            PortMaterialTexOnTxdLoaded(index);
+        }
+#else
         if (pTxdDef->pTxd)
             SetupTxdParent(index);
+#endif
 
         return pTxdDef->pTxd != NULL;
     }
@@ -211,8 +251,16 @@ bool CTxdStore::FinishLoadTxd(int32 index, RwStream *pStream)
 
     pTxdDef->pTxd = RwTexDictionaryGtaStreamRead2(pStream, pTxdDef->pTxd);
 
+#if defined(PLATFORM_LINUX)
+    if (pTxdDef->pTxd)
+    {
+        SetupTxdParent(index);
+        PortMaterialTexOnTxdLoaded(index);
+    }
+#else
     if (pTxdDef->pTxd)
         SetupTxdParent(index);
+#endif
 
     return pTxdDef->pTxd != NULL;
 }
@@ -237,6 +285,9 @@ RwTexture *RemoveIfRefCountIsGreaterThanOne(RwTexture *pTexture, void *pData)
 
 void CTxdStore::RemoveTxd(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    PortMaterialTexOnTxdRemoved(index);
+#endif
     TxdDef *pTxdDef = ms_pTxdPool->GetSlot(index);
 
     if (pTxdDef->pTxd)

@@ -1205,6 +1205,42 @@ void CCutsceneMgr::StartCutscene()
     }
 }
 
+#if defined(PLATFORM_LINUX)
+#include <math.h>
+#include <stdio.h>
+// v1.1.0 (55) P01 FIX 1: what each cutscene object is when the cutscene starts and 2 s in (5033D: the airport's
+// characters were not seen; the log said nothing about them). Telemetry only, at most 24 objects twice a cutscene:
+// the model, its clump, its animation (compressed or not), where it is (finite or not) and its bounding radius
+static void PortCutsceneReport(const char *when, const char *name, int32 n, CObject *const *objects,
+                               const CVector &offset)
+{
+    fprintf(stderr, "[cutscene-model] %.8s %s: %d object(s), offset (%.1f, %.1f, %.1f)\n", name, when, (int)n,
+            offset.x, offset.y, offset.z);
+    for (int32 i = 0; i < n && i < 24; i++)
+    {
+        CObject *pObject = objects[i];
+        if (!pObject)
+        {
+            fprintf(stderr, "[cutscene-model]   #%d: none\n", (int)i);
+            continue;
+        }
+        RwObject *pRw = pObject->GetRwObject();
+        bool clump = pRw && RwObjectGetType(pRw) == rpCLUMP;
+        CAnimBlendAssociation *pAssoc = clump ? RpAnimBlendClumpGetFirstAssociation((RpClump *)pRw) : NULL;
+        CVector pos = pObject->GetPosition();
+        bool finite = isfinite(pos.x) && isfinite(pos.y) && isfinite(pos.z);
+        CBaseModelInfo *pInfo = CModelInfo::GetModelInfo(pObject->GetModelIndex());
+        float radius = pInfo && pInfo->HasColModel() ? pInfo->GetColModel().GetBoundRadius() : -1.0f;
+        fprintf(stderr, "[cutscene-model]   #%d: model %d, %s, anim %s%s, %s, pos (%.1f, %.1f, %.1f)%s, radius %.2f\n",
+                (int)i, (int)pObject->GetModelIndex(), pRw ? (clump ? "clump" : "atomic") : "NO RwObject",
+                pAssoc ? "yes" : "no",
+                pAssoc ? (pAssoc->GetAnimHierarchy()->IsRunningCompressed() ? " (compressed)" : "") : "",
+                ((CCutsceneObject *)pObject)->IsAttachedToMatrix() ? "attached" : "free", pos.x, pos.y, pos.z,
+                finite ? "" : " NOT FINITE", radius);
+    }
+}
+
+#endif
 void CCutsceneMgr::SetupCutsceneToStart()
 {
     CAnimBlendAssociation *pAssoc;
@@ -1254,6 +1290,9 @@ void CCutsceneMgr::SetupCutsceneToStart()
 
     ms_cutsceneTimer = 0.0f;
     ms_running = true;
+#if defined(PLATFORM_LINUX)
+    PortCutsceneReport("start", ms_cutsceneName, ms_numCutsceneObjs, ms_pCutsceneObjects, ms_cutsceneOffset);
+#endif
 }
 
 void CCutsceneMgr::Update_overlay()
@@ -1300,6 +1339,15 @@ void CCutsceneMgr::Update_overlay()
 
     if (IsCutsceneRunning())
     {
+#if defined(PLATFORM_LINUX)
+        // v1.1.0 (55) P01 FIX 1: the objects again once they have played 2 s (moved by their animation)
+        {
+            float before = ms_cutsceneTimer;
+            if (before < 2.0f && before + CTimer::GetTimeStepInSecondsNonClipped() >= 2.0f)
+                PortCutsceneReport("at 2 s", ms_cutsceneName, ms_numCutsceneObjs, ms_pCutsceneObjects,
+                                   ms_cutsceneOffset);
+        }
+#endif
         ms_cutsceneTimer += CTimer::GetTimeStepInSecondsNonClipped();
 
         uint32 uTimeMilli = GetCutsceneTimeInMilleseconds();

@@ -1,0 +1,10 @@
+[
+  {"id":"M57-stretch-inverted","kind":"cpp","suite":"graphics_parity","covers":"REG-287",
+   "file":"port/linux/platform/display_tuning.h","find":"base * (100.0f / width)","replace":"base * (width / 100.0f)"},
+  {"id":"M57-fill-off","kind":"cpp","suite":"graphics_parity","covers":"REG-287",
+   "file":"port/linux/platform/display_tuning.h","find":"0.75f * (percent / 100.0f)","replace":"0.0f * (percent / 100.0f)"},
+  {"id":"M57-aspect-override-lost","kind":"cpp","suite":"graphics_parity","covers":"REG-287",
+   "file":"port/linux/platform/gtaind_mods.cpp","find":"ProjectionAspect(gtaind::WsAspect(Config(), width, height),","replace":"ProjectionAspect(width / height,"},
+  {"id":"M57-slider-unsaved","kind":"java","suite":"GameBrightnessTest","covers":"REG-288",
+   "file":"port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java","find":"putInt(LauncherSettings.KEY_WORLD_WIDTH, worldWidthRow.get())","replace":"putInt(LauncherSettings.KEY_WORLD_WIDTH, 100)"}
+]

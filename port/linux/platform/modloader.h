@@ -28,6 +28,11 @@
 // is the game's) and before the game reads any file. Logs what it found. Safe
 // to call when there is no modloader folder: it does nothing then.
 void PortModLoaderInitialise();
+// Enabled packs only. Index until NULL. Paths stay valid until the next scan.
+const char *PortModLoaderPlugin(int index);
+// Absolute paths from the same enabled-file scan. Library files never become entry scripts.
+const char *PortModLoaderLua(int index);
+bool PortModLoaderLuaFileAllowed(const char *relativeInPack);
 
 // Nonzero when modloader.ini leaves this mod folder (under modloader/) on, so
 // that every part of the port agrees on which packs are enabled.

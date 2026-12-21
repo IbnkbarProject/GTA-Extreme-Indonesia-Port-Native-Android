@@ -1,0 +1,263 @@
+[
+ {
+  "id": "M56-P03-negated-flag",
+  "covers": "REG-230",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoDependencyScanner.java",
+  "find": "        out.negated = (raw & 0x8000) != 0;",
+  "replace": "        out.negated = false;"
+ },
+ {
+  "id": "M56-P03-negated-is-key",
+  "covers": "REG-230",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "                        if (a.negated) {\n                            put(found, Kind.CONTROLS, keyValue(a.code), a.offset, a.via, false);\n                        } else {",
+  "replace": "                        if (false) {\n                            put(found, Kind.CONTROLS, keyValue(a.code), a.offset, a.via, false);\n                        } else {"
+ },
+ {
+  "id": "M56-P03-negated-positive",
+  "covers": "REG-230",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "                            put(found, Kind.CONTROLS, keyValue(a.code), a.offset, a.via, false);",
+  "replace": "                            put(found, Kind.CONTROLS, keyValue(a.code), a.offset, a.via, true);"
+ },
+ {
+  "id": "M56-P03-or-combo",
+  "covers": "REG-231",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "            if (!g.or && keys.size() >= 2) {",
+  "replace": "            if (keys.size() >= 2) {"
+ },
+ {
+  "id": "M56-P03-or-contextual",
+  "covers": "REG-231",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "            } else if (!g.or && keys.size() == 1 && (others > 0 || !pads.isEmpty())) {",
+  "replace": "            } else if (keys.size() == 1 && (others > 0 || !pads.isEmpty())) {"
+ },
+ {
+  "id": "M56-P03-and-count",
+  "covers": "REG-231",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "                left = n >= 1 && n <= 7 ? n + 1 : (open.or ? n - 19 : 1);",
+  "replace": "                left = n >= 1 && n <= 7 ? n : (open.or ? n - 19 : 1);"
+ },
+ {
+  "id": "M56-P03-contextual-off",
+  "covers": "REG-231",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "            } else if (!g.or && keys.size() == 1 && (others > 0 || !pads.isEmpty())) {",
+  "replace": "            } else if (false) {"
+ },
+ {
+  "id": "M56-P03-combo-needs-3",
+  "covers": "REG-231",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "            if (!g.or && keys.size() >= 2) {",
+  "replace": "            if (!g.or && keys.size() >= 3) {"
+ },
+ {
+  "id": "M56-P03-pad-combo-off",
+  "covers": "REG-231",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "            if (!g.or && pads.size() >= 2) {",
+  "replace": "            if (!g.or && pads.size() >= 99) {"
+ },
+ {
+  "id": "M56-P03-activation-cap",
+  "covers": "REG-231",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "        boolean activation = !cheatOrCombo && !switches.isEmpty() && switches.size() <= 2;",
+  "replace": "        boolean activation = !switches.isEmpty() && switches.size() <= 2;"
+ },
+ {
+  "id": "M56-P03-noise-switch",
+  "covers": "REG-231",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "            boolean on = activation && !CleoAutoScanner.noiseKey(a.code);",
+  "replace": "            boolean on = activation;"
+ },
+ {
+  "id": "M56-P03-stick-dropped",
+  "covers": "REG-231",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "                if (button >= 0 && button <= 3)\n                    return new Atom(Atom.STICK, button, null, in.negated, pc, via);\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P03-label-keeps-const",
+  "covers": "REG-232",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "            if (labels.contains(pc) || pc != previousEnd) {",
+  "replace": "            if (pc != previousEnd) {"
+ },
+ {
+  "id": "M56-P03-write-keeps-const",
+  "covers": "REG-232",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "        for (int i = 0; i < in.count; i++)\n            if (isVariable(in.types[i]))\n                constants.remove(varKey(in.types[i], in.values[i]));",
+  "replace": ""
+ },
+ {
+  "id": "M56-P03-var-unknown-silent",
+  "covers": "REG-232",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "                if (vk == null)\n                    return new Atom(Atom.UNKNOWN, 0, via + \": kode tombol dari variabel\", in.negated, pc, via);",
+  "replace": "                if (vk == null)\n                    return null;"
+ },
+ {
+  "id": "M56-P03-memory-off",
+  "covers": "REG-233",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "                return vk > 0 ? new Atom(Atom.KEY, vk, null, false, pc, via) : null;",
+  "replace": "                return null;"
+ },
+ {
+  "id": "M56-P03-memory-shift",
+  "covers": "REG-233",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "                    return vkAtField((int) (a - base) / 2);",
+  "replace": "                    return vkAtField((int) (a - base) / 2 + 1);"
+ },
+ {
+  "id": "M56-P03-user32-any-proc",
+  "covers": "REG-233",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "            if (!p.equals(\"GetAsyncKeyState\") && !p.equals(\"GetKeyState\"))\n                keyProcs = false;",
+  "replace": ""
+ },
+ {
+  "id": "M56-P03-other-lib-silent",
+  "covers": "REG-233",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "            if (!lib.equals(\"user32.dll\") && !lib.equals(\"user32\")) {",
+  "replace": "            if (false) {"
+ },
+ {
+  "id": "M56-P03-bound-off",
+  "covers": "REG-234",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "            if (r.findings.size() >= MAX_FINDINGS)\n                break;\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P03-choose-cap",
+  "covers": "REG-234",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoAutoScanner.java",
+  "find": "        if (!cheats.isEmpty())\n            return new ArrayList<String>(cheats);",
+  "replace": "        if (!cheats.isEmpty())\n            return new ArrayList<String>(cheats).subList(0, Math.min(3, cheats.size()));"
+ },
+ {
+  "id": "M56-P03-pack-merge-first",
+  "covers": "REG-234",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoInputAnalyzer.java",
+  "find": "        if (rankOf(kind) < rankOf(s.kind)) {",
+  "replace": "        if (false) {"
+ },
+ {
+  "id": "M56-P03-fallback-not-said",
+  "covers": "REG-235",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoAutoScanner.java",
+  "find": "        script.partial = result != null;",
+  "replace": "        script.partial = false;"
+ },
+ {
+  "id": "M56-P03-fallback-drops-singles",
+  "covers": "REG-235",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoAutoScanner.java",
+  "find": "        all.addAll(combos);\n        all.addAll(singles);\n        for (String value : all) {\n            ModControls.Shortcut row = ModControls.shortcut(label, value);",
+  "replace": "        all.addAll(combos);\n        for (String value : all) {\n            ModControls.Shortcut row = ModControls.shortcut(label, value);"
+ },
+ {
+  "id": "M56-P03-cache-shared",
+  "covers": "REG-235",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoAutoScanner.java",
+  "find": "        if (cached != null)\n            return copy(cached);",
+  "replace": "        if (cached != null)\n            return cached;"
+ },
+ {
+  "id": "M56-P03-cache-no-mtime",
+  "covers": "REG-235",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoAutoScanner.java",
+  "find": "                + file.length() + \"\\u0000\" + file.lastModified();",
+  "replace": "                + file.length();"
+ },
+ {
+  "id": "M56-P03-conflict-self",
+  "covers": "REG-235",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoAutoScanner.java",
+  "find": "                others.remove(s.title());",
+  "replace": ""
+ },
+ {
+  "id": "M56-P03-taken-kept",
+  "covers": "REG-235",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoAutoScanner.java",
+  "find": "                script.rows.remove(i);\n                script.rowKinds.remove(i);",
+  "replace": "                script.rowKinds.remove(i);"
+ },
+ {
+  "id": "M56-P03-plus-pad",
+  "covers": "REG-235",
+  "kind": "java",
+  "suite": "CleoSmartAuto",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoAutoScanner.java",
+  "find": "        if (shortcut.type != ModControls.KEYS || shortcut.codes.length == 0)\n            return null;",
+  "replace": "        if (shortcut.codes.length == 0)\n            return null;"
+ }
+]

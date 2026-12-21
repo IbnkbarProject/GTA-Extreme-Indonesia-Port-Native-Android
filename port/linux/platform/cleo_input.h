@@ -24,6 +24,34 @@ extern "C" void PortCleoTypeVirtualKeys(const int *keys, int count);
 extern "C" void PortCleoTypeVirtualText(const char *text);
 
 extern "C" int PortCleoIsVirtualKeyDown(int vk);
+extern "C" unsigned PortCleoTakeMouseButtons();
+
+// v1.1.0 (56) P01 (key_state.h): a held key per source (pad_owner.h's numbers: 0 overlay, 1 keyboard, 3 gamepad,
+// 4 shortcut, 5 Lua); down while any source holds it. PortCleoSetVirtualKey is source 0's. A source letting go of all
+// its keys drops their pending presses too.
+extern "C" void PortCleoSetVirtualKeyOwner(int owner, int vk, int down);
+extern "C" void PortCleoReleaseVirtualKeyOwner(int owner);
+
+// v1.1.0 (56) P01: a custom script's 0AB0 (slot: its thread slot): a press over before its look is seen once, if the
+// script asked about the key before and the look comes within key_state.h's bounds (kLatchMs and kLatchFrames)
+extern "C" int PortCleoIsVirtualKeyDownFor(int slot, int vk);
+// v1.1.0 (56) P04: the same at one 0AB0 (site: the instruction's offset + 1, 0 none): a tap is read once a site
+extern "C" int PortCleoIsVirtualKeyDownAt(int slot, int vk, unsigned site);
+// v1.1.0 (56) P04: the opt-in input trace (input_trace.h; launcher.conf input_trace=1): on?, a script's 0AB0
+// answer (logged when it changes, with why it differs from the key), a free line (the clock set, the weather)
+extern "C" int PortInputTraceOn();
+extern "C" void PortInputTraceAnswer(int slot, const char *script, int vk, unsigned offset, int answer, int dyomTyping);
+extern "C" void PortInputTraceNote(const char *format, ...);
+// a script's thread ended or its slot was taken by another: its latch goes
+extern "C" void PortCleoForgetScript(int slot);
+// v1.1.0 (56) P02: down as the last frame's scripts saw it; down now and not then (one frame a press)
+extern "C" int PortCleoWasVirtualKeyDown(int vk);
+extern "C" int PortCleoIsVirtualKeyJustPressed(int vk);
+// v1.1.0 (56) P02: the CLEO thread slot of the 0AA5-0AA8 call in progress (-1: none), game thread only; a key asked
+// for that caller gets its latch, as 0AB0 does
+extern "C" void PortCleoSetCallerSlot(int slot);
+extern "C" int PortCleoCallerSlot();
+extern "C" int PortCleoIsVirtualKeyDownForCaller(int vk);
 
 // v1.0.0 (v41): nonzero while text from PortCleoTypeVirtualText is still being typed (queued, a key down, or the
 // gap after it)

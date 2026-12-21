@@ -78,6 +78,17 @@ public:
     RpClump *GetClump() { return (RpClump *)m_pRwObject; }
     virtual void SetAnimFile(const char *pName);
     virtual void ConvertAnimFileIndex();
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): SetAnimFile's name until ConvertAnimFileIndex: a model defined again in the IDE files frees it
+    // (CModelInfo's Add*Model, model_store_policy.h), and -1 after, so it is never freed twice
+    s_native PortAnimField() const { return m_animFileIndex; }
+    void PortFreeAnimName()
+    {
+        if (m_animFileIndex != -1 && m_animFileIndex != 0)
+            delete[] (char *)m_animFileIndex;
+        m_animFileIndex = -1;
+    }
+#endif
 #if defined(GTA_PORT)
     // an index again once ConvertAnimFileIndex has run (#4471). Only the port has the cast: an added cast here moves the
     // count-fragile functions (#4439)

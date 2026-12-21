@@ -1,0 +1,5 @@
+# REG-173: text width and height come from the font; a released font is gone
+reset
+frames 2
+expect_log len 40 height 20
+expect_log released false

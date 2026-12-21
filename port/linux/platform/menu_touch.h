@@ -19,7 +19,7 @@ enum Action
     DRAG_BEGIN = 1,  // the finger moved sideways past the slop: hold the button (a slider follows)
     CLICK = 2,       // the finger lifted without a drag: pick what is under it
     RELEASE = 3,     // the finger lifted after a drag: let the button go
-    CANCEL = 4,      // the menu closed or the touch was lost: let everything go at once
+    CANCEL = 4       // the menu closed or the touch was lost: let everything go at once
 };
 
 const int kQueueSize = 32;
@@ -33,7 +33,7 @@ enum Phase
     PRESS,            // a tap's button, kClickFrames frames
     AFTER_PRESS,      // one frame up, so the game sees JustUp
     WAIT_THEN_HOLD,   // a drag: the cursor moved, the slider's bounds settle, then HOLD
-    HOLD,             // a drag's button, until RELEASE
+    HOLD              // a drag's button, until RELEASE
 };
 
 struct Event
@@ -77,7 +77,7 @@ enum Source
 {
     SOURCE_NONE = 0,
     SOURCE_TOUCH = 1,
-    SOURCE_MOUSE = 2,
+    SOURCE_MOUSE = 2
 };
 
 inline int NextSource(int current, bool touched, bool mouseMoved)
@@ -87,6 +87,13 @@ inline int NextSource(int current, bool touched, bool mouseMoved)
     if (touched)
         return SOURCE_TOUCH;
     return current;
+}
+
+// On Android the OS arrow follows the physical mouse even over a
+// translucent View. Relative camera input must never re-enable the PC sprite.
+inline int MenuSource(int source, bool touched, bool moved, bool androidPointer)
+{
+    return androidPointer ? SOURCE_TOUCH : NextSource(source, touched, moved);
 }
 
 inline bool RowHit(float x, float y, float top, float bottom, float anchor, float width,

@@ -38,9 +38,19 @@ static RpClump *ReadGrassClump(const char *pPath)
     return pClump;
 }
 
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/material_tex_recovery.h"
+#endif
 static RwTexture *ReadGrassTexture(const char *pName, const char *pMask)
 {
     RwTexture *pTexture = RwTextureRead(pName, pMask);
+#if defined(PLATFORM_LINUX)
+    if (!pTexture)
+    {
+        PortMaterialTexNoteGrassMissing(pName, "grass_texture_missing");
+        return NULL;
+    }
+#endif
     RwTextureSetFilterMode(pTexture, rwFILTERLINEAR);
     RwTextureSetAddressing(pTexture, rwTEXTUREADDRESSWRAP);
     return pTexture;

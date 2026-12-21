@@ -22,7 +22,7 @@ final class LauncherText {
 
     /** The footer's first line: "v1.0.0 • Launcher GTAIND". */
     static String footerVersion(String version) {
-        return "v" + version + " • Launcher GTAIND";
+        return ("EOL".equals(version) ? "EOL (End of Life)" : "v" + version) + " • Launcher GTAIND";
     }
 
     /** The footer's second line: "Ready • 75 CLEO • 7 packs", or what setup still needs. */

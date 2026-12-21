@@ -1,0 +1,10 @@
+# REG-173: drawing is queued per frame and drawn once: what a frame did not draw is gone the next
+reset
+frames 3
+expect_draw text HALO
+expect_draw_count rect 3
+expect_draw_count line 1
+expect_draw_count text 1
+frames 4
+expect_draw_count rect 0
+expect_draw_count text 0

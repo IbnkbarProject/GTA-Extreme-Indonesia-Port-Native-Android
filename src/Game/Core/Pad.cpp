@@ -1927,26 +1927,46 @@ void CPad::ClearMouseHistory()
 // which may bind the joypad's L1/L2 to nothing: CLEO scripts such as GTA IND's skin_o.cs (L1+L2, L1+R2) test the pad
 // state itself, so the pressed shoulders are written into it here as well. Setting a button that is already down
 // changes nothing, so weapon cycling still sees one press
-static unsigned int gPortScriptPadHeld;  // set on Android's UI thread, read on the game's
+// v1.1.0 (56) P06: held per source now (port/linux/platform/native_input.cpp, pad_owner.h): the overlay's ACTION_DOWN
+// lets its own buttons go and no longer the keyboard's, the sniper toggle's or a gamepad's
+extern "C" unsigned int PortScriptPadHeld(void);
+// v1.1.0 (56) P06/P07: the contextual buttons (jetpack, parachute, zoom, special axes...) as actions, resolved for the
+// pad's Mode and the frame's state (native_actions.h): buttons by the numbers above, axes replaced one by one
+extern "C" void PortNativeActionsResolve(int mode, unsigned *buttons, unsigned *axisMask, int *axes);
 
-extern "C" void PortScriptPadSet(int button, int down)
+static void PortHoldScriptPadButtons(CControllerState &state, unsigned int held)
 {
-    if (button < 0 || button > 31)
-        return;
-    if (down)
-        __atomic_fetch_or(&gPortScriptPadHeld, 1u << button, __ATOMIC_RELAXED);
-    else
-        __atomic_fetch_and(&gPortScriptPadHeld, ~(1u << button), __ATOMIC_RELAXED);
-}
-
-extern "C" void PortScriptPadReleaseAll(void)
-{
-    __atomic_store_n(&gPortScriptPadHeld, 0u, __ATOMIC_RELAXED);
-}
-
-extern "C" unsigned int PortScriptPadHeld(void)
-{
-    return __atomic_load_n(&gPortScriptPadHeld, __ATOMIC_RELAXED);
+    if (held & (1u << 4))
+        state.LeftShoulder1 = PAD_BUTTON_DOWN;
+    if (held & (1u << 5))
+        state.LeftShoulder2 = PAD_BUTTON_DOWN;
+    if (held & (1u << 6))
+        state.RightShoulder1 = PAD_BUTTON_DOWN;
+    if (held & (1u << 7))
+        state.RightShoulder2 = PAD_BUTTON_DOWN;
+    // Phase 7H: the D-pad, the face buttons and the stick clicks too: skin_o.cs's skin screen (before its
+    // CLOTCHO menu is made, so no script menu is open) tests Cross, Circle, Square, Triangle, L3 and R3 with 00E1,
+    // and a PC gta_sa.set binds no joypad button, so those never reached the pad state
+    if (held & (1u << 8))
+        state.DPadUp = PAD_BUTTON_DOWN;
+    if (held & (1u << 9))
+        state.DPadDown = PAD_BUTTON_DOWN;
+    if (held & (1u << 10))
+        state.DPadLeft = PAD_BUTTON_DOWN;
+    if (held & (1u << 11))
+        state.DPadRight = PAD_BUTTON_DOWN;
+    if (held & (1u << 14))
+        state.ButtonSquare = PAD_BUTTON_DOWN;
+    if (held & (1u << 15))
+        state.ButtonTriangle = PAD_BUTTON_DOWN;
+    if (held & (1u << 16))
+        state.ButtonCross = PAD_BUTTON_DOWN;
+    if (held & (1u << 17))
+        state.ButtonCircle = PAD_BUTTON_DOWN;
+    if (held & (1u << 18))
+        state.ShockButtonL = PAD_BUTTON_DOWN;
+    if (held & (1u << 19))
+        state.ShockButtonR = PAD_BUTTON_DOWN;
 }
 #endif
 
@@ -1959,37 +1979,18 @@ void CPad::Update(Int16 PadNum)
     if (PadNum == 0 && !FrontEndMenuManager.m_field5c)
     {
         unsigned int held = PortScriptPadHeld();
-        if (held & (1u << 4))
-            NewState.LeftShoulder1 = PAD_BUTTON_DOWN;
-        if (held & (1u << 5))
-            NewState.LeftShoulder2 = PAD_BUTTON_DOWN;
-        if (held & (1u << 6))
-            NewState.RightShoulder1 = PAD_BUTTON_DOWN;
-        if (held & (1u << 7))
-            NewState.RightShoulder2 = PAD_BUTTON_DOWN;
-        // Phase 7H: the D-pad, the face buttons and the stick clicks too: skin_o.cs's skin screen (before its
-        // CLOTCHO menu is made, so no script menu is open) tests Cross, Circle, Square, Triangle, L3 and R3 with 00E1,
-        // and a PC gta_sa.set binds no joypad button, so those never reached the pad state
-        if (held & (1u << 8))
-            NewState.DPadUp = PAD_BUTTON_DOWN;
-        if (held & (1u << 9))
-            NewState.DPadDown = PAD_BUTTON_DOWN;
-        if (held & (1u << 10))
-            NewState.DPadLeft = PAD_BUTTON_DOWN;
-        if (held & (1u << 11))
-            NewState.DPadRight = PAD_BUTTON_DOWN;
-        if (held & (1u << 14))
-            NewState.ButtonSquare = PAD_BUTTON_DOWN;
-        if (held & (1u << 15))
-            NewState.ButtonTriangle = PAD_BUTTON_DOWN;
-        if (held & (1u << 16))
-            NewState.ButtonCross = PAD_BUTTON_DOWN;
-        if (held & (1u << 17))
-            NewState.ButtonCircle = PAD_BUTTON_DOWN;
-        if (held & (1u << 18))
-            NewState.ShockButtonL = PAD_BUTTON_DOWN;
-        if (held & (1u << 19))
-            NewState.ShockButtonR = PAD_BUTTON_DOWN;
+        unsigned int actionButtons = 0, axisMask = 0;
+        int axes[4];
+        PortNativeActionsResolve(Mode, &actionButtons, &axisMask, axes);
+        PortHoldScriptPadButtons(NewState, held | actionButtons);
+        if (axisMask & 1u)
+            NewState.LeftStickX = (int16)axes[0];
+        if (axisMask & 2u)
+            NewState.LeftStickY = (int16)axes[1];
+        if (axisMask & 4u)
+            NewState.RightStickX = (int16)axes[2];
+        if (axisMask & 8u)
+            NewState.RightStickY = (int16)axes[3];
     }
 #endif
     PCTempJoyState.Clear();

@@ -10,6 +10,10 @@
 #include "../Core/Camera.h"
 
 #include "../Core/controllerconfig.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/cleo_diag.h"
+#include "../../../port/linux/platform/text_format_safe.h"
+#endif
 
 // hud.cpp's big message rows' state (NUM_BIG_MESSAGE_ROWS), declared here as Android's messages.cpp:11 does (C++
 // linkage, as hud.cpp defines it)
@@ -200,6 +204,9 @@ void CMessages::Display(Bool8 bBeforeFade)
 
 Int16 CMessages::CutString(Int16 CharNum, char *pInString, char **ppCutStrings)
 {
+#if defined(PLATFORM_LINUX)
+    return (Int16)text_format_safe::CutStringBounded((int)CharNum, pInString, ppCutStrings, MAX_CUT_STRINGS);
+#else
     Int16 NumStrings = 0;
     Int16 Pos = 0;
     Int16 TotalLength;
@@ -229,6 +236,7 @@ Int16 CMessages::CutString(Int16 CharNum, char *pInString, char **ppCutStrings)
     }
 
     return NumStrings;
+#endif
 }
 
 void CMessages::AddMessage(char *pText, UInt32 Duration, UInt16 Colour, bool bAddToPrevBriefs)
@@ -433,11 +441,78 @@ void CMessages::ClearPreviousBriefArray()
         PreviousBriefs[C].pShortMessage = NULL;
     }
 }
+#if defined(PLATFORM_LINUX)
+static void PortAsciiToGxtWrapper(const char *ascii, char *gxt, size_t gxtCap)
+{
+    char tmp[32];
+    size_t n = strlen(ascii);
+    if (n >= sizeof(tmp))
+        n = sizeof(tmp) - 1;
+    memcpy(tmp, ascii, n);
+    tmp[n] = '\0';
+    char conv[32];
+    memset(conv, 0, sizeof(conv));
+    AsciiToGxtChar(tmp, conv);
+    size_t out = strlen(conv);
+    if (out + 1 > gxtCap)
+        out = gxtCap - 1;
+    memcpy(gxt, conv, out);
+    gxt[out] = '\0';
+}
+
+struct PortControlKeyLookup
+{
+    const char *Name(int action) const
+    {
+        return ControlsManager.m_arrControllerActionName[action];
+    }
+    void Format(int action, char *out, int cap) const
+    {
+        ControlsManager.GetGxtStringOfCommandKeys(action, out, cap);
+    }
+};
+
+void CMessages::InsertNumberInStringBounded(char *pOriginalString, Int32 NumberToInsert, Int32 NumberToInsert2,
+                                            Int32 NumberToInsert3, Int32 NumberToInsert4, Int32 NumberToInsert5,
+                                            Int32 NumberToInsert6, char *pNewString, UInt32 Capacity)
+{
+    if (!pNewString || Capacity == 0)
+        return;
+    text_format_safe::Outcome outcome;
+    text_format_safe::InsertNumbers6(pOriginalString, (int32_t)NumberToInsert, (int32_t)NumberToInsert2,
+                                     (int32_t)NumberToInsert3, (int32_t)NumberToInsert4, (int32_t)NumberToInsert5,
+                                     (int32_t)NumberToInsert6, pNewString, (size_t)Capacity,
+                                     PortAsciiToGxtWrapper, &outcome);
+    if (outcome.extremeNumber || outcome.truncated)
+    {
+        cleo_diag::GlobalOnce().Note("[script-text] ", pOriginalString ? pOriginalString : "null",
+                                     "InsertNumberInString truncated=%d extremeInt=%d text=\"%s\"",
+                                     outcome.truncated ? 1 : 0, outcome.extremeNumber ? 1 : 0,
+                                     pNewString);
+    }
+}
+
+void CMessages::InsertPlayerControlKeysInStringBounded(char *pString, UInt32 Capacity)
+{
+    PortControlKeyLookup lookup;
+    text_format_safe::Outcome outcome;
+    text_format_safe::InsertControlKeys(pString, (size_t)Capacity, NUM_OF_CONTROLLER_ACTIONS, lookup,
+                                        &outcome);
+    if (outcome.truncated)
+        cleo_diag::GlobalOnce().Note("[script-text] ", "InsertControlKeys_trunc",
+                                     "InsertPlayerControlKeysInString clamped to capacity %u",
+                                     (unsigned)Capacity);
+}
+#endif
 
 void CMessages::InsertNumberInString(char *pOriginalString, Int32 NumberToInsert, Int32 NumberToInsert2,
                                      Int32 NumberToInsert3, Int32 NumberToInsert4, Int32 NumberToInsert5,
                                      Int32 NumberToInsert6, char *pNewString)
 {
+#if defined(PLATFORM_LINUX)
+    InsertNumberInStringBounded(pOriginalString, NumberToInsert, NumberToInsert2, NumberToInsert3, NumberToInsert4,
+                                NumberToInsert5, NumberToInsert6, pNewString, MAX_MESSAGE_LENGTH);
+#else
     char NumberAsAsciiString[10];
     char NumberAsGxtString[10];
     UInt32 NumberStringLength, OriginalStringLength, UpdatedStringLength;
@@ -510,10 +585,19 @@ void CMessages::InsertNumberInString(char *pOriginalString, Int32 NumberToInsert
     }
 
     pNewString[NewCharLoop] = 0;
+#endif
 }
 
 void CMessages::InsertStringInString(char *pBigString, char *pSmallString)
 {
+#if defined(PLATFORM_LINUX)
+    text_format_safe::Outcome outcome;
+    text_format_safe::InsertSubstring(pBigString, (size_t)MAX_MESSAGE_LENGTH, pSmallString, &outcome);
+    if (outcome.truncated)
+        cleo_diag::GlobalOnce().Note("[script-text] ", "InsertStringInString_trunc",
+                                     "InsertStringInString clamped to MAX_MESSAGE_LENGTH (%d)",
+                                     (int)MAX_MESSAGE_LENGTH);
+#else
     char TotalString[MAX_MESSAGE_LENGTH];
     UInt8 NumberOfSubstringsInserted;
     UInt16 BigStringLength, SmallStringLength, TotalLength;
@@ -574,10 +658,14 @@ void CMessages::InsertStringInString(char *pBigString, char *pSmallString)
         pBigString[NewCharLoop] = 0;
         NewCharLoop++;
     }
+#endif
 }
 
 void CMessages::InsertPlayerControlKeysInString(char *pString)
 {
+#if defined(PLATFORM_LINUX)
+    InsertPlayerControlKeysInStringBounded(pString, MAX_MESSAGE_LENGTH);
+#else
     char TotalString[MAX_MESSAGE_LENGTH];
     char KeyString[MAX_MESSAGE_LENGTH];
     UInt16 StringLength, TotalLength, KeyLength, NameLength;
@@ -652,6 +740,7 @@ void CMessages::InsertPlayerControlKeysInString(char *pString)
         pString[NewCharLoop] = 0;
         NewCharLoop++;
     }
+#endif
 }
 
 void CMessages::AddMessageWithNumber(char *pText, UInt32 Duration, UInt16 Colour,

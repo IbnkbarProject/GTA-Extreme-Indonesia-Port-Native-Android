@@ -10,6 +10,9 @@ static const char rcsid[] = "@@(#)$Id: //RenderWare/RW36Active/rwsdk/src/babinte
 
 /* defined in batextur.c */
 #include "batextur.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/material_tex_recovery.h"
+#endif
 
 /* rwStreamTexture's word: the U and V addressing modes' places, under rwTEXTUREADDRESSINGUMASK and
    rwTEXTUREADDRESSINGVMASK (rwcore.h, whose RwTextureSetAddressing macros shift by the same), and the
@@ -235,6 +238,9 @@ RwTexture *RwTextureStreamRead(RwStream *stream)
         texture = RwTextureRead(textureName, textureMask);
         if (!texture)
         {
+#if defined(PLATFORM_LINUX)
+            PortMaterialTexRecordLastMissing(textureName, textureMask);
+#endif
             _rwPluginRegistrySkipDataChunks(&textureTKList, stream);
             RwTextureSetMipmapping(mipmapState);
             RwTextureSetAutoMipmapping(autoMipmapState);

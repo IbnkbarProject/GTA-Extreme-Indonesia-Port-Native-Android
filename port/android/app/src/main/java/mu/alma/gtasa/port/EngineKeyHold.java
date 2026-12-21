@@ -47,6 +47,8 @@ final class EngineKeyHold {
 
     /** Pad button (00E1 id) mirrored for an engine key, or -1 if none. */
     static int scriptPadFor(int vk) {
+        if (vk == 0x60) return ModControls.CIRCLE;
+        if (vk == ModControls.VK_SHIFT) return ModControls.SQUARE;
         if (vk == ModControls.VK_SPACE)
             return ModControls.CROSS;
         if (vk == ModControls.VK_RETURN || vk == 'F')

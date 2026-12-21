@@ -1,0 +1,20 @@
+function main()
+    assert(coroutine==nil and _luaFn==nil)
+    assert(os.time()>0 and os.clock()>0)
+    assert(not pcall(function() return os.execute end))
+    assert(not pcall(os.time,{}))
+    assert(not doesFileExist('../private.mp3'))
+    assert(not doesFileExist(getWorkingDirectory()..'\\test.lua'))
+    assert(doesFileExist(getWorkingDirectory()..'\\resource\\sample.mp3'))
+    assert(getHeadingFromVector2d(0,1)==0 and getHeadingFromVector2d(1,0)==270)
+    local start=getGameTimer()
+    local ok,a,b,c=pcall(function()
+        local s,err=pcall(function() wait(0); wait(0); error('caught') end)
+        assert(not s and err:find('caught'))
+        return 1,nil,3
+    end)
+    assert(ok and a==1 and b==nil and c==3 and getGameTimer()>start)
+    local function deep() return pcall(deep) end
+    assert(select('#',deep())<=11)
+    print('protected wait complete')
+end

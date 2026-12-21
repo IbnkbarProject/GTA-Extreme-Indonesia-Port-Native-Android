@@ -1,0 +1,74 @@
+[
+  {
+    "id": "M73-save-double-close-allowed",
+    "covers": "SAVE-02",
+    "kind": "cpp",
+    "file": "port/linux/platform/save_transaction.h",
+    "find": "if (!m_handleOpen)\n            return false;\n        m_handleOpen = false;\n        return true;",
+    "replace": "return true;",
+    "suite": "save_transaction"
+  },
+  {
+    "id": "M73-save-skip-verify-before-replace",
+    "covers": "SAVE-04",
+    "kind": "cpp",
+    "file": "port/linux/platform/save_transaction.h",
+    "find": "else if (!ops.verifySave || !ops.verifySave(m_tempPath))",
+    "replace": "else if (false)",
+    "suite": "save_transaction"
+  },
+  {
+    "id": "M73-api24-unbounded-read",
+    "covers": "API24-01",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/Api24FileUtil.java",
+    "find": "if (declared < 0 || declared > maxBytes)\n            return null;\n        ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(declared, 4096));\n        byte[] buf = new byte[Math.min(maxBytes, 4096)];\n        try (FileInputStream in = new FileInputStream(file)) {\n            int total = 0;\n            int n;\n            while ((n = in.read(buf)) != -1) {\n                total += n;\n                if (total > maxBytes)\n                    return null;",
+    "replace": "if (declared < 0)\n            return null;\n        ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(declared, 4096));\n        byte[] buf = new byte[Math.min(maxBytes, 4096)];\n        try (FileInputStream in = new FileInputStream(file)) {\n            int total = 0;\n            int n;\n            while ((n = in.read(buf)) != -1) {\n                total += n;\n                if (false)\n                    return null;",
+    "suite": "Api24CompatTest"
+  },
+  {
+    "id": "M73-rq-stale-pause-ack",
+    "covers": "RQ-P04-01",
+    "kind": "cpp",
+    "file": "port/linux/platform/render_lifecycle.h",
+    "find": "return (int)(ackGen - targetGen) >= 0;",
+    "replace": "return ackGen > 0;",
+    "suite": "render_lifecycle"
+  },
+  {
+    "id": "M73-rig-allow-oob-last-bone",
+    "covers": "RIG-03",
+    "kind": "cpp",
+    "file": "port/linux/platform/hand_rig_safety.h",
+    "find": "if (start >= numNodes)\n        return 0;",
+    "replace": "if (start > numNodes + 4)\n        return 0;",
+    "suite": "hand_rig_safety"
+  },
+  {
+    "id": "M73-ai-deliver-cancelled-callback",
+    "covers": "AI-P06-01",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiAiLifecycle.java",
+    "find": "return activeJobId.get() == jobId && !isCancelled(jobId);",
+    "replace": "return true;",
+    "suite": "AsiAiLifecycleTest"
+  },
+  {
+    "id": "M73-catalog-return-partial-owner",
+    "covers": "MAT-P07",
+    "kind": "cpp",
+    "file": "port/linux/platform/texture_catalog.h",
+    "find": "if (overflow || incomplete) {",
+    "replace": "if (false) {",
+    "suite": "material_tex_recovery"
+  },
+  {
+    "id": "M73-gpu-skip-fbo-check",
+    "covers": "GPU-P08-02",
+    "kind": "renderer",
+    "file": "port/linux/renderer/glue/rwmbr_gl.cpp",
+    "find": "if (glGetError() != GL_NO_ERROR || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)",
+    "replace": "if (false)",
+    "suite": "gpu_stability"
+  }
+]

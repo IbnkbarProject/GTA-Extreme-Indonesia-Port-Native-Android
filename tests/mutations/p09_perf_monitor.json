@@ -1,0 +1,191 @@
+[
+ {
+  "id": "M09-off-measures",
+  "covers": "REG-163",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/perf_monitor.h",
+  "find": "        if (mode_ == OFF)\n            return false;\n        work_++;",
+  "replace": "        work_++;"
+ },
+ {
+  "id": "M09-percentile-floor",
+  "covers": "REG-164",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/perf_monitor.h",
+  "find": "    unsigned rank = (p * n + 99) / 100;  // ceil(p/100 * n)",
+  "replace": "    unsigned rank = p * n / 100;"
+ },
+ {
+  "id": "M09-worst-first",
+  "covers": "REG-164",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/perf_monitor.h",
+  "find": "        out[F_WORST_MS] = n ? scratch_[n - 1] : -1;",
+  "replace": "        out[F_WORST_MS] = n ? scratch_[0] : -1;"
+ },
+ {
+  "id": "M09-ring-never-wraps",
+  "covers": "REG-164",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/perf_monitor.h",
+  "find": "            head_ = (head_ + 1) % RING;\n            if (count_ < RING)\n                count_++;",
+  "replace": "            if (head_ + 1 < RING)\n                head_++;\n            if (count_ < RING)\n                count_++;"
+ },
+ {
+  "id": "M09-interval-not-reset",
+  "covers": "REG-164",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/perf_monitor.h",
+  "find": "        intervalFrames_ = 0;\n        intervalMs_ = 0;\n        nextNs_ = nowNs + intervalNs_;",
+  "replace": "        nextNs_ = nowNs + intervalNs_;"
+ },
+ {
+  "id": "M09-cleo-absolute",
+  "covers": "REG-164",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/perf_monitor.h",
+  "find": "            out[F_CLEO_MS] = (float)((e.cleoNs - lastCleoNs_) / 1e6 / intervalFrames_);",
+  "replace": "            out[F_CLEO_MS] = (float)(e.cleoNs / 1e6 / intervalFrames_);"
+ },
+ {
+  "id": "M09-seqlock-odd-read",
+  "covers": "REG-164",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/perf_monitor.h",
+  "find": "    return !(before & 1) && before == after;",
+  "replace": "    return before == after;"
+ },
+ {
+  "id": "M09-configure-keeps",
+  "covers": "REG-164",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/perf_monitor.h",
+  "find": "        intervalNs_ = (unsigned long long)(intervalMs >= 250 && intervalMs <= 5000 ? intervalMs : 1000) * 1000000ull;\n        Reset();",
+  "replace": "        intervalNs_ = (unsigned long long)(intervalMs >= 250 && intervalMs <= 5000 ? intervalMs : 1000) * 1000000ull;"
+ },
+ {
+  "id": "M09-parse-mode-loose",
+  "covers": "REG-163",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/perf_monitor.h",
+  "find": "    if (!text || !text[0] || text[1])\n        return OFF;",
+  "replace": "    if (!text || !text[0])\n        return OFF;"
+ },
+ {
+  "id": "M09-engine-counters-always",
+  "covers": "REG-165",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/osw_linux.cpp",
+  "find": "    if (PerfMonitor().Enabled() && PerfMonitor().Frame(PortNanoseconds())) {\n        perf_monitor::Engine e;\n        e.rssMb = (float)ResidentMb();",
+  "replace": "    float rssAlways = (float)ResidentMb();\n    if (PerfMonitor().Enabled() && PerfMonitor().Frame(PortNanoseconds())) {\n        perf_monitor::Engine e;\n        e.rssMb = rssAlways;"
+ },
+ {
+  "id": "M09-tick-not-called",
+  "covers": "REG-165",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/osw_linux.cpp",
+  "find": "            PerfMonitorTick();  // v1.1.0 (55) P09: one check while OFF\n",
+  "replace": ""
+ },
+ {
+  "id": "M09-lua-not-timed",
+  "covers": "REG-165",
+  "kind": "cpp",
+  "suite": "perf_monitor",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "    gMonitorLuaNs += PortNanoseconds() - luaStarted;\n",
+  "replace": ""
+ },
+ {
+  "id": "M09-format-raw-na",
+  "covers": "REG-166",
+  "kind": "java",
+  "suite": "PerfMonitor",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PerfMonitor.java",
+  "find": "        return has(s, f) ? String.format(Locale.ROOT, format, s[f]) : \"N/A\";",
+  "replace": "        return String.format(Locale.ROOT, format, s[f]);"
+ },
+ {
+  "id": "M09-scope-ignored",
+  "covers": "REG-166",
+  "kind": "java",
+  "suite": "PerfMonitor",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PerfMonitor.java",
+  "find": "        return scopeUp && mode > FPS_ONLY ? FPS_ONLY : mode;",
+  "replace": "        return mode;"
+ },
+ {
+  "id": "M09-field-order",
+  "covers": "REG-166",
+  "kind": "java",
+  "suite": "PerfMonitor",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PerfMonitor.java",
+  "find": "F_STREAM_MB = 6, F_STREAM_CAP_MB = 7",
+  "replace": "F_STREAM_MB = 7, F_STREAM_CAP_MB = 6"
+ },
+ {
+  "id": "M09-history-unbounded",
+  "covers": "REG-167",
+  "kind": "java",
+  "suite": "PerfMonitor",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PerfMonitor.java",
+  "find": "            if (samples.size() > REPORT_MAX_SAMPLES)\n                samples.remove(0);",
+  "replace": ""
+ },
+ {
+  "id": "M09-history-duplicates",
+  "covers": "REG-167",
+  "kind": "java",
+  "suite": "PerfMonitor",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PerfMonitor.java",
+  "find": "            if (!samples.isEmpty() && samples.get(samples.size() - 1)[F_SEQUENCE] == s[F_SEQUENCE])\n                return false;",
+  "replace": ""
+ },
+ {
+  "id": "M09-report-counts-na",
+  "covers": "REG-167",
+  "kind": "java",
+  "suite": "PerfMonitor",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PerfMonitor.java",
+  "find": "            for (float[] s : h.samples())\n                if (s[f] >= 0) {",
+  "replace": "            for (float[] s : h.samples())\n                if (true) {"
+ },
+ {
+  "id": "M09-ui-poll-when-off",
+  "covers": "REG-168",
+  "kind": "java",
+  "suite": "PerfMonitor",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameActivity.java",
+  "find": "            if (perfView == null || perfMode == PerfMonitor.OFF)\n                return;",
+  "replace": "            if (perfView == null)\n                return;"
+ },
+ {
+  "id": "M09-ui-report-on-ui-thread",
+  "covers": "REG-168",
+  "kind": "java",
+  "suite": "PerfMonitor",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameActivity.java",
+  "find": "        new Thread(() -> AtomicText.write(out, text), \"perf-report\").start();",
+  "replace": "        AtomicText.write(out, text);"
+ },
+ {
+  "id": "M09-ui-conf-always-on",
+  "covers": "REG-168",
+  "kind": "java",
+  "suite": "PerfMonitor",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        out.append(\"perf_monitor=\").append(PerfMonitor.mode(prefs.getInt(LauncherSettings.KEY_PERF_MODE,\n                PerfMonitor.OFF))).append('\\n');",
+  "replace": "        out.append(\"perf_monitor=\").append(PerfMonitor.COMPACT).append('\\n');"
+ }
+]

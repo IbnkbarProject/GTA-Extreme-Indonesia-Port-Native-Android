@@ -1,0 +1,47 @@
+[
+ {
+  "id": "M12-version-minor-reversed",
+  "covers": "REG-199",
+  "kind": "java",
+  "suite": "VersionBumpTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/UpdateChecker.java",
+  "find": "            if (minor != other.minor)\n                return minor < other.minor ? -1 : 1;",
+  "replace": "            if (minor != other.minor)\n                return minor < other.minor ? 1 : -1;"
+ },
+ {
+  "id": "M12-version-text-compare",
+  "covers": "REG-199",
+  "kind": "java",
+  "suite": "VersionBumpTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/UpdateChecker.java",
+  "find": "            if (patch != other.patch)\n                return patch < other.patch ? -1 : 1;",
+  "replace": "            if (patch != other.patch)\n                return String.valueOf(patch).compareTo(String.valueOf(other.patch)) < 0 ? -1 : 1;"
+ },
+ {
+  "id": "M12-version-build-suffix",
+  "covers": "REG-199",
+  "kind": "java",
+  "suite": "VersionBumpTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/UpdateChecker.java",
+  "find": "                if (c == '-' || c == '+') {",
+  "replace": "                if (c == '-') {"
+ },
+ {
+  "id": "M12-version-four-parts",
+  "covers": "REG-199",
+  "kind": "java",
+  "suite": "VersionBumpTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/UpdateChecker.java",
+  "find": "            if (parts.length < 2 || parts.length > 3)",
+  "replace": "            if (parts.length < 2 || parts.length > 4)"
+ },
+ {
+  "id": "M12-log-longer-file",
+  "covers": "REG-200",
+  "kind": "java",
+  "suite": "InstallationLogTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        if (inGame.isFile() && inGame.length() > 0)\n            return inGame;",
+  "replace": "        if (inGame.isFile() && (!fallback.isFile() || inGame.length() >= fallback.length()))\n            return inGame;"
+ }
+]

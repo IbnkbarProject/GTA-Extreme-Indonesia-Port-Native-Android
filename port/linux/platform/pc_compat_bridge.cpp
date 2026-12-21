@@ -61,6 +61,7 @@ struct Native
     int count;
     PcbNative function;
     const char *name;
+    bool calleePops;  // v1.1.0 (56) P02: __stdcall (the Win32 API): the function pops its arguments
 };
 
 PcbLogFunction gLog;
@@ -365,7 +366,13 @@ void PcBridgeAddGlobal(const PcbGlobal *global)
 void PcBridgeAddNative(uint32_t address, bool method, uint32_t thisAddress, int count, PcbNative function,
                        const char *name)
 {
-    Native native = {method, thisAddress, count, function, name};
+    Native native = {method, thisAddress, count, function, name, false};
+    gNatives[address] = native;
+}
+
+void PcBridgeAddStdcallNative(uint32_t address, int count, PcbNative function, const char *name)
+{
+    Native native = {false, 0, count, function, name, true};
     gNatives[address] = native;
 }
 
@@ -405,6 +412,27 @@ uint32_t PcBridgeAlloc(uint32_t size, PcbOwner owner)
     block.valid = NULL;
     gHeapUsed += size;
     return address;
+}
+
+void *PcBridgeLocalArray(PcbOwner owner, const void *locals, uint32_t base, int32_t index, unsigned width)
+{
+    if (!owner || !locals || (width != 1 && width != 2 && width != 4)) return NULL;
+    // RZL calculates (allocation - address_of_local_0) / 4. Keep the signed index
+    // intact, and never form a host pointer from it or allow address wraparound.
+    for (BlockMap::iterator it = gRegions.begin(); it != gRegions.end(); ++it)
+    {
+        const Block &mapping = it->second;
+        if (mapping.owner != owner || mapping.host != locals || !mapping.writable) continue;
+        const int64_t target = (int64_t)it->first + 4 * ((int64_t)base + (int64_t)index * width);
+        if (target < PCB_HEAP_BASE || target >= PCB_HEAP_END) return NULL;
+        uint32_t start = 0;
+        Block *block = Find(gHeap, (uint32_t)target, &start);
+        if (!block || block->owner != owner || !block->writable) return NULL;
+        uint32_t offset = (uint32_t)target - start;
+        if ((offset & 3u) || block->size - offset < 4u * width) return NULL;
+        return block->host + offset;
+    }
+    return NULL;
 }
 
 bool PcBridgeFree(uint32_t address)
@@ -754,8 +782,8 @@ bool PcBridgeCall(uint32_t address, bool method, uint32_t thisAddress, const uin
         return false;
     }
     const Native &native = it->second;
-    // the verified shape: cdecl pops its arguments, thiscall none
-    int wantedPop = native.method ? 0 : native.count;
+    // the verified shape: cdecl pops its arguments, thiscall and stdcall none
+    int wantedPop = native.method || native.calleePops ? 0 : native.count;
     if (native.method != method || native.count != count || pop != wantedPop ||
         (native.method && native.thisAddress != PCB_ANY_THIS && native.thisAddress != thisAddress))
     {

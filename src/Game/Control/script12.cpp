@@ -1,6 +1,9 @@
 #include <string.h>
 #include <utility>
 #include "script.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/script_hud_guard.h"
+#endif
 // ahead of what brings in handlingMgr.h, as the original's .bss has Camera.h's MIN_HORIZONTAL_ACCEL first
 #include "../Core/Camera.h"
 #include "commands.h"
@@ -1523,6 +1526,53 @@ Int8 CRunningScript::ProcessCommands2300To2399(Int32 CurrCommand)
         }
         return 0;
     case COMMAND_DRAW_WINDOW:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(4);
+        {
+            float fPosXTop = *(float *)&ScriptParams[0];
+            float fPosYTop = *(float *)&ScriptParams[1];
+
+            float fPosXBottom = *(float *)&ScriptParams[2];
+            float fPosYBottom = *(float *)&ScriptParams[3];
+
+            ReadTextLabelFromScript(TextLabel, SCRIPT_TEXT_LABEL_LENGTH);
+
+            char pTitle[10];
+            pTitle[0] = 0;
+            if (strcasecmp(TextLabel, "DUMMY") != 0)
+                strcpy(pTitle, TextLabel);
+
+            CollectParameters(1);
+            if (!script_hud_guard::CanAppendRectangle(CTheScripts::NumberOfIntroRectanglesThisFrame,
+                                                      NUM_INTRO_RECTANGLES, ScriptName, "DRAW_WINDOW"))
+                return 0;
+
+            int32 nSwirl = ScriptParams[0];
+
+            fPosXTop = fPosXTop * HUD_MULT_X;
+            fPosXBottom = fPosXBottom * HUD_MULT_X;
+            fPosYTop = fPosYTop * HUD_MULT_Y;
+            fPosYBottom = fPosYBottom * HUD_MULT_Y;
+
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].eWindowType =
+                WINDOW_HEADER_NO_TEXT;
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptSpriteIndex = -1;
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMinX = fPosXTop;
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMinY = fPosYTop;
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMaxX = fPosXBottom;
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMaxY = fPosYBottom;
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectRotation = 0.0f;
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectColour =
+                CRGBA(0, 0, 0, 190);
+            strcpy(CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].pTitle, pTitle);
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].pMessage[0] = 0;
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].nAlignment = FO_LEFT;
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].nSwirl = nSwirl;
+
+            CTheScripts::NumberOfIntroRectanglesThisFrame++;
+        }
+        return 0;
+#else
         CollectParameters(4);
         {
             float fPosXTop = *(float *)&ScriptParams[0];
@@ -1565,6 +1615,7 @@ Int8 CRunningScript::ProcessCommands2300To2399(Int32 CurrCommand)
             CTheScripts::NumberOfIntroRectanglesThisFrame++;
         }
         return 0;
+#endif
     case COMMAND_CLEAR_ALL_QUEUED_DIALOGUE:
         return 0;
     case COMMAND_ATTACH_CAR_TO_OBJECT:

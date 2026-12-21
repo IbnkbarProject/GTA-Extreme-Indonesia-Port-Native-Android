@@ -1,5 +1,9 @@
 # Third-party code
 
+Android build 63 uses [iced-x86 Java 1.21.0](https://github.com/icedland/iced/tree/v1.21.0) under the MIT license.
+The APK includes the license at `assets/iced-LICENSE.txt`. JAR and license hashes are pinned in
+`port/android/tools/fetch_iced.py`. The optional visual profile interpreter uses the instruction decoder.
+
 Library code the exe links is built or taken from the library itself, not decompiled, and isn't counted
 (`tools/libraries.py`, `config/libraries.csv`, `config/libraries/<library>.csv` for where each code section goes and
 `<library>-data.csv` for each data section, which `tools/library-rows.py` and `tools/library-data.py` write). What a
@@ -196,3 +200,45 @@ unchanged and only the builds with the fixes on carry it.
   [Fixes](https://github.com/Almamu/gtasa-pc-matching/wiki/Fixes) page.
 - **Only SilentPatch, only for fixes.** The matching code comes from the Android decompilation and our own reversing
   alone, and no other fix or patch project, mod or decompilation is a source.
+
+## Android launcher: fetched at build time (v1.1.0 / 55, P06)
+
+The mod installer's archive reader (`libgtaind_archive.so`, loaded only by the launcher) is built from upstream
+release tarballs that `port/android/tools/fetch_libarchive.py` downloads once and checks against a pinned SHA-256
+before anything is extracted (into the ignored `port/android/third_party/`). Nothing of them is committed except the
+licence texts the APK ships (`port/android/app/src/main/assets/libarchive-license.txt`, `xz-license.txt`).
+
+| Library | Release | SHA-256 of the tarball | Licence | Used |
+|---|---|---|---|---|
+| libarchive | 3.8.11 (`libarchive-3.8.11.tar.gz`) | `900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b` | BSD-2-Clause | read side only: ZIP, RAR, RAR5, 7z |
+| XZ Utils (liblzma) | 5.8.5 (`xz-5.8.5.tar.gz`) | `7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789` | 0BSD | decoders only (LZMA1/2, delta, BCJ filters) |
+| zlib | 1.3.2 (`zlib-1.3.2.tar.gz`) | `bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16` | zlib | host test suites only; the APK links the NDK's system `libz` |
+
+- The sources compiled are listed once in `port/android/tools/libarchive_sources.txt`, read by the app's CMake and by
+  `tests/tools/run_all.py` (`// BUILD-WITH-LIBARCHIVE` suites), so the host tests build the same files as the APK.
+- Configuration: libarchive's own `contrib/android/config/android.h` (Windows host: `windows_host.h`) through
+  `port/linux/platform/archive_config/gtaind_archive_config.h`, and `archive_config/config.h` for liblzma. No iconv,
+  bzip2, zstd, lz4, OpenSSL or XML: archives that need them are reported as unsupported, never guessed.
+- Only `JNI_OnLoad` is exported; the library has no symbol table (`--strip-all`, `--exclude-libs,ALL`).
+
+## Android port: Lua, CLEO extension facts, plugins (v1.1.0 / 55)
+
+| What | Where | Licence / status |
+|---|---|---|
+| Lua 5.1.5 | `port/android/third_party/lua` (git-ignored; `port/android/tools/fetch_lua.py` from lua.org) | MIT; the APK ships `assets/lua-license.txt` |
+| Sanny Builder Library GTA SA database (sa.json 1.70, SHA-256 `8a408056619581baa5415a547435da8846fdc561e12b7230ab48fb7f87947168`) | **not in the repository**: kept outside it; `port/android/tools/gen_cleo_opcode_table.py` derives a factual table (opcode ID, extension, name, operand count/kinds, condition flag) into `port/linux/platform/cleo_opcode_table.inc` and `assets/cleo_opcode_table.tsv`, attributed in their headers | upstream repository carries no licence; only facts are kept, with attribution |
+| CLEO+ / NewOpcodes commands | `cleo_plus.cpp`, `cleo_ext_*` | clean-room "CLEO+ compatible" implementation from the public command list and this engine; no CLEO+ (MIT, JuniorDjjr) or NewOpcodes code is copied. CLEO+'s README asks mobile porters to contact its author before a public release |
+| GTA IND PoC plugin | `port/android/app/src/main/cpp/poc/gtaind_poc.c` | original code of this project |
+
+## Android 1.1.0 (59)
+
+- [PL_MPEG](https://github.com/phoboslab/pl_mpeg/tree/c871f2be022ece7ef4f64230b4fb8e1fb9eb6023), Dominic Szablewski, MIT. Single header in port/android/audio with trailing whitespace stripped. Original SHA-256 3a8cb30c83c2a1147719c30fe0c8b93da2987aa43140077c575b39aaa75fc2c9. No movies or game audio are packaged.
+- [AMD FidelityFX FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR/blob/a21ffb8f6c13233ba336352bdff293894c706575/ffx-fsr/ffx_fsr1.h), 2021 Advanced Micro Devices, Inc., MIT. GLES fragment adaptation of the FP32 EASU and RCAS paths with explicit clamped texture loads. No dependency on a vendor runtime.
+- APK notices in assets/render-media-licenses.txt.
+
+## Android EOL (65) — Optional Offline AI Runtime
+
+- [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/b13540) (tag `b13540`, MIT license). Source tarball fetched by `port/android/tools/fetch_llama.py`, verified against pinned SHA-256 `40a9ff079b3ea4b0f96b3268032ae9ba768858cd0a073b6c1831e7e1f2a18dda` before extraction into git-ignored `port/android/third_party/llama.cpp`. Compiled exclusively for `arm64-v8a` CPU NEON (`-march=armv8-a`, no KleidiAI download, no OpenMP, no Vulkan) into the isolated library `libgtaind_asi_ai.so`. License bundled as `assets/llama-LICENSE.txt`.
+- Optional downloadable GGUF models (NOT bundled in the APK or Git; downloaded only on explicit user action or imported offline):
+  - `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` (Apache-2.0), rev `f86cb2c1fa58255f8052cc32aeede1b7482d4361`, `qwen2.5-coder-1.5b-instruct-q4_k_m.gguf` (`1,117,320,768` bytes, SHA-256 `cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046`).
+  - `Qwen/Qwen3-4B-GGUF` (Apache-2.0), rev `bc640142c66e1fdd12af0bd68f40445458f3869b`, `Qwen3-4B-Q4_K_M.gguf` (`2,497,280,256` bytes, SHA-256 `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5`).

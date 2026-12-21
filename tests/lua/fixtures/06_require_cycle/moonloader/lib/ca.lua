@@ -1,0 +1,2 @@
+require 'cb'
+return {}

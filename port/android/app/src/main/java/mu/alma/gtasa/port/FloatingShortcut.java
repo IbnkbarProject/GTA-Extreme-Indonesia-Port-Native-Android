@@ -21,7 +21,7 @@ import java.util.Map;
 final class FloatingShortcut {
 
     static final int SEQUENCE = 0, COMBO = 1, SINGLE = 2;
-    static final int MAX_SHORTCUTS = 16;
+    // v1.1.0 (55) P03: no cap on how many shortcuts there are (v1.0.3-v1.0.4 kept 16 and cut the rest silently)
     static final int MAX_LABEL = 10;
     static final int MAX_SEQUENCE = 32;
     /** nativePulseKeyCombo takes 8 keys. */
@@ -31,6 +31,11 @@ final class FloatingShortcut {
     final int[] keys;
     final String label;
     float x, y;
+    // v1.1.0 (55) P03: FloatingShortcutOverlay's measure of the label, kept while the button's height is the same
+    // (the label never changes): no measureText per frame however many shortcuts there are
+    float measuredForH = -1f, measuredHalfW, measuredTextW;
+    // v1.1.0 (55) P03: how the overlay draws it this frame (set once a frame from the touches)
+    boolean drawPressed, drawMoving;
 
     FloatingShortcut(int type, int[] keys, String label, float x, float y) {
         this.type = type;
@@ -52,6 +57,8 @@ final class FloatingShortcut {
     }
 
     static {
+        name("LMB", 0x01, true);
+        name("RMB", 0x02, true);
         for (char c = 'A'; c <= 'Z'; c++)
             name(String.valueOf(c), c, true);
         for (char c = '0'; c <= '9'; c++)
@@ -203,6 +210,25 @@ final class FloatingShortcut {
                 null);
     }
 
+    /**
+     * v1.1.0 (55) P03: the dialog's one field, the kind read from the text itself:
+     * 1. one key's name (Z, 5, F4, NUM5, SHIFT, NUM+, ENTER): SINGLE, held while the finger stays;
+     * 2. key names joined by '+' (Z+1, SHIFT+F, CTRL+P, S+T+M): COMBO, pressed together;
+     * 3. letters and digits only (STM, NEONON, HESOYAM): SEQUENCE typed one by one;
+     * 4. key names apart by spaces (F4 F5, S T M): SEQUENCE.
+     * A shortcut saved by an older launcher keeps its saved kind (deserialize): its text is never read again here.
+     */
+    static Result parseAuto(String keysText, String labelText, float x, float y) {
+        String text = keysText == null ? "" : keysText.trim();
+        if (text.isEmpty())
+            return new Result(null, "Isi tombolnya dulu (contoh: STM, NEONON, Z, SHIFT+F)");
+        if (keyCode(text) != -1)
+            return parse(SINGLE, text, labelText, x, y);
+        if (text.indexOf('+') >= 0)
+            return parse(COMBO, text, labelText, x, y);
+        return parse(SEQUENCE, text, labelText, x, y);
+    }
+
     private static boolean hasSpace(String text) {
         for (int i = 0; i < text.length(); i++)
             if (Character.isWhitespace(text.charAt(i)))
@@ -290,13 +316,10 @@ final class FloatingShortcut {
         }
     }
 
-    /** The prefs' value: one shortcut a line, at most MAX_SHORTCUTS. */
+    /** The prefs' value: one shortcut a line, every one of them (v1.1.0: no cap). */
     static String encodeList(List<FloatingShortcut> list) {
         StringBuilder out = new StringBuilder();
-        int n = 0;
         for (FloatingShortcut s : list) {
-            if (n++ >= MAX_SHORTCUTS)
-                break;
             if (out.length() > 0)
                 out.append('\n');
             out.append(s.serialize());
@@ -304,18 +327,28 @@ final class FloatingShortcut {
         return out.toString();
     }
 
+    /** Every readable line, in order (v1.1.0: no cap); a broken line is skipped, the rest kept (brokenLines). */
     static List<FloatingShortcut> decodeList(String text) {
         List<FloatingShortcut> out = new ArrayList<FloatingShortcut>();
         if (text == null)
             return out;
         for (String line : text.split("\n")) {
-            if (out.size() >= MAX_SHORTCUTS)
-                break;
             FloatingShortcut s = deserialize(line);
             if (s != null)
                 out.add(s);
         }
         return out;
+    }
+
+    /** v1.1.0 (55): the non-empty lines decodeList skipped as broken (reported, never silently dropped). */
+    static int brokenLines(String text) {
+        if (text == null)
+            return 0;
+        int broken = 0;
+        for (String line : text.split("\n"))
+            if (!line.trim().isEmpty() && deserialize(line) == null)
+                broken++;
+        return broken;
     }
 
     // ---- geometry (fractions and pixels; FloatingShortcutOverlay draws with these) ----------------------------------

@@ -1,0 +1,9 @@
+# REG-174: a script that fails gives its textures back (none left)
+write_png moonloader/resource/a.png 32 32
+reset
+frames 2
+expect_textures 2
+frames 6
+expect_note die.lua failed stop now
+expect_textures 0
+expect_live 0

@@ -141,6 +141,9 @@ bool DoRWStuffStartOfFrame_Horizon(Int16 TopRed, Int16 TopGreen, Int16 TopBlue, 
 // the launcher's Shadows setting (platform/shadow_quality.cpp): 0 off, 1 low, 2 PC's full path
 extern "C" int PortShadowQuality();
 #if defined(PLATFORM_LINUX)
+extern "C" int PortBeginShadowFrame();
+#endif
+#if defined(PLATFORM_LINUX)
 // the launcher's GRAPHICS performance knobs (port/linux/platform/perf_tuning.cpp)
 extern "C" bool PortPerfPlants();
 extern "C" bool PortPerfReflections();
@@ -776,6 +779,11 @@ extern "C" void PortRenderResyncState();
 #endif
 // the scaled sizes go through SCALE_HUD_X and SCALE_HUD_Y: written out as `h / 2 + 170.0f * (h / 448.0f)`, cl does each sum's fiadd
 // after the first argument's push, and the macro's brackets round the product put it where the original has it
+#if defined(PLATFORM_LINUX)
+#if defined(__ANDROID__)
+extern "C" void PortQueueWorldPhase(int hud);
+#endif
+#endif
 void Render2dStuff()
 {
     RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)FALSE);
@@ -808,7 +816,12 @@ void Render2dStuff()
         TheCamera.DrawBordersForWideScreen();
     }
 
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): no player, no weapon (PC read the stack's value)
+    eWeaponType weaponType = WEAPONTYPE_UNARMED;
+#else
     eWeaponType weaponType;
+#endif
     CPed *pPed = FindPlayerPed();
     if (pPed)
         weaponType = pPed->GetWeapon()->m_eWeaponType;
@@ -820,6 +833,20 @@ void Render2dStuff()
         mode == CCam::MODE_HELICANNON_1STPERSON)
         bFirstPersonWeapon = true;
 
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): the sniper's borders from the scope's own layout (sniper_scope.h): hud.cpp draws the scope with the
+    // HUD's multipliers, these were drawn with width / 640 and left the world showing between the two. The rocket
+    // launcher and the camera keep PC's borders below
+    if (weaponType == WEAPONTYPE_SNIPERRIFLE && bFirstPersonWeapon)
+    {
+        CRGBA black(0, 0, 0, 255);
+        PortSniperScope scope;
+        PortSniperScopeLayout((float)RsGlobal.screenWidth, (float)RsGlobal.screenHeight, HUD_SNIPER_SCOPE_SIZE, &scope);
+        for (int32 i = 0; i < scope.numMask; i++)
+            CSprite2d::DrawRect(CRect(scope.mask[i].x0, scope.mask[i].y0, scope.mask[i].x1, scope.mask[i].y1), black);
+    }
+    else
+#endif
     if ((weaponType == WEAPONTYPE_SNIPERRIFLE || weaponType == WEAPONTYPE_ROCKET) && bFirstPersonWeapon)
     {
         CRGBA black(0, 0, 0, 255);
@@ -1013,6 +1040,11 @@ void FrontendIdle()
 
 void Idle(void *param)
 {
+#if defined(PLATFORM_LINUX)
+    // Drop only the previous mode's queue, before this frame submits any effects.
+    if (PortBeginShadowFrame())
+        CShadows::ShadowsStoredToBeRendered = 0;
+#endif
 #if defined(GTA_FIXES)
     // A fix of PC's own frame pacing (#4932, GTA_FIXES: docs/decompiling.md). GetCurrentTimeInMilleseconds is the time
     // since the last CTimer::Update, not a clock, so PC's test below compares it with the previous frame's length:
@@ -1067,6 +1099,11 @@ void Idle(void *param)
         g_realTimeShadowMan.Update();
 
         CMirrors::BeforeMainRender();
+#if defined(PLATFORM_LINUX)
+#if defined(__ANDROID__)
+        PortQueueWorldPhase(0);
+#endif
+#endif
 
         if (CWeather::LightningFlash)
         {
@@ -1104,6 +1141,11 @@ void Idle(void *param)
 
         TheCamera.RenderMotionBlur();
 
+#if defined(PLATFORM_LINUX)
+#if defined(__ANDROID__)
+        PortQueueWorldPhase(1);
+#endif
+#endif
         Render2dStuff();
     }
     else

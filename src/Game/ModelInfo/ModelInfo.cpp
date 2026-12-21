@@ -24,6 +24,119 @@ static CStore<CPedModelInfo, NUM_PED_MODEL_INFOS> ms_pedModelStore;
 // libGTASA DWARF: ModelInfo.cpp:58, a file static there (was d2fxModels, the label's name)
 CStore<C2dEffect, NUM_2DEFFECTS> ms_2dEffectStore;
 
+#if defined(PLATFORM_LINUX)
+// v1.0.4 (v54): the stores' bounds, a model defined again, and their diagnostics (model_store_policy.h)
+#include <stdio.h>
+#include "../../../port/linux/platform/model_store_policy.h"
+static uint8 gPortModelKind[NUM_MODEL_INFOS];  // the store each id's model info came from (PortModelKind)
+static bool gPortAnimNamesConverted;
+static const char *gPortIdeFile = "";
+static int32 gPortIdeLine;
+static PortStoreCounters gPortStoreCounters;
+
+void CModelInfo::PortSetIdeLocation(const char *pFilename, int32 line)
+{
+    gPortIdeFile = pFilename ? pFilename : "";
+    gPortIdeLine = line;
+}
+
+static void PortStoreLog(const char *fmt0, int32 index, int kind, int otherKind, int32 used, int32 cap,
+                         PortStoreDecision d)
+{
+    bool last;
+    if (!PortStoreRateLimit(&gPortStoreCounters.logged, &last))
+        return;
+    fprintf(stderr, "[model store] %s:%d: model %d (%s): %s", gPortIdeFile, (int)gPortIdeLine, (int)index,
+            PortModelKindName(kind), PortStoreDecisionName(d));
+    if (d == PORT_SD_REJECT_TYPE_CONFLICT)
+        fprintf(stderr, ", defined before as %s; the first definition stays", PortModelKindName(otherKind));
+    fprintf(stderr, "; %s store %d of %d used%s%s\n", PortModelKindName(kind), (int)used, (int)cap, fmt0,
+            last ? "; no more [model store] lines" : "");
+}
+
+void CModelInfo::PortNoteMalformedIdeLine(const char *why, const char *pLine)
+{
+    gPortStoreCounters.malformed++;
+    bool last;
+    if (!PortStoreRateLimit(&gPortStoreCounters.logged, &last))
+        return;
+    fprintf(stderr, "[model store] %s:%d: IDE line refused (%s): %.80s%s\n", gPortIdeFile, (int)gPortIdeLine, why,
+            pLine ? pLine : "", last ? "; no more [model store] lines" : "");
+}
+
+// a reuse frees the anim name SetAnimFile left: CClumpModelInfo's (weapon, clump, ped) or CVehicleModelInfo's own
+static void PortReleaseAnimName(CBaseModelInfo *, int) {}
+static void PortReleaseAnimName(CClumpModelInfo *pModel, int kind)
+{
+    if (PortReuseFreesAnimName(kind, gPortAnimNamesConverted, (intptr_t)pModel->PortAnimField()))
+        pModel->PortFreeAnimName();
+}
+static void PortReleaseAnimName(CVehicleModelInfo *pModel, int kind)
+{
+    if (PortReuseFreesAnimName(kind, gPortAnimNamesConverted, (intptr_t)pModel->PortAnimField()))
+        pModel->PortFreeAnimName();
+}
+
+template <class T, int N>
+static T *PortAddModel(CStore<T, N> &store, int32 index, int kind)
+{
+    PortExistingModel existing;
+    existing.kind = PORT_MK_NONE;
+    existing.hasRwObject = false;
+    existing.refs = 0;
+    existing.ownsColModel = false;
+    CBaseModelInfo *pOld = PortValidModelId(index, NUM_MODEL_INFOS) ? CModelInfo::GetModelInfo(index) : NULL;
+    if (pOld)
+    {
+        existing.kind = gPortModelKind[index] ? gPortModelKind[index] : PORT_MK_UNKNOWN;
+        existing.hasRwObject = pOld->GetRwObject() != NULL;
+        existing.refs = pOld->GetNumRefs();
+        existing.ownsColModel = pOld->HasColModel() && pOld->DoesItOwnTheColModel();
+    }
+    PortStoreDecision d =
+        PortStoreDecide(index, NUM_MODEL_INFOS, existing, kind, store.GetItemsUsed(), N, !gPortAnimNamesConverted);
+    switch (d)
+    {
+    case PORT_SD_ALLOC_NEW:
+    {
+        T *pModel = store.GetNextItem();
+        pModel->Init();
+        CModelInfo::SetModelInfo(index, pModel);
+        gPortModelKind[index] = (uint8)kind;
+        gPortStoreCounters.allocated[kind]++;
+        return pModel;
+    }
+    case PORT_SD_REUSE_SAME_KIND:
+    {
+        // PC's last definition wins, in the item this id already has: no store slot is taken and nothing is left
+        // behind (nothing is loaded for it yet: PortStoreDecide)
+        T *pModel = (T *)pOld;
+        PortReleaseAnimName(pModel, kind);
+        pModel->Init();
+        gPortStoreCounters.redefined[kind]++;
+        PortStoreLog("", index, kind, kind, store.GetItemsUsed(), N, d);
+        return pModel;
+    }
+    case PORT_SD_REJECT_TYPE_CONFLICT:
+        gPortStoreCounters.conflicts[kind]++;
+        break;
+    default:
+        gPortStoreCounters.rejected[kind]++;
+        break;
+    }
+    PortStoreLog("; the line is skipped", index, kind, existing.kind, store.GetItemsUsed(), N, d);
+    return NULL;
+}
+
+static void PortStoreLine(const char *name, int kind, int32 used, int32 cap)
+{
+    fprintf(stderr, " %s %d/%d", name, (int)used, (int)cap);
+    if (gPortStoreCounters.redefined[kind] || gPortStoreCounters.rejected[kind] || gPortStoreCounters.conflicts[kind])
+        fprintf(stderr, " (redefined %u, refused %u, kind conflicts %u)", gPortStoreCounters.redefined[kind],
+                gPortStoreCounters.rejected[kind], gPortStoreCounters.conflicts[kind]);
+    fprintf(stderr, ";");
+}
+#endif
 CBaseModelInfo *CModelInfo::ms_modelInfoPtrs[NUM_MODEL_INFOS];
 // Accepted as the original's: class K, maintainer 2026-11-20 on #3296, a zero initialiser the original's .bss layout
 // requires (was FAKEMATCH #3382). Android defines it with no initialiser. ModelInfo.h's GetModelInfo and ResetModelInfoSearch touch
@@ -38,6 +151,12 @@ void CModelInfo::Initialise()
 
     for (i = 0; i < NUM_MODEL_INFOS; i++)
         ms_modelInfoPtrs[i] = NULL;
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): a new start: every id is free again, and the IDE files may define one again
+    memset(gPortModelKind, 0, sizeof(gPortModelKind));
+    gPortAnimNamesConverted = false;
+    gPortStoreCounters.Reset();
+#endif
 
     ms_atomicModelStore.Init();
     ms_damageAtomicModelStore.Init();
@@ -93,7 +212,29 @@ void CModelInfo::Initialise()
 
 void CModelInfo::PrintModelInfoStoreUsage()
 {
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): once, after the IDE files: each store's use (the peak, as items are never given back)
+    fprintf(stderr, "[model store] used:");
+    PortStoreLine("atomic", PORT_MK_ATOMIC, ms_atomicModelStore.GetItemsUsed(), NUM_ATOMIC_MODEL_INFOS);
+    PortStoreLine("damageable", PORT_MK_DAMAGE, ms_damageAtomicModelStore.GetItemsUsed(), NUM_DAMAGE_ATOMIC_MODEL_INFOS);
+    PortStoreLine("lod", PORT_MK_LOD_ATOMIC, ms_lodModelStore.GetItemsUsed(), NUM_LOD_ATOMIC_MODEL_INFOS);
+    PortStoreLine("time", PORT_MK_TIME, ms_timeModelStore.GetItemsUsed(), NUM_TIME_MODEL_INFOS);
+    PortStoreLine("lod time", PORT_MK_LOD_TIME, ms_lodTimeModelStore.GetItemsUsed(), NUM_LOD_TIME_MODEL_INFOS);
+    PortStoreLine("weapon", PORT_MK_WEAPON, ms_weaponModelStore.GetItemsUsed(), NUM_WEAPON_MODEL_INFOS);
+    PortStoreLine("clump", PORT_MK_CLUMP, ms_clumpModelStore.GetItemsUsed(), NUM_CLUMP_MODEL_INFOS);
+    PortStoreLine("vehicle", PORT_MK_VEHICLE, ms_vehicleModelStore.GetItemsUsed(), NUM_VEHICLE_MODEL_INFOS);
+    PortStoreLine("ped", PORT_MK_PED, ms_pedModelStore.GetItemsUsed(), NUM_PED_MODEL_INFOS);
+    fprintf(stderr, " IDE lines refused %u\n", gPortStoreCounters.malformed);
+#endif
 }
+#if defined(PLATFORM_LINUX)
+
+void CModelInfo::PortNoteAnimNamesConverted()
+{
+    PrintModelInfoStoreUsage();
+    gPortAnimNamesConverted = true;
+}
+#endif
 
 void CModelInfo::ReInit2dEffects()
 {
@@ -129,6 +270,11 @@ void CModelInfo::ShutDown()
     ms_vehicleModelStore.SetItemsUsed(0);
     ms_pedModelStore.SetItemsUsed(0);
     ms_2dEffectStore.SetItemsUsed(0);
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): the items are gone: no id keeps its kind (Initialise clears the pointers)
+    memset(gPortModelKind, 0, sizeof(gPortModelKind));
+    gPortAnimNamesConverted = false;
+#endif
 }
 
 CBaseModelInfo *CModelInfo::GetModelInfo(const char *pName, int32 *pIndex)
@@ -437,6 +583,9 @@ int32 CModelInfo::IsVehicleModelType(int32 index)
 
 CAtomicModelInfo *CModelInfo::AddAtomicModel(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    return PortAddModel(ms_atomicModelStore, index, PORT_MK_ATOMIC);
+#endif
     CAtomicModelInfo *pModel = ms_atomicModelStore.GetNextItem();
 
     pModel->Init();
@@ -447,6 +596,9 @@ CAtomicModelInfo *CModelInfo::AddAtomicModel(int32 index)
 
 CDamageAtomicModelInfo *CModelInfo::AddDamageAtomicModel(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    return PortAddModel(ms_damageAtomicModelStore, index, PORT_MK_DAMAGE);
+#endif
     CDamageAtomicModelInfo *pModel = ms_damageAtomicModelStore.GetNextItem();
 
     pModel->Init();
@@ -457,6 +609,9 @@ CDamageAtomicModelInfo *CModelInfo::AddDamageAtomicModel(int32 index)
 
 CLodAtomicModelInfo *CModelInfo::AddLodAtomicModel(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    return PortAddModel(ms_lodModelStore, index, PORT_MK_LOD_ATOMIC);
+#endif
     CLodAtomicModelInfo *pModel = ms_lodModelStore.GetNextItem();
 
     pModel->Init();
@@ -467,6 +622,9 @@ CLodAtomicModelInfo *CModelInfo::AddLodAtomicModel(int32 index)
 
 CTimeModelInfo *CModelInfo::AddTimeModel(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    return PortAddModel(ms_timeModelStore, index, PORT_MK_TIME);
+#endif
     CTimeModelInfo *pModel = ms_timeModelStore.GetNextItem();
 
     pModel->Init();
@@ -477,6 +635,9 @@ CTimeModelInfo *CModelInfo::AddTimeModel(int32 index)
 
 CLodTimeModelInfo *CModelInfo::AddLodTimeModel(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    return PortAddModel(ms_lodTimeModelStore, index, PORT_MK_LOD_TIME);
+#endif
     CLodTimeModelInfo *pModel = ms_lodTimeModelStore.GetNextItem();
 
     pModel->Init();
@@ -487,6 +648,9 @@ CLodTimeModelInfo *CModelInfo::AddLodTimeModel(int32 index)
 
 CWeaponModelInfo *CModelInfo::AddWeaponModel(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    return PortAddModel(ms_weaponModelStore, index, PORT_MK_WEAPON);
+#endif
     CWeaponModelInfo *pModel = ms_weaponModelStore.GetNextItem();
 
     pModel->Init();
@@ -497,6 +661,9 @@ CWeaponModelInfo *CModelInfo::AddWeaponModel(int32 index)
 
 CClumpModelInfo *CModelInfo::AddClumpModel(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    return PortAddModel(ms_clumpModelStore, index, PORT_MK_CLUMP);
+#endif
     CClumpModelInfo *pModel = ms_clumpModelStore.GetNextItem();
 
     pModel->Init();
@@ -507,6 +674,9 @@ CClumpModelInfo *CModelInfo::AddClumpModel(int32 index)
 
 CVehicleModelInfo *CModelInfo::AddVehicleModel(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    return PortAddModel(ms_vehicleModelStore, index, PORT_MK_VEHICLE);
+#endif
     CVehicleModelInfo *pModel = ms_vehicleModelStore.GetNextItem();
 
     pModel->Init();
@@ -517,6 +687,9 @@ CVehicleModelInfo *CModelInfo::AddVehicleModel(int32 index)
 
 CPedModelInfo *CModelInfo::AddPedModel(int32 index)
 {
+#if defined(PLATFORM_LINUX)
+    return PortAddModel(ms_pedModelStore, index, PORT_MK_PED);
+#endif
     CPedModelInfo *pModel = ms_pedModelStore.GetNextItem();
 
     pModel->Init();

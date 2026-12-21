@@ -30,6 +30,15 @@ final class HudBackupStore {
     static final String KEY_FLOATING = "floating_shortcuts";
     static final String KEY_RADAR_SCALE = "radar_scale";
     static final String HEADER = "[hud_layout]";
+    /**
+     * v1.1.0 (56) P08: the file's schema. 1: v1.0.3..v55 (no schema line). 2: a "schema=2" line, the contextual
+     * buttons' places (layout.native.v1.*), and lines this version does not know kept as they are (a newer
+     * launcher's, read by a downgrade, are not lost by its next save). Never read into the prefs: schema, unknown keys.
+     */
+    static final int SCHEMA = 2;
+    static final String KEY_SCHEMA = "schema";
+    /** The v1 file as it was, kept once before the first v2 write over it. */
+    static final String V1_BACKUP = "hud_layout.v1.bak";
     private static final int MAX_BYTES = 1 << 20;
 
     private HudBackupStore() {
@@ -44,7 +53,8 @@ final class HudBackupStore {
     static boolean kept(String key) {
         if (key == null)
             return false;
-        return key.startsWith("layout.gta_mobile.v2.") || key.equals("layout.classic_ps")
+        return key.startsWith("layout.gta_mobile.v2.") || key.equals("layout.classic_ps") || key.startsWith("layout.classic_ps.v2.") || key.equals("layout.lowrider.v1")
+                || key.startsWith(NativeControls.KEY_PREFIX)  // v1.1.0 (56) P08: contextual buttons' places
                 || key.equals(LauncherSettings.KEY_PLACE_CHEAT) || key.equals(LauncherSettings.KEY_PLACE_CLEO)
                 || key.equals(LauncherSettings.KEY_PLACE_KEYBOARD) || key.equals(KEY_FLOATING)
                 || key.equals(KEY_RADAR_SCALE);
@@ -52,7 +62,8 @@ final class HudBackupStore {
 
     /** A pad layout's key: what the HUD editor's Reset takes away (not the shortcuts, the panels or the radar). */
     static boolean padLayout(String key) {
-        return key != null && (key.startsWith("layout.gta_mobile.v2.") || key.equals("layout.classic_ps"));
+        return key != null && (key.startsWith("layout.gta_mobile.v2.") || key.equals("layout.classic_ps") || key.startsWith("layout.classic_ps.v2.") || key.equals("layout.lowrider.v1")
+                || key.startsWith(NativeControls.KEY_PREFIX));
     }
 
     /** The kept keys of all (prefs as strings), sorted. */
@@ -113,14 +124,124 @@ final class HudBackupStore {
     }
 
     static String format(Map<String, String> values) {
+        return format(values, null);
+    }
+
+    /** v1.1.0 (56) P08: schema 2, and others (unknown keys, values as escaped in their file) kept after the values. */
+    static String format(Map<String, String> values, Map<String, String> others) {
         StringBuilder out = new StringBuilder();
         out.append("; GTA Extreme Indonesia: HUD layout backup (restored after a reinstall)\n").append(HEADER).append('\n');
+        out.append(KEY_SCHEMA).append('=').append(SCHEMA).append('\n');
         for (Map.Entry<String, String> e : new TreeMap<String, String>(values).entrySet()) {
             if (!kept(e.getKey()))
                 continue;
             out.append(e.getKey()).append('=').append(escape(e.getValue())).append('\n');
         }
+        if (others != null)
+            for (Map.Entry<String, String> e : new TreeMap<String, String>(others).entrySet()) {
+                if (kept(e.getKey()) || KEY_SCHEMA.equals(e.getKey()) || !plainKey(e.getKey()))
+                    continue;
+                out.append(e.getKey()).append('=').append(e.getValue()).append('\n');
+            }
         return out.toString();
+    }
+
+    private static boolean plainKey(String key) {
+        if (key.isEmpty() || key.length() > 128)
+            return false;
+        for (int i = 0; i < key.length(); i++) {
+            char c = key.charAt(i);
+            if (c < 0x21 || c > 0x7e || c == '=' || c == ';' || c == '#' || c == '[')
+                return false;
+        }
+        return true;
+    }
+
+    /** The file's schema: its schema line, else 1 (v55 and before). */
+    static int schemaOf(String text) {
+        String v = raw(text).get(KEY_SCHEMA);
+        if (v == null)
+            return 1;
+        try {
+            return Math.max(1, Integer.parseInt(v.trim()));
+        } catch (NumberFormatException e) {
+            return 1;
+        }
+    }
+
+    /** Every key=value line as written (values still escaped), kept or not. */
+    static Map<String, String> raw(String text) {
+        Map<String, String> out = new TreeMap<String, String>();
+        if (text == null)
+            return out;
+        for (String line : text.split("\n")) {
+            if (line.endsWith("\r"))
+                line = line.substring(0, line.length() - 1);
+            if (line.isEmpty() || line.charAt(0) == ';' || line.charAt(0) == '#' || line.charAt(0) == '[')
+                continue;
+            int eq = line.indexOf('=');
+            if (eq > 0)
+                out.put(line.substring(0, eq).trim(), line.substring(eq + 1));
+        }
+        return out;
+    }
+
+    /** The unknown lines of a file (neither kept nor the schema), as written. */
+    static Map<String, String> others(String text) {
+        Map<String, String> out = new TreeMap<String, String>();
+        for (Map.Entry<String, String> e : raw(text).entrySet())
+            if (!kept(e.getKey()) && !KEY_SCHEMA.equals(e.getKey()) && plainKey(e.getKey()))
+                out.put(e.getKey(), e.getValue());
+        return out;
+    }
+
+    private static String text(File file) {
+        if (file == null || !file.isFile() || file.length() > MAX_BYTES)
+            return null;
+        InputStream in = null;
+        try {
+            in = new FileInputStream(file);
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int n;
+            while ((n = in.read(buffer)) > 0 && all.size() <= MAX_BYTES)
+                all.write(buffer, 0, n);
+            return new String(all.toByteArray(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    /** What a migration did (for the log and the tests). */
+    enum Migration { NONE, MIGRATED, CURRENT, FAILED }
+
+    /**
+     * v1.1.0 (56) P08: a schema 1 file to schema 2, once: the v1 file is first copied whole to hud_layout.v1.bak
+     * (atomically, never over an existing one), then rewritten with the same values and its unknown lines. Every
+     * place, size, panel, shortcut and the radar's size read back the same. A file already at schema 2 or later, a
+     * missing or unreadable one: nothing written. A failure leaves the v1 file as it was.
+     */
+    static Migration migrate(File file) {
+        String text = text(file);
+        if (text == null)
+            return Migration.NONE;
+        if (schemaOf(text) >= SCHEMA)
+            return Migration.CURRENT;
+        File folder = file.getParentFile();
+        File backup = new File(folder, V1_BACKUP);
+        if (!backup.exists() && !atomicWrite(backup, text.getBytes(StandardCharsets.UTF_8)))
+            return Migration.FAILED;
+        byte[] bytes = format(parse(text), others(text)).getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_BYTES || !atomicWrite(file, bytes))
+            return Migration.FAILED;
+        return Migration.MIGRATED;
     }
 
     static Map<String, String> parse(String text) {
@@ -141,35 +262,29 @@ final class HudBackupStore {
         return out;
     }
 
-    /** The backup's values, or an empty map without a readable one. */
+    /** The backup's values, or an empty map without a readable one (missing, unreadable, past MAX_BYTES). */
     static Map<String, String> read(File file) {
-        if (file == null || !file.isFile() || file.length() > MAX_BYTES)
-            return new TreeMap<String, String>();
-        InputStream in = null;
-        try {
-            in = new FileInputStream(file);
-            ByteArrayOutputStream all = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int n;
-            while ((n = in.read(buffer)) > 0 && all.size() <= MAX_BYTES)
-                all.write(buffer, 0, n);
-            return parse(new String(all.toByteArray(), StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            return new TreeMap<String, String>();
-        } finally {
-            if (in != null) {
-                try {
-                    in.close();
-                } catch (IOException ignored) {
-                }
-            }
-        }
+        String text = text(file);
+        return text == null ? new TreeMap<String, String>() : parse(text);
     }
 
-    /** Writes values (temporary file, then a rename); false when the folder or the file cannot be written. */
+    /**
+     * Writes values (temporary file, then a rename); false when the folder or the file cannot be written. v1.1.0
+     * (55): false too, with nothing written and the old file whole, when the text is past MAX_BYTES (read() would
+     * refuse it): no backup is ever cut short.
+     */
     static boolean write(File file, Map<String, String> values) {
         if (file == null)
             return false;
+        // v1.1.0 (56) P08: schema 2; the unknown lines of the file it replaces stay
+        byte[] bytes = format(values, others(text(file))).getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_BYTES)
+            return false;
+        return atomicWrite(file, bytes);
+    }
+
+    /** bytes into file through file.tmp and a rename: the old file whole on any failure. */
+    private static boolean atomicWrite(File file, byte[] bytes) {
         File folder = file.getParentFile();
         if (folder != null && !folder.isDirectory() && !folder.mkdirs())
             return false;
@@ -178,7 +293,7 @@ final class HudBackupStore {
         boolean ok = false;
         try {
             out = new FileOutputStream(temporary);
-            out.write(format(values).getBytes(StandardCharsets.UTF_8));
+            out.write(bytes);
             out.flush();
             try {
                 out.getFD().sync();
@@ -224,6 +339,7 @@ final class HudBackupStore {
      * goes into the prefs. Prefs with a layout and no backup yet: the backup is written.
      */
     static Sync sync(Prefs prefs, File file) {
+        migrate(file);  // v1.1.0 (56) P08: once, before anything reads it
         Map<String, ?> all = prefs.all();
         boolean have = hasLayout(all);
         Map<String, String> saved = read(file);

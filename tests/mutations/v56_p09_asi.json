@@ -1,0 +1,191 @@
+[
+  {
+    "id": "M56-P09-find-any-length",
+    "covers": "REG-268",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/asi_adapters.h",
+    "find": "    if (!sha256 || strlen(sha256) != 64)\n        return NULL;",
+    "replace": "    if (!sha256)\n        return NULL;"
+  },
+  {
+    "id": "M56-P09-pe-unknown-runs",
+    "covers": "REG-269",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/asi_adapters.h",
+    "find": "            return STATUS_UNSUPPORTED_PE;  // never runs: no switch makes it run",
+    "replace": "            return in.enabled ? STATUS_PARTIAL : STATUS_UNSUPPORTED_PE;"
+  },
+  {
+    "id": "M56-P09-adapter-safe-mode-ignored",
+    "covers": "REG-269",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/asi_adapters.h",
+    "find": "        if (in.safeMode)\n            return STATUS_BLOCKED_SAFE_MODE;\n        if (!in.enabled)\n            return STATUS_DETECTED_ONLY;",
+    "replace": "        if (!in.enabled)\n            return STATUS_DETECTED_ONLY;"
+  },
+  {
+    "id": "M56-P09-adapter-off-is-partial",
+    "covers": "REG-269",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/asi_adapters.h",
+    "find": "            return STATUS_DETECTED_ONLY;",
+    "replace": "            return STATUS_PARTIAL;"
+  },
+  {
+    "id": "M56-P09-adapter-error-hidden",
+    "covers": "REG-269",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/asi_adapters.h",
+    "find": "        if (in.runtimeError)\n            return STATUS_RUNTIME_ERROR;\n        return AdapterStatus(*in.adapter);",
+    "replace": "        return AdapterStatus(*in.adapter);"
+  },
+  {
+    "id": "M56-P09-partial-claimed-native",
+    "covers": "REG-269",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/asi_adapters.h",
+    "find": "    return none > 0 || experimental > 0 ? STATUS_PARTIAL : STATUS_NATIVE_ADAPTER;",
+    "replace": "    return experimental > 0 ? STATUS_PARTIAL : STATUS_NATIVE_ADAPTER;"
+  },
+  {
+    "id": "M56-P09-elf-missing-ignored",
+    "covers": "REG-269",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/asi_adapters.h",
+    "find": "    if (in.missingLibs)\n        return STATUS_MISSING_DEPENDENCY;\n",
+    "replace": ""
+  },
+  {
+    "id": "M56-P09-elf-no-entry-ok",
+    "covers": "REG-269",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/asi_adapters.h",
+    "find": "    if (in.runtimeError || !in.hasEntry)",
+    "replace": "    if (in.runtimeError)"
+  },
+  {
+    "id": "M56-P09-bike-spam-claimed",
+    "covers": "REG-268",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/asi_adapters.h",
+    "find": "{\"bike_spam\", \"Auto Bike Spam\", SUPPORT_NONE,",
+    "replace": "{\"bike_spam\", \"Auto Bike Spam\", SUPPORT_MAPPED,"
+  },
+  {
+    "id": "M56-P09-d2d-additive-drawn",
+    "covers": "REG-271",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/d2d_subset.h",
+    "find": "    bool Usable() const { return state_.blend == BLEND_ALPHA; }",
+    "replace": "    bool Usable() const { return state_.blend != BLEND_OTHER; }"
+  },
+  {
+    "id": "M56-P09-d2d-no-scissor-cut",
+    "covers": "REG-271",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/d2d_subset.h",
+    "find": "            x = l;\n            y = t;\n            w = r - l;\n            h = b - t;\n",
+    "replace": ""
+  },
+  {
+    "id": "M56-P09-d2d-outside-drawn",
+    "covers": "REG-271",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/d2d_subset.h",
+    "find": "            if (r <= l || b <= t)\n                return true;  // wholly cut away: nothing to draw, nothing wrong",
+    "replace": "            if (r < l - 1.0f)\n                return true;"
+  },
+  {
+    "id": "M56-P09-d2d-unbounded-depth",
+    "covers": "REG-271",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/d2d_subset.h",
+    "find": "        if (depth_ >= MAX_DEPTH)",
+    "replace": "        if (depth_ >= MAX_DEPTH + 64)"
+  },
+  {
+    "id": "M56-P09-d2d-unbounded-commands",
+    "covers": "REG-271",
+    "kind": "cpp",
+    "suite": "asi_adapters",
+    "file": "port/linux/platform/d2d_subset.h",
+    "find": "        if (count_ >= MAX_COMMANDS)",
+    "replace": "        if (count_ >= MAX_COMMANDS * 2)"
+  },
+  {
+    "id": "M56-P09-java-traits-imgui-missing",
+    "covers": "REG-273",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiInspector.java",
+    "find": "        if (contains(d, \"imgui\") || contains(d, \"ImGui\"))\n            r.traits.add(Trait.IMGUI);\n",
+    "replace": ""
+  },
+  {
+    "id": "M56-P09-java-ordinal-lost",
+    "covers": "REG-273",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiInspector.java",
+    "find": "                        String fn = ordinal ? \"#\" + (lo & 0xFFFF)",
+    "replace": "                        String fn = ordinal ? null"
+  },
+  {
+    "id": "M56-P09-java-apis-unbounded",
+    "covers": "REG-273",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiInspector.java",
+    "find": "                        if (o + width > d.length || r.apis.size() >= MAX_APIS || k >= 4096) {",
+    "replace": "                        if (o + width > d.length) {"
+  },
+  {
+    "id": "M56-P09-java-sha-missing",
+    "covers": "REG-273",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiInspector.java",
+    "find": "        r.sha256 = sha256(d);\n",
+    "replace": ""
+  },
+  {
+    "id": "M56-P09-java-unknown-pe-partial",
+    "covers": "REG-275",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiAdapterRegistry.java",
+    "find": "            if (a == null)\n                return Status.UNSUPPORTED_PE;\n            if (safeMode)",
+    "replace": "            if (a == null)\n                return Status.PARTIAL;\n            if (safeMode)"
+  },
+  {
+    "id": "M56-P09-java-safe-ignored",
+    "covers": "REG-275",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiAdapterRegistry.java",
+    "find": "            if (safeMode)\n                return Status.BLOCKED_SAFE_MODE;\n            if (!enabled)\n                return Status.DETECTED_ONLY;",
+    "replace": "            if (!enabled)\n                return Status.DETECTED_ONLY;"
+  },
+  {
+    "id": "M56-P09-java-deps-ignored",
+    "covers": "REG-275",
+    "kind": "java",
+    "suite": "AsiAdapterTest",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiAdapterRegistry.java",
+    "find": "        if (!r.missing.isEmpty())\n            return Status.MISSING_DEPENDENCY;\n",
+    "replace": ""
+  }
+]

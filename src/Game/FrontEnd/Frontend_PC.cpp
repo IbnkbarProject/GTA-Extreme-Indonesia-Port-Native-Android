@@ -935,6 +935,19 @@ void CMenuManager::ProcessMissionPackNewGame()
     CFileMgr::SetDir("");
 #endif
 #if defined(PLATFORM_LINUX)
+    // Restore the dynamic entries on each visit, then use the first unused
+    // slot for the same back row as SCR_GAME. Never evict a real pack.
+    for (int row = MENU_FIRST_MISSION_PACK_ENTRY; row < NUM_MENU_ENTRIES; ++row)
+    {
+        const int pack = row - MENU_FIRST_MISSION_PACK_ENTRY;
+        sMenuEntry entry = {MENUOPT_CHOOSE_MISSIONPACK, "FEN_MPX", TI_MPACK, 0, 0, 0, 0, {MENU_ALIGN_CENTRE, 0}};
+        if (pack == CurrentMissionPackNum)
+        {
+            sMenuEntry back = {MENUOPT_BACK, "FEDS_TB", TI_ENTER, SCR_GAME, 0, 490, 380, {MENU_ALIGN_LEFT, 0}};
+            entry = back;
+        }
+        aScreens[SCR_MISSIONPACKLIST].m_aEntries[row] = entry;
+    }
     PortMissionPackLog("scan: %d pack(s), bMissionPackGame %d, looked for %s", (int)CurrentMissionPackNum,
                        (int)CGame::bMissionPackGame, PortMissionPackPath(0, "MPACK.DAT"));
 #endif
@@ -2419,6 +2432,14 @@ void CMenuManager::UserInput()
 
 #if defined(PLATFORM_LINUX)
     const bool touch = PortMenuTouchActive() != 0;
+    if (touch && CurrentScreen == SCR_MISSIONPACKLIST &&
+        MissionPack[NUM_MENU_ENTRIES - MENU_FIRST_MISSION_PACK_ENTRY - 1].id > 0 &&
+        MousePosX >= StretchX(466.0f) && MousePosY >= StretchY(380.0f) &&
+        MousePosY <= StretchY(380.0f + MENU_OPTION_HOVER_HEIGHT) && CPad::GetPad(0)->GetLeftMouseButtonJustUp())
+    {
+        SwitchToNewScreen(SCREEN_GO_BACK);
+        return;
+    }
     if (touch && !(PortMenuTouchDragging() && MouseInBounds >= BRIGHTNESS_UP_MENU_ITEM &&
                    MouseInBounds <= MS_SPD_DN_MENU_ITEM))
         MouseInBounds = NO_SELECTION;

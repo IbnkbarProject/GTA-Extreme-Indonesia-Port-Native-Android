@@ -1,3 +1,4 @@
+#include "pool_controls.h"
 // win/osw.cpp for Linux: the game's platform layer (skeleton/platform.h's ps* functions, osw.h's and win.h's), its
 // entry point and its main loop, on the port's window layer (platform.h: SDL2, or headless).
 //
@@ -16,6 +17,9 @@
 #include "limits.h"
 #include "mem_policy.h"
 #include "menu_touch.h"
+#include "sha256.h"           // v1.1.0 (56) P11B: timecyc.dat told apart
+#include "graphics_parity.h"  // v1.1.0 (56) P11B: [graphics-parity], the launcher's KECERAHAN
+#include "display_tuning.h"
 #include "modloader.h"
 #include "mpack_port.h"
 #include "port_log.h"
@@ -39,6 +43,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>  // v1.1.0 (56) P11B: strcasecmp
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -67,6 +72,7 @@
 #include "Core/Pad.h"
 #include "Core/Main.h"
 #include "Core/player.h"
+#include "Core/World.h"  // v1.0.4 (v54): CWorld::Players' state (Toggle Scope Sniper's bit)
 #include "FrontEnd/Frontend.h"
 #include "FrontEnd/Radar.h"
 #include "Core/dma.h"
@@ -85,6 +91,12 @@
 #include "Objects/CutsceneObject.h"
 #include "Vehicles/Heli.h"
 #include "play_policy.h"
+#include "render_lifecycle.h"
+#include "plugin_runtime.h"  // v1.1.0 (55) P08: the session's stage and crash marker
+#include "session_stage.h"
+#include "perf_monitor.h"
+#include "adapter_services.h"  // v1.1.0 (56) P10: PortAdapterFrame (native ASI adapters)
+#include "plugin_api.h"  // v1.1.0 (55) P11: the native plugin API's frame (callbacks, HUD lines)  // v1.1.0 (55) P09: the Performance Monitor
 #include "cleo_audio.h"
 #include "cleo_path.h"
 #include "Control/cheat.h"
@@ -211,6 +223,17 @@ void CGamma::setGamma(float fGamma, bool bApply)
             }
 
             device->SetGammaRamp(0, D3DSGR_CALIBRATE, &gammaTable);
+            // v1.1.0 (56) P11B: a [graphics-parity] line when the brightness changes (not when it's set again)
+            static int lastNoted = -1;
+            static int notes;
+            int brightness = FrontEndMenuManager.m_field3c;
+            if (brightness != lastNoted && notes < 64) {
+                lastNoted = brightness;
+                notes++;
+                fprintf(stderr, "[graphics-parity] brightness %d: gamma ramp exponent %.3f, entry 128 -> %u of 255%s\n",
+                        brightness, exponent, (unsigned)((gammaTable.red[128] * 255u + 32767u) / 65535u),
+                        brightness == graphics_parity::kBrightnessDefault ? " (PC's default)" : "");
+            }
         }
     }
 }
@@ -462,6 +485,7 @@ RwBool psInitialize()
     InitialiseLanguage();
 
     gGameState = GS_START_UP;
+    PortSessionStage(session_stage::NATIVE_INIT);  // v1.1.0 (55) P08: the crash marker is ready from here
 
     FrontEndMenuManager.LoadSettings();
     TheText.Unload(false);
@@ -1809,9 +1833,10 @@ static bool s_menuTouchReady;
 static volatile int s_menuTouchButton;
 // Phase 7G: touch or mouse, kept apart from the queue (menu_touch.h's Source)
 #if defined(__ANDROID__)
-// a phone's pointer is a finger until a mouse moves
+static const bool kAndroidPointer = true;
 static volatile int s_menuTouchSource = menutouch::SOURCE_TOUCH;
 #else
+static const bool kAndroidPointer = false;
 static volatile int s_menuTouchSource = menutouch::SOURCE_NONE;
 #endif
 
@@ -1825,16 +1850,16 @@ extern "C" void PortMenuPointer(int action, float x, float y)
     menutouch::Push(s_menuTouch, action, x, y);
     pthread_mutex_unlock(&s_menuTouchLock);
     __atomic_store_n(&s_menuTouchSource,
-                     menutouch::NextSource(__atomic_load_n(&s_menuTouchSource, __ATOMIC_RELAXED), true, false),
+                     menutouch::MenuSource(__atomic_load_n(&s_menuTouchSource, __ATOMIC_RELAXED), true, false, kAndroidPointer),
                      __ATOMIC_RELAXED);
 }
 
 // a physical mouse moved (window_sdl2.cpp: SDL motion from a real mouse, or GameActivity's captured pointer): the
-// menus draw the PC arrow again
+// desktop menus draw the PC arrow again. Android uses one hardware pointer.
 extern "C" void PortMenuMouseMoved(void)
 {
     __atomic_store_n(&s_menuTouchSource,
-                     menutouch::NextSource(__atomic_load_n(&s_menuTouchSource, __ATOMIC_RELAXED), false, true),
+                     menutouch::MenuSource(__atomic_load_n(&s_menuTouchSource, __ATOMIC_RELAXED), false, true, kAndroidPointer),
                      __ATOMIC_RELAXED);
 }
 
@@ -1929,6 +1954,8 @@ extern "C" int PortTakeMapGesture(float *dx, float *dy, float *zoom, float *cx, 
 // script menu suppresses CUTSCENE (SKIP) during widescreen.
 extern bool8 CHud__HelpMessagePermanence;
 
+void PortDyomRecoveryDescribe(char *out, int size);  // v1.1.0 (55) P01a: dyom_recovery.cpp
+
 static bool PortDyomEditorShown(void)
 {
     bool helpActive = PortDyomHelpActive(CHud::m_HelpMessageState, CHud::ZONE_ON, CHud__HelpMessagePermanence != 0,
@@ -2009,6 +2036,65 @@ extern "C" bool PortMiniGameInProgress(void)
 
 // v1.0.1: one of the button minigames that set 09BD is running (play_policy.h's PortPsMinigameScriptName: not the
 // shops, whose own menus have the D-pad bar, nor the cranes, which need both sticks)
+#if defined(__ANDROID__)
+extern "C" int PortTakeGameOption(int item);
+static void ApplyPlayerSkin(int id)
+{
+    CPlayerPed *ped = FindPlayerPed();
+    if (!ped || !ped->IsAlive() || FindPlayerVehicle(0) || !ped->GetRwObject() || CStreaming::IsStreamingDisabled()
+        || (id != 0 && id < 7) || id > 311 || id == ped->m_nModelIndex)
+        return;
+    CBaseModelInfo *info = CModelInfo::GetModelInfo(id);
+    if (!info || info->GetModelType() != MI_TYPE_PED) return;
+    // Mirrors the guarded SET_PLAYER_MODEL path. Never tear down the old clump before validation.
+    if (!info->GetRwObject()) {
+        CStreaming::RequestModel(id, STRFLAG_FORCE_LOAD);
+        CStreaming::LoadAllRequestedModels(false);
+    }
+    if (!info->GetRwObject()) {
+        fprintf(stderr,"[skin] native picker: no clump for %d\n", id);
+        return;
+    }
+    const auto group = ped->m_motionAnimGroup;
+    ped->DeleteRwObject();
+    ped->m_nModelIndex = -1;
+    ped->SetModelIndex(id);
+    ped->m_motionAnimGroup = group;
+    fprintf(stderr,"[skin] native picker: applied %d\n", id);
+}
+static void ApplyLauncherOptions()
+{
+    int width = PortTakeGameOption(0), fill = PortTakeGameOption(1);
+    if (width >= 80 && width <= 135) {
+        __atomic_store_n(&display_tuning::LiveWidth(),width,__ATOMIC_RELAXED);
+        CDraw::CalculateAspectRatio();
+    }
+    if (fill >= 0 && fill <= 100)
+        __atomic_store_n(&display_tuning::LiveFill(),fill,__ATOMIC_RELAXED);
+    int weather = PortTakeGameOption(2), minutes = PortTakeGameOption(3), skin = PortTakeGameOption(4);
+    if (gGameState != GS_PLAYING_GAME || PortCutsceneShown() || CLoadingScreen::IsActive()) return;
+    if (weather == 0) PortSvcReleaseWeather();
+    else if (weather > 0 && weather <= 20) PortSvcForceWeather(weather-1);
+    if (minutes >= 0 && minutes < 1440) PortSvcSetClock(minutes/60,minutes%60);
+    if (skin >= 0) ApplyPlayerSkin(skin);
+}
+#endif
+
+extern "C" bool PortPoolControlsActive()
+{
+    if (gGameState != GS_PLAYING_GAME || FrontEndMenuManager.m_field5c) return false;
+    // Called only on the game thread. Don't walk the list on every key poll.
+    static unsigned frame = ~0u;
+    static bool active;
+    if (frame != CTimer::m_FrameCounter) {
+        frame = CTimer::m_FrameCounter;
+        active = false;
+        for (CRunningScript *s=CTheScripts::pActiveScripts; s; s=s->pNext)
+            if (PortPoolPlayer(s->ScriptName)) { active = true; break; }
+    }
+    return active;
+}
+
 static bool PortButtonMinigameRunning(void)
 {
     for (CRunningScript *script = CTheScripts::pActiveScripts; script; script = script->pNext)
@@ -2024,6 +2110,7 @@ extern "C" int PortDpadStickTarget(void)
 {
     bool playing = gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c;
     bool beat = playing && AudioEngine.IsBeatInfoPresent();
+    if (playing && PortPoolControlsActive()) return PORT_DPAD_STICK_LEFT;
     return PortDpadStickTargetFor(CTheScripts::bMiniGameInProgress != 0, beat, playing && FindPlayerVehicle(0) != NULL);
 }
 
@@ -2086,7 +2173,8 @@ extern "C" void PortRadarTick(void)
     CVector2D radarPt((screenX - centreX) / (0.5f * width), (centreY - screenY) / (0.5f * height));
     PortHudEnd();
 
-    if (radarPt.MagnitudeSqr() > 1.0f)
+    // v1.1.0 (56) P08: the minimap's own shape (radar_shape.h): a round radar's corners take no tap, a square's do
+    if (!PortRadarOnRadar(radarPt.x, radarPt.y))
         return;  // not on the minimap
 
     CRadar::LimitRadarPoint(radarPt);
@@ -2117,39 +2205,81 @@ extern "C" int AndroidPausedAck;
 extern "C" int skipFrame;
 // the render queue (glue/rwmbr_os.cpp): wakes its thread from its wait
 void PortRenderQueueWake();
+// v1.0.4 (v54): the render queue thread's lifecycle (rq/RenderQueue.cpp, render_lifecycle.h)
+extern "C" int PortRenderLifecycleState(void);
+extern "C" int PortRenderQueueThreadAlive(void);
+extern "C" unsigned PortRenderQueueRequestPauseGen(void);
+extern "C" unsigned PortRenderQueuePauseAckGen(void);
+extern "C" unsigned PortRenderQueueNextSurfaceGen(void);
+extern "C" unsigned PortRenderQueueSurfaceGen(void);
 
 extern "C" void PortAndroidActivityPaused(int paused)
 {
     PortCleoHold(PORT_CLEO_PAUSE_APP, paused);
+    PortSessionBackground(paused);  // v1.1.0 (55) P08: a kill from here on is Android's
+    static int pauseTelemetryLines;
     if (paused)
     {
         // a backgrounded app is a real pause: a chat focus lock is over
         windowFocusIgnored = FALSE;
+        const unsigned long long startNs = PortNanoseconds();
+        const unsigned targetGen = PortRenderQueueRequestPauseGen();
         __atomic_store_n(&IsAndroidPaused, 1, __ATOMIC_SEQ_CST);
         PortRenderQueueWake();
-        // wait (bounded) for the render queue's thread to release the context: Android
-        // destroys the surface on the UI thread once this returns
-        for (int i = 0; i < 100; i++)
+
+        // EOL 73 P04: do not stall UI thread if render thread hasn't started yet or already exited/failed.
+        bool acked = false;
+        if (!PortRenderQueueThreadAlive() || PortRenderLifecycleState() == PORT_RQ_FAILED)
         {
-            if (__atomic_load_n(&AndroidPausedAck, __ATOMIC_SEQ_CST))
-                break;
-            usleep(5000);
+            acked = true;
         }
-        if (getenv("GTASA_PORT_TRACE"))
-            fprintf(stderr, "android: paused, context %s\n",
-                    __atomic_load_n(&AndroidPausedAck, __ATOMIC_SEQ_CST) ? "released" : "still bound");
+        else
+        {
+            // Bounded wait (up to 500 ms, 2 ms poll granularity) for the matching pause generation ack.
+            for (int i = 0; i < 250; i++)
+            {
+                if (!PortRenderQueueThreadAlive() || PortRenderLifecycleState() == PORT_RQ_FAILED ||
+                    (int)(PortRenderQueuePauseAckGen() - targetGen) >= 0)
+                {
+                    acked = true;
+                    break;
+                }
+                usleep(2000);
+            }
+        }
+        const unsigned ackMs = (unsigned)((PortNanoseconds() - startNs) / 1000000ull);
+        if (!acked)
+        {
+            static int ackTimeouts;
+            if (ackTimeouts++ < 8)
+                PortLogf("[rq-life] ", "pause timeout gen=%u surfaceGen=%u wait=%ums state=%s alive=%d",
+                         targetGen, PortRenderQueueSurfaceGen(), ackMs,
+                         PortRqStateName(PortRenderLifecycleState()), PortRenderQueueThreadAlive());
+        }
+        else if (pauseTelemetryLines < 16)
+        {
+            pauseTelemetryLines++;
+            PortLogf("[rq-life] ", "paused gen=%u surfaceGen=%u ack=%ums state=%s alive=%d",
+                     targetGen, PortRenderQueueSurfaceGen(), ackMs,
+                     PortRqStateName(PortRenderLifecycleState()), PortRenderQueueThreadAlive());
+        }
     }
     else
     {
         // the game itself is foreground again even if the window's focus event is late:
         // the loop draws only while ForegroundApp is set
+        const unsigned surfaceGen = PortRenderQueueNextSurfaceGen();
         ForegroundApp = TRUE;
         __atomic_store_n(&IsAndroidPaused, 0, __ATOMIC_SEQ_CST);
         // the first frame back is not presented (the surface was just recreated)
         skipFrame = 1;
         PortRenderQueueWake();
-        if (getenv("GTASA_PORT_TRACE"))
-            fprintf(stderr, "android: resumed\n");
+        if (pauseTelemetryLines < 16)
+        {
+            pauseTelemetryLines++;
+            PortLogf("[rq-life] ", "resumed surfaceGen=%u state=%s alive=%d",
+                     surfaceGen, PortRqStateName(PortRenderLifecycleState()), PortRenderQueueThreadAlive());
+        }
     }
 }
 #endif
@@ -2167,6 +2297,15 @@ unsigned long long PortNanoseconds()
 {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec * 1000000000ull + now.tv_nsec;
+}
+
+// v1.1.0 (56) P11: a syscall (no vDSO), so its callers ask the wall clock first
+unsigned long long PortThreadNanoseconds()
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) != 0)
+        return PortNanoseconds();
     return now.tv_sec * 1000000000ull + now.tv_nsec;
 }
 
@@ -2263,6 +2402,48 @@ extern "C" unsigned int PortCleoTakeHudPastBudget(void);  // cleo.cpp
 void PortCleoPathCacheStats(unsigned long long *hits, unsigned long long *misses, bool reset);  // cleo_path.cpp
 #include "perf_tuning.h"
 
+const char *PortRendererDescription();  // rwmbr_os.cpp
+bool PortRendererFxaa();                // rwmbr_os.cpp
+
+// v1.1.0 (56) P11B: what decides the picture's brightness, once a start (docs/GRAPHICS_PARITY.md): the preset's
+// passes, the brightness and its gamma ramp (the present pass's own line follows from the renderer), and the
+// timecyc.dat the game reads (a modloader pack's first), told apart from GTA EI v7.1's by its SHA-256
+static void GraphicsParityStartLine()
+{
+    static bool done;
+    if (done)
+        return;
+    done = true;
+    const char *mod = PortModLoaderFile("data\\timecyc.dat");
+    std::string file = mod ? std::string(mod) : ResolvePath("data\\timecyc.dat");
+    char sha[65] = "";
+    bool hashed = gtaind_sha256::FileHex(file.c_str(), sha, 1ul << 20);
+    const char *which = !hashed ? "tidak terbaca"
+                        : !strcasecmp(sha, graphics_parity::kEiTimecycSha256) ? "GTA EI v7.1"
+                                                                             : "bukan milik GTA EI v7.1";
+    const char *preset = getenv("GTASA_PORT_GFX_PRESET");
+    int brightness = FrontEndMenuManager.m_field3c;
+    fprintf(stderr, "[graphics-parity] start: preset %s, post-fx %s, colour filter %s, reflections %s, FXAA %s, "
+                    "renderer %s, video mode %dx%d, gamma ramp %s, brightness %d (exponent %.3f, ambient x%.2f), "
+                    "timecycle %s%s (%s, %.12s), car specular %s, context %u\n",
+            preset && *preset ? preset : "default", PortPerfPostFx() ? "on" : "off",
+            PortPerfPostFx() ? "full" : PortPerfColorFilter() ? "copy-free" : "off (KENTANG: no timecycle grade)",
+            PortPerfReflections() ? "on" : "off", PortRendererFxaa() ? "on" : "off", PortRendererDescription(),
+            (int)RsGlobal.screenWidth, (int)RsGlobal.screenHeight, gamma.m_field0 ? "on" : "off (no device)",
+            brightness, graphics_parity::RampExponent(brightness), graphics_parity::AmbientMult(brightness),
+            mod ? "modloader " : "", file.c_str(), which, hashed ? sha : "-",
+#if defined(GTA_FIXES)
+            "separate slot, adjustable PC fill",
+#else
+            "PC (0.25 diffuse, 0.75 ambient)",
+#endif
+            PortWindowGLContextGeneration());
+    const int fill = PortPerfReflections() ? display_tuning::CarFill() : 0;
+    fprintf(stderr, "[display] widescreen=%d width=%d%% car_fill=%d%% effective=%d%% ambient=%.3f diffuse=%.3f\n",
+            (int)PortWidescreenEnabled(), display_tuning::WorldWidth(), display_tuning::CarFill(), fill,
+            display_tuning::Ambient(fill), display_tuning::Diffuse(fill));
+}
+
 // Every 30 s of play, one line for the phone tests: the frame rate, what the CLEO scripts took of each frame (and
 // the three that ran the most commands), and the streamer's memory and evictions
 static void PerfLine(double seconds, uint32 frames)
@@ -2287,6 +2468,9 @@ static void PerfLine(double seconds, uint32 frames)
     CRenderer::PortTakeRenderStats(&render);
     char stuck[256];
     CStreaming::PortStuckRequests(stuck, sizeof(stuck), 2000);
+    // v1.0.4 (v54): the streamer's counters and latencies (stream_telemetry.h), taken every line so they cover it
+    static char streamLines[2048];
+    CStreaming::PortTakeStreamLines(streamLines, sizeof(streamLines));
     if (count > 0 && sum >= 1.0 && gGameState == GS_PLAYING_GAME) {
         fprintf(stderr, "[perf] %.1f fps, %.1f ms a frame, CLEO %.2f ms a frame (%u ticks), streaming %d of %u MB\n",
                 count / sum, sum * 1000.0 / count, ticks ? cleoNs / 1e6 / ticks : 0.0, ticks,
@@ -2326,6 +2510,8 @@ static void PerfLine(double seconds, uint32 frames)
                 evictions.priorityFairFrames, (int)render.peakEntities, (int)render.peakLods, (int)render.peakLodList,
                 MAX_VISIBLE_ENTITY_PTRS, MAX_VISIBLE_LOD_PTRS, PORT_LOD_LIST_SIZE, render.dropped,
                 render.occludedBuildings, stuck[0] ? stuck : "none");
+        if (streamLines[0])
+            fputs(streamLines, stderr);
     }
     sum = 0;
     count = 0;
@@ -2508,6 +2694,10 @@ static void ReadMemInfo(long *totalMb, long *availMb)
 
 extern "C" unsigned int PortRenderQueueShrink(void);
 int PortCleoThreadCount();
+// v1.0.4 (v54): the trims so far, for script.cpp's CREATE_CAR diagnosis
+static unsigned gPortTrimGeneration;
+static void PortNoteTrimGeneration(unsigned generation) { gPortTrimGeneration = generation; }
+unsigned PortTrimGeneration() { return gPortTrimGeneration; }
 static void MemoryTick()
 {
     static unsigned long long next, nextWatch;
@@ -2542,7 +2732,12 @@ static void MemoryTick()
         int level = flags & (1u << 15) ? 15 : flags & (1u << 10) ? 10 : flags & (1u << 20) ? 20 : 5;
         int before = CStreaming::PortMemoryUsed();
         unsigned capBefore = CStreaming::ms_memoryAvailable;
-        CStreaming::RemoveAllUnusedModels();
+        // v1.0.4 (v54): a mission's models stay (streaming.cpp's PortTrimUnusedModels; RemoveAllUnusedModels took
+        // them from 1000 on, flags and all)
+        int trimmedModels = CStreaming::PortTrimUnusedModels();
+        static unsigned trimGeneration;
+        trimGeneration++;
+        PortNoteTrimGeneration(trimGeneration);
         unsigned shrunk = 0;
         if (level == 10 || level == 15) {
             // v1.0.2 (v49): the target from what is in use, not from the cap: at 180 of 320 MB the old target (240 MB)
@@ -2557,9 +2752,9 @@ static void MemoryTick()
         int reaped = PortCleoAudioReapEnded(true);
         PortCleoPathCacheInvalidate();
         fprintf(stderr, "[mem] trim level=%d: streaming %u -> %u MB (cap %u -> %u MB), render queue -%u MB, cleo-audio "
-                "reaped %d, rss %d MB\n",
+                "reaped %d, rss %d MB, models removed %d (trim %u)\n",
                 level, before >> 20, CStreaming::PortMemoryUsed() >> 20, capBefore >> 20,
-                CStreaming::ms_memoryAvailable >> 20, shrunk >> 20, reaped, ResidentMb());
+                CStreaming::ms_memoryAvailable >> 20, shrunk >> 20, reaped, ResidentMb(), trimmedModels, trimGeneration);
     }
     if (now < next) return;
     next = now + 120000000000ULL;
@@ -2601,6 +2796,89 @@ static void LodWatchTick()
         fprintf(stderr, "%s", text);
 }
 
+// v1.1.0 (55) P09: the Performance Monitor (perf_monitor.h): configured once from launcher.conf (perf_monitor=,
+// perf_interval=), or live from the in-game settings (PortPerfMonitorConfigure). OFF: the frame loop's one check.
+extern "C" void PortCleoMonitorTotals(unsigned long long *cleo, unsigned long long *lua);  // cleo.cpp
+static perf_monitor::Monitor &PerfMonitor()
+{
+    static perf_monitor::Monitor monitor;
+    static bool configured;
+    if (!configured) {
+        configured = true;
+        monitor.Configure(perf_monitor::ParseMode(getenv("GTASA_PORT_PERF_MONITOR")),
+                          perf_monitor::ParseInterval(getenv("GTASA_PORT_PERF_INTERVAL")));
+    }
+    return monitor;
+}
+
+#include "animation_timing.h"
+static PortAnimationWindow animWindow;
+static bool measureAnimations;
+static void ConfigureAnimationTiming()
+{
+    measureAnimations = PerfMonitor().Enabled();
+    unsigned long long cleo = 0, lua = 0;
+    if (measureAnimations)
+        PortCleoMonitorTotals(&cleo, &lua);
+    animWindow.Reset(cleo);
+}
+unsigned long long PortAnimationStart()
+{
+    return measureAnimations ? PortNanoseconds() : 0;
+}
+void PortAnimationEnd(unsigned long long start)
+{
+    animWindow.Record(start, PortNanoseconds());
+}
+
+static int pendingMonitorMode = -1, pendingMonitorInterval = 1000;
+
+extern "C" void PortPerfMonitorConfigure(int mode, int intervalMs)
+{
+    __atomic_store_n(&pendingMonitorInterval, intervalMs, __ATOMIC_RELAXED);
+    __atomic_store_n(&pendingMonitorMode, mode, __ATOMIC_RELEASE);
+}
+
+extern "C" int PortPerfMonitorRead(float *out, int n)
+{
+    return PerfMonitor().Read(out, n) ? 1 : 0;
+}
+
+// once a frame, game thread: a live change first, then the frame (nothing more while OFF)
+static void PerfMonitorTick()
+{
+    int mode = __atomic_exchange_n(&pendingMonitorMode, -1, __ATOMIC_ACQUIRE);
+    if (mode >= 0)
+        PerfMonitor().Configure(mode, (unsigned)__atomic_load_n(&pendingMonitorInterval, __ATOMIC_RELAXED));
+    if (mode >= 0 || measureAnimations != PerfMonitor().Enabled())
+        ConfigureAnimationTiming();
+    if (PerfMonitor().Enabled() && PerfMonitor().Frame(PortNanoseconds())) {
+        perf_monitor::Engine e;
+        e.rssMb = (float)ResidentMb();
+        e.streamMb = (float)(CStreaming::PortMemoryUsed() >> 20);
+        e.streamCapMb = (float)(CStreaming::ms_memoryAvailable >> 20);
+        e.streamPending = (float)CStreaming::PortRequestsPending();
+        if (gGameState == GS_PLAYING_GAME) {
+            e.peds = (float)CPools::GetPedPool().GetNoOfUsedSpaces();
+            e.pedsMax = (float)CPools::GetPedPool().GetSize();
+            e.cars = (float)CPools::GetVehiclePool().GetNoOfUsedSpaces();
+            e.carsMax = (float)CPools::GetVehiclePool().GetSize();
+            e.objects = (float)CPools::GetObjectPool().GetNoOfUsedSpaces();
+            e.objectsMax = (float)CPools::GetObjectPool().GetSize();
+        }
+        e.trims = (float)PortTrimGeneration();
+        PortCleoMonitorTotals(&e.cleoNs, &e.luaNs);
+        if (animWindow.samples && gGameState == GS_PLAYING_GAME) {
+            fprintf(stderr, "[anim-perf] passes=%u peds=%d anim_avg_ms=%.3f anim_max_ms=%.3f "
+                            "pass_gap_max_ms=%.3f cleo_total_ms=%.3f\n",
+                    animWindow.samples, (int)e.peds, animWindow.total / 1e6 / animWindow.samples,
+                    animWindow.peak / 1e6, animWindow.gap / 1e6, (e.cleoNs - animWindow.cleoBase) / 1e6);
+        }
+        animWindow.Reset(e.cleoNs);
+        PerfMonitor().Publish(PortNanoseconds(), e);
+    }
+}
+
 static void SampleFrameRate()
 {
     static uint64 start;
@@ -2619,6 +2897,11 @@ static void SampleFrameRate()
     if (FrameCountSane(frames, counter, real)) {
         __atomic_store_n(&frameRate, (int)((counter - frames) / real + 0.5), __ATOMIC_RELAXED);
         PerfLine(real, counter - frames);
+        // v1.1.0 (55) P02: the experimental adaptive quality (off unless the launcher turns it on) counts only plain
+        // play: no cutscene, menu, DYOM or other state
+        bool suppressed = gGameState != GS_PLAYING_GAME || CCutsceneMgr::IsCutsceneProcessing() ||
+                          PortCutsceneShown() || CMenuSystem::NumMenusInUse() > 0 || CGame::bMissionPackGame != 0;
+        PortPerfAdaptiveSample(real * 1000.0, counter - frames, suppressed);
     }
     start = now.QuadPart;
     frames = counter;
@@ -2712,6 +2995,8 @@ static void CrashHandler(int signal, siginfo_t *info, void *context)
         _exit(128 + signal);
     }
     crashThread = pthread_self();
+    // v1.1.0 (55) P08: the launcher's proof of this crash, first, in case the walk below faults
+    PortSessionCrashMarker(signal);
 
 #if defined(__aarch64__)
     if (context)
@@ -2761,6 +3046,129 @@ extern "C" void __stack_chk_fail(void)
     if (write(2, text, length) < 0) {
     }
     _exit(134);
+}
+#endif
+
+#if defined(__ANDROID__)
+// v1.1.0 (56) P06: the frame's capabilities beside osw_linux.cpp's legacy word (native_state.h: the rules and their
+// sources). Read from the engine once a frame, published with the legacy word under one sequence number
+#include "native_state.h"
+#include "Core/Stats.h"
+#include "Peds/PedGroup.h"
+#include "Animation/RpAnimBlend.h"
+#include "Task/TaskPlayer.h"
+extern "C" int PortNativeStatePublish(unsigned legacy, unsigned caps, int category, int model);  // native_input.cpp
+
+static bool PortPlayerAnimPlaying(CPed *pPed, const char *const *names, int count)
+{
+    RpClump *clump = (RpClump *)pPed->m_pRwObject;
+    if (!clump)
+        return false;
+    for (int i = 0; i < count; i++)
+        if (RpAnimBlendClumpGetAssociation(clump, names[i]))
+            return true;
+    return false;
+}
+
+static unsigned PortFrameCaps(CPed *pPlayer, CVehicle *pVehicle, bool playing, int *category, int *model)
+{
+    using namespace native_state;
+    *category = CAT_NONE;
+    *model = -1;
+    if (!pPlayer)
+        return 0;
+    PedFacts ped;
+    ped.controlsDisabled = CPad::GetPad(0)->DisablePlayerControls != 0;
+    ped.playing = playing && CWorld::Players[0].PlayerState == CPlayerInfo::PLAYERSTATE_PLAYING;
+    unsigned caps = 0;
+    if (ped.playing && pVehicle)
+    {
+        VehicleFacts v;
+        v.model = pVehicle->GetModelIndex();
+        v.engineType = pVehicle->GetVehicleType();
+        v.driver = pVehicle->pDriver == pPlayer;
+        v.passenger = !v.driver;
+        v.hydraulics = (pVehicle->hFlagsLocal & HF_HYDRAULICS_INSTALLED) != 0;
+        v.nos = (pVehicle->hFlagsLocal & HF_NOS_INSTALLED) != 0 && pVehicle->m_nNitroBoosts > 0;
+        caps |= VehicleCaps(v);
+        *category = CategoryOf(v.engineType);
+        *model = v.model;
+    }
+    if (ped.playing && !pVehicle)
+    {
+        CPedIntelligence *brain = pPlayer->GetPedIntelligence();
+        ped.onFoot = true;
+        ped.jetpack = brain->GetTaskJetPack() != NULL;
+        ped.standing = pPlayer->GetIsStanding();
+        ped.slowerThanWalk = pPlayer->GetMoveState() < PEDMOVE_WALK;
+        ped.haveParachute = pPlayer->DoWeHaveWeaponAvailable(WEAPONTYPE_PARACHUTE);
+        CTaskSimpleSwim *swim = brain->GetTaskSwim();
+        ped.swimming = swim != NULL;
+        ped.swimState = swim ? swim->m_nSwimState : -1;
+        int weapon = pPlayer->GetWeapon()->GetWeaponType();
+        CWeaponInfo *info = CWeaponInfo::GetWeaponInfo((eWeaponType)weapon, WEAPONSKILL_STD);
+        ped.meleeWeapon = info && info->GetWeaponFireType() == FIRETYPE_MELEE;
+        ped.lockOn = pPlayer->GetWeaponLockOnTarget() != NULL;
+        int group = pPlayer->GetPlayerData() ? pPlayer->GetPlayerData()->m_PlayerGroup : -1;
+        ped.groupDisabled = true;
+        if (group >= 0 && group < CPedGroups::MAX_NUM_GROUPS && !pPlayer->GetPlayerData()->m_GroupStuffDisabled) {
+            ped.groupDisabled = false;
+            CPedGroupMembership *members = CPedGroups::ms_groups[group].GetGroupMembership();
+            ped.groupMembers = members->CountMembersExcludingLeader();
+            CEntity *ent = pPlayer->GetWeaponLockOnTarget();
+            if (!ent && CCamera::m_bUseMouse3rdPerson && CPad::GetPad(0)->GetTarget())
+                ent = ((CPlayerPed *)pPlayer)->m_pMouseLockOnRecruitPed;
+            if (ent && ent->GetIsTypePed() && ent != pPlayer) {
+                CPed *target = (CPed *)ent;
+                ped.lockOn = true;
+                if (!target->IsPlayer() && target->IsAlive()) {
+                    ped.member = members->IsMember(target);
+                    const bool cheat = CCheat::IsRecruitCheatActive();
+                    if (!ped.member && (target->GetPedType() == PEDTYPE_GANG2 || cheat)) {
+                        const float cities = CStats::GetStatValue(CITIES_PASSED);
+                        ped.recruitable = !target->m_nPedFlags.bDruggedUp &&
+                            !target->GetPedIntelligence()->GetTaskManager().FindActiveTaskByType(
+                                CTaskTypes::TASK_COMPLEX_KILL_PED_ON_FOOT) &&
+                            ped.groupMembers < CPedGroupMembership::LEADER &&
+                            (cheat || (cities != 1.0f && cities != 2.0f &&
+                             ped.groupMembers < CStats::FindMaxNumberOfGroupMembers() &&
+                             ped.groupMembers < pPlayer->GetPlayerData()->m_nScriptLimitToGangSize));
+                        if (!ped.recruitable) ped.groupDisabled = true;
+                    }
+                }
+            }
+        }
+        if (CHud::m_HelpMessageState != CHud::ZONE_OFF)
+            ped.interact = EnterHelp(CHud::m_HelpMessageToPrint, sizeof(CHud::m_HelpMessageToPrint)) ||
+                           EnterHelp(CHud::m_HelpMessage, sizeof(CHud::m_HelpMessage));
+        for (CRunningScript *script = CTheScripts::pActiveScripts; script; script = script->pNext) {
+            if (CTheScripts::bMiniGameInProgress && CraneScript(script->ScriptName)) {
+                ped.crane = true;
+                break;
+            }
+            if (!ped.interact && GymScript(script->ScriptName)) ped.interact = true;
+        }
+        Int16 camMode = TheCamera.Cams[TheCamera.ActiveCam].Mode;
+        ped.sniperCam = camMode == CCam::MODE_SNIPER || camMode == CCam::MODE_SNIPER_RUNABOUT;
+        ped.cameraWeapon = weapon == WEAPONTYPE_CAMERA;
+        ped.cameraCam = camMode == CCam::MODE_CAMERA;
+        // the parachute scripts' animations (parachute.scm / player_parachute.scm), only in the air or with one
+        if (ped.haveParachute || !ped.standing)
+        {
+            static const char *const skydive[] = {"FALL_SKYDIVE", "FALL_SKYDIVE_L", "FALL_SKYDIVE_R",
+                                                  "FALL_SKYDIVE_ACCEL"};
+            static const char *const open[] = {"PARA_OPEN"};
+            static const char *const canopy[] = {"PARA_FLOAT", "PARA_DECEL", "PARA_STEERL", "PARA_STEERR"};
+            static const char *const land[] = {"PARA_LAND", "PARA_LAND_WATER"};
+            ParachuteAnims anims;
+            anims.skydive = PortPlayerAnimPlaying(pPlayer, skydive, 4);
+            anims.open = PortPlayerAnimPlaying(pPlayer, open, 1);
+            anims.canopy = PortPlayerAnimPlaying(pPlayer, canopy, 4);
+            anims.land = PortPlayerAnimPlaying(pPlayer, land, 2);
+            ped.parachutePhase = ParachutePhaseOf(anims);
+        }
+    }
+    return caps | PedCaps(ped);
 }
 #endif
 
@@ -2938,6 +3346,15 @@ int main(int argc, char **argv)
     FrontEndMenuManager.m_PrefsUseWideScreen = PortWidescreenEnabled();
     fprintf(stderr, "[gtaind] LAYAR LEBAR (m_PrefsUseWideScreen): %s\n",
             FrontEndMenuManager.m_PrefsUseWideScreen ? "NYALA" : "MATI");
+    // v1.1.0 (56) P11B: the launcher's KECERAHAN, when it couldn't write gta_sa.set itself (none yet, or one the game
+    // wouldn't load): the menu's own brightness takes it (no second multiplier anywhere) and the file keeps it
+    int launcherBrightness;
+    if (graphics_parity::ParseBrightness(getenv("GTASA_PORT_BRIGHTNESS"), &launcherBrightness)) {
+        fprintf(stderr, "[graphics-parity] brightness from the launcher: %d (gta_sa.set had %d)\n", launcherBrightness,
+                FrontEndMenuManager.m_field3c);
+        FrontEndMenuManager.m_field3c = launcherBrightness;
+        dialogModeToSave = true;
+    }
     // the selection window's resolution, now that the controls in memory are the file's (see dialogModeToSave)
     if (dialogModeToSave) {
         dialogModeToSave = false;
@@ -2950,6 +3367,7 @@ int main(int argc, char **argv)
         bRWInitialised = TRUE;
         RsMouseSetPos(&pos);
         gamma.init();
+        GraphicsParityStartLine();
 
         while (!RsGlobal.quit && !FrontEndMenuManager.m_WantsToRestartGame) {
             MessageLoop();
@@ -2983,7 +3401,6 @@ int main(int argc, char **argv)
                     CVehicle::m_bEnableMouseSteering = false;
                     CVehicle::m_bEnableMouseFlying = false;
                 }
-                static int padState = -1;
                 int now = 0;
                 if (gGameState == GS_PLAYING_GAME && FindPlayerVehicle(0))
                     now |= 1;
@@ -3034,19 +3451,35 @@ int main(int argc, char **argv)
                             now |= 1024;
                     }
                     // Phase 7G: GTA Mobile's Enter shows only with a vehicle in reach, its phone only for a call
-                    if (pPlayer && !pVehicle) {
-                        CVector at = FindPlayerCoors();
-                        CVehiclePool &vehicles = CPools::GetVehiclePool();
-                        for (int32 i = 0; i < vehicles.GetSize(); i++) {
-                            CVehicle *v = vehicles.GetSlot(i);
-                            if (!v)
-                                continue;
-                            CVector d = v->GetPosition() - at;
-                            if (PortVehicleInReach(d.x, d.y, d.z, v->GetStatus() == STATUS_WRECKED)) {
-                                now |= 2048;
-                                break;
+                    // v1.1.0 (56) P06: the pool walk again only when the player got out or in, or every
+                    // native_state::kNearScanMs; up to v55 it walked the whole pool every frame
+                    {
+                        static bool nearEver, nearLast, nearOnFoot;
+                        static unsigned nearAt;
+                        bool onFoot = pPlayer && !pVehicle;
+                        unsigned nowMs = (unsigned)(PortNanoseconds() / 1000000ULL);
+                        if (!onFoot)
+                            nearLast = false;
+                        else if (native_state::NearScanDue(nowMs, nearAt, nearEver, onFoot != nearOnFoot)) {
+                            nearEver = true;
+                            nearAt = nowMs;
+                            nearLast = false;
+                            CVector at = FindPlayerCoors();
+                            CVehiclePool &vehicles = CPools::GetVehiclePool();
+                            for (int32 i = 0; i < vehicles.GetSize(); i++) {
+                                CVehicle *v = vehicles.GetSlot(i);
+                                if (!v)
+                                    continue;
+                                CVector d = v->GetPosition() - at;
+                                if (PortVehicleInReach(d.x, d.y, d.z, v->GetStatus() == STATUS_WRECKED)) {
+                                    nearLast = true;
+                                    break;
+                                }
                             }
                         }
+                        nearOnFoot = onFoot;
+                        if (nearLast)
+                            now |= 2048;
                     }
                     if (pPlayer) {
                         bool onCall = pPlayer->m_nPedFlags.bUsingMobilePhone ||
@@ -3062,6 +3495,43 @@ int main(int argc, char **argv)
                         now |= 8192;
                     if (PortIsDyomTyping())
                         now |= 16384;
+                    // v1.0.4 (v54): a screen a script faded to black and left so (telemetry only: no fade is forced
+                    // in, the script's own fade-in is the way back)
+                    {
+                        static unsigned long long darkSince;
+                        static bool darkSaid;
+                        unsigned long long nowNs = PortNanoseconds();
+                        if (TheCamera.GetScreenFadeStatus() == DARK_SCREEN) {
+                            if (!darkSince)
+                                darkSince = nowNs;
+                            else if (!darkSaid && nowNs - darkSince > 10000000000ULL) {
+                                darkSaid = true;
+                                // v1.1.0 (55) P01a: and the model a DYOM thread waits for, when one does
+                                char dyomWait[160];
+                                PortDyomRecoveryDescribe(dyomWait, sizeof(dyomWait));
+                                fprintf(stderr, "[render] the screen has been faded to black in play for 10 s (a "
+                                        "script's fade; render queue %s, DYOM editor %s, menus %d, pack %d%s%s)\n",
+                                        PortRqStateName(PortRenderLifecycleState()),
+                                        PortDyomEditorShown() ? "shown" : "not shown",
+                                        (int)CMenuSystem::NumMenusInUse(), (int)CGame::bMissionPackGame,
+                                        dyomWait[0] ? "; " : "", dyomWait);
+                            }
+                        } else {
+                            if (darkSaid)
+                                fprintf(stderr, "[render] the screen faded in again after %.1f s\n",
+                                        (nowNs - darkSince) / 1e9);
+                            darkSince = 0;
+                            darkSaid = false;
+                        }
+                    }
+                    // v1.0.4 (v54): Toggle Scope Sniper's eligibility and its scope (play_policy.h)
+                    if (pPlayer && !pVehicle && CWorld::Players[0].PlayerState == CPlayerInfo::PLAYERSTATE_PLAYING &&
+                        pPlayer->GetWeapon()->GetWeaponType() == WEAPONTYPE_SNIPERRIFLE) {
+                        now |= PORT_STATE_SNIPER_EQUIPPED;
+                        Int16 camMode = TheCamera.Cams[TheCamera.ActiveCam].Mode;
+                        if (camMode == CCam::MODE_SNIPER || camMode == CCam::MODE_SNIPER_RUNABOUT)
+                            now |= PORT_STATE_SNIPER_SCOPE;
+                    }
                 }
                 // v1.0.1/v1.0.2: a rhythm or button minigame (play_policy.h): the overlay's PS controller set, the D-pad
                 // on the left, the diamond on the right and the bottom middle clear for LD_BEAT's ring and arrows.
@@ -3073,11 +3543,47 @@ int main(int argc, char **argv)
                                          AudioEngine.IsBeatInfoPresent(), CTheScripts::bMiniGameInProgress != 0,
                                          CTheScripts::bMiniGameInProgress != 0 && PortButtonMinigameRunning()))
                     now |= PORT_STATE_PS_MINIGAME;
-                if (now != padState) {
-                    padState = now;
-                    SDL_AndroidSendMessage(0x8001, now);
+                // v1.1.0 (56) P06: the legacy word and the capabilities of THIS frame, published together (one
+                // sequence number, native_state.h); Java reads both from the snapshot (v56 correction 4). 0x8001 as up
+                // to v55 when the legacy word changed, 0x8006 when only the rest did
+                {
+                    bool inPlay = gGameState == GS_PLAYING_GAME && !FrontEndMenuManager.m_field5c;
+                    int category = 0, model = -1;
+                    unsigned caps = inPlay ? PortFrameCaps(FindPlayerPed(), FindPlayerVehicle(0), true, &category,
+                                                           &model)
+                                           : 0u;
+                    if ((caps & native_state::CAP_PARACHUTE_CANOPY) && !CTimer::m_UserPause &&
+                        !CTimer::m_CodePause && !PortCutsceneShown() && CReplay::Mode != REPLAY_MODE_PLAYBACK) {
+                        CPed *ped = FindPlayerPed();
+                        if (ped && !ped->GetIsStanding() && !FindPlayerVehicle(0)) {
+                            CVector dir = ped->GetForward();
+                            float len = sqrtf(dir.x*dir.x + dir.y*dir.y);
+                            if (len > .1f) {
+                                dir.x /= len;
+                                dir.y /= len;
+                                CVector &v = ped->GetMoveSpeed();
+                                float delta = native_state::GlideCorrection(caps, CPad::GetPad(0)->GetLeftStickY(),
+                                                                            v.x*dir.x + v.y*dir.y);
+                                v.x += dir.x*delta;
+                                v.y += dir.y*delta;
+                            }
+                        }
+                    }
+                    if (inPlay && PortPoolControlsActive()) {
+                        now |= PORT_STATE_PS_MINIGAME;
+                        caps |= native_state::CAP_POOL;
+                    }
+                    if ((now & 2048) && !(caps & native_state::CAP_CRANE)) caps &= ~native_state::CAP_INTERACT;
+                    int change = PortNativeStatePublish((unsigned)now, caps, category, model);
+                    if (change == 1)
+                        SDL_AndroidSendMessage(0x8001, now);
+                    else if (change == 2)
+                        SDL_AndroidSendMessage(0x8006, 0);
                 }
             }
+#endif
+#if defined(__ANDROID__)
+            ApplyLauncherOptions();
 #endif
             // v1.0.0: LAYAR LEBAR switched in the in-game PENGATURAN LAUNCHER (JNI, another thread): applied here
             {
@@ -3102,6 +3608,19 @@ int main(int argc, char **argv)
             }
             SampleFrameRate();
             LodWatchTick();
+            PerfMonitorTick();  // v1.1.0 (55) P09: one check while OFF
+            // v1.1.0 (55) P11: plugins that took the API (one check a frame when none did)
+            PortPluginApiFrame(gGameState == GS_PLAYING_GAME, CTimer::m_UserPause || CTimer::m_CodePause);
+            // v1.1.0 (56) P10: native ASI adapters (cacmods): one check a frame while off
+            PortAdapterFrame(gGameState == GS_PLAYING_GAME, CTimer::m_UserPause || CTimer::m_CodePause);
+            // EOL (65) P08: native compatibility engine for validated ASI profiles (one check a frame while off)
+            {
+                extern void PortAsiCompatFrame(bool inPlay, bool paused);
+                PortAsiCompatFrame(gGameState == GS_PLAYING_GAME, CTimer::m_UserPause || CTimer::m_CodePause);
+            }
+            // v1.1.0 (55) P08: the session's stage for the launcher (one atomic load a frame when unchanged)
+            PortSessionStage(gGameState >= GS_INIT_PLAYING_GAME ? session_stage::IN_GAME
+                             : gGameState >= GS_INIT_FRONTEND ? session_stage::MENU : session_stage::NATIVE_INIT);
             switch (gGameState) {
             case GS_START_UP:
                 CLoadingScreen::LoadSplashes(true, false);
@@ -3293,6 +3812,10 @@ int main(int argc, char **argv)
 
     if (gGameState == GS_PLAYING_GAME)
         CGame::Shutdown();
+    {
+        extern void PortAsiCompatShutdown();
+        PortAsiCompatShutdown();
+    }
     // osw.cpp shuts the audio engine down whatever the state, but it is only initialised in GS_INIT_ONCE
     // (CGame::InitialiseCoreDataAfterRW). Quitting during the start-up movies would reach Shutdown's
     // ReportFrontendAudioEvent, which reads CAEAudioEntity::m_pAudioEventVolumes while it is still NULL: a crash
@@ -3305,5 +3828,6 @@ int main(int argc, char **argv)
     RsEventHandler(rsTERMINATE, NULL);
     PortWindowShutdown();
     CMemoryMgr::Shutdown();
+    PortSessionStage(session_stage::EXIT);  // v1.1.0 (55) P08: a normal end, written before the process goes
     return 0;
 }

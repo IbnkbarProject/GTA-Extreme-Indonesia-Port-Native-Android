@@ -7,11 +7,18 @@
 // game's symbols (and the plugin's) visible to the plugins loaded after it, as
 // Windows' LoadLibrary does.
 #include "asi_loader.h"
+#include "asi_visuals.h"
+#include "modloader.h"
+#include <set>
+#include "plugin_runtime.h"  // v1.1.0 (55) P05: the launcher's policy before dlopen
+#include "plugin_api.h"        // v1.1.0 (55) P11: the optional native plugin API (pc_plugin_api.h)
+#include "plugin_api_state.h"
 
 #include <dirent.h>
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -19,6 +26,24 @@
 #include <algorithm>
 #include <string>
 #include <vector>
+
+#ifdef __ANDROID__
+extern "C" int PortIsDyomTyping(void);
+extern "C" int PortCleoIsVirtualKeyDown(int vk);
+#endif
+namespace asi_visuals {
+Settings current;
+bool LeftShoulder() {
+    static bool left=false;
+#ifdef __ANDROID__
+    if (!PortIsDyomTyping()) {
+        if (PortCleoIsVirtualKeyDown('Z')) left=true;
+        if (PortCleoIsVirtualKeyDown('X')) left=false;
+    }
+#endif
+    return left;
+}
+}
 
 namespace
 {
@@ -172,33 +197,106 @@ const char *PluginError(const std::string &path)
     return PortPluginError(header, size, sizeof(void *) == 8, arm);
 }
 
-bool LoadPlugin(const std::string &path, bool verbose)
+// v1.1.0 (55) P11: what a dlopen'ed plugin exports decides what is called (plugin_api_state.h PlanAsiLoad):
+// InitializeASI exactly as before; the API path (GtaIndPluginGetApiVersion + GtaIndPluginInit) when its major
+// version is this game's. A plugin with neither is noted "failed", as v1.0.x did.
+bool StartPlugin(void *handle, const std::string &path, bool verbose)
 {
-    if (const char *why = PluginError(path)) {
-        fprintf(stderr, "asi: %s skipped: %s\n", path.c_str(), why);
-        return false;
-    }
-    void *handle = dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL);
-    if (!handle) {
-        fprintf(stderr, "asi: %s: %s\n", path.c_str(), dlerror());
-        return false;
-    }
-
     typedef void (*InitializeFunction)(void);
     InitializeFunction initialize = (InitializeFunction)dlsym(handle, "InitializeASI");
-    if (!initialize) {
-        fprintf(stderr, "asi: %s: no InitializeASI export, skipped\n", path.c_str());
+    GtaIndPluginGetApiVersionFunction getVersion =
+        (GtaIndPluginGetApiVersionFunction)dlsym(handle, "GtaIndPluginGetApiVersion");
+    GtaIndPluginInitFunction apiInit = (GtaIndPluginInitFunction)dlsym(handle, "GtaIndPluginInit");
+    plugin_api::AsiExports e;
+    e.initializeAsi = initialize != NULL;
+    e.getApiVersion = getVersion != NULL;
+    e.apiInit = apiInit != NULL;
+    e.apiVersion = getVersion ? getVersion() : 0;
+    plugin_api::AsiPlan plan = plugin_api::PlanAsiLoad(e);
+    if (plan.failed) {
+        fprintf(stderr, "asi: %s: %s, skipped\n", path.c_str(), plan.reason);
+        PortRuntimeNote("asi", path, "failed", plan.reason);
         return false;
     }
-
-    if (verbose)
-        fprintf(stderr, "asi: %s: InitializeASI\n", path.c_str());
-    initialize();
-    fprintf(stderr, "asi: %s loaded (native ELF%u)\n", path.c_str(), (unsigned)sizeof(void *) * 8);
+    std::string how = plan.callInitialize ? "InitializeASI" : "";
+    if (plan.callApi) {
+        int index = -1;
+        const GtaIndPluginApi *api = PortPluginApiRegister(path, &index);
+        int refused = api ? apiInit(api) : -1;
+        if (refused) {
+            PortPluginApiUnregister(index);
+            fprintf(stderr, "asi: %s: %s\n", path.c_str(), api ? "GtaIndPluginInit refused" : "plugin API tables full");
+            if (!plan.callInitialize) {
+                PortRuntimeNote("asi", path, "failed", api ? "GtaIndPluginInit refused" : "plugin API tables full");
+                return false;
+            }
+        } else {
+            char v[32];
+            snprintf(v, sizeof(v), "api %u.%u", e.apiVersion >> 16, e.apiVersion & 0xFFFF);
+            how = how.empty() ? std::string(v) : how + ", " + v;
+        }
+    } else if (*plan.reason) {
+        fprintf(stderr, "asi: %s: %s (InitializeASI only)\n", path.c_str(), plan.reason);
+    }
+    if (plan.callInitialize) {
+        if (verbose)
+            fprintf(stderr, "asi: %s: InitializeASI\n", path.c_str());
+        initialize();
+    }
+    fprintf(stderr, "asi: %s loaded (native ELF%u, %s)\n", path.c_str(), (unsigned)sizeof(void *) * 8, how.c_str());
+    PortRuntimeNote("asi", path, "loaded", how);
     return true;
 }
 
+// v1.1.0 (55) P11: the APK's own proof-of-concept plugin (libgtaind_poc.so, the API path only). EXPERIMENTAL: off
+// unless the launcher's switch set GTASA_PORT_ASI_POC=1, never in Safe Mode; it is the APK's file, not the player's,
+// so no approval applies (the switch is the player's choice).
+void LoadBuiltInPoc(bool verbose)
+{
+    const char *on = getenv("GTASA_PORT_ASI_POC");
+    if (!on || strcmp(on, "1") != 0)
+        return;
+    const char *safe = getenv("GTASA_PORT_SAFE_MODE");
+    if (safe && !strcmp(safe, "1")) {
+        PortRuntimeNote("asi", "libgtaind_poc.so", "skipped", "safe_mode");
+        return;
+    }
+    void *handle = dlopen("libgtaind_poc.so", RTLD_NOW | RTLD_LOCAL);
+    if (!handle) {
+        const char *why = dlerror();
+        PortRuntimeNote("asi", "libgtaind_poc.so", "failed", why ? why : "dlopen failed");
+        return;
+    }
+    StartPlugin(handle, "plugins/gtaind_poc.so", verbose);
+}
+
+bool LoadPlugin(const std::string &path, bool verbose)
+{
+    // reading the header runs nothing: a Windows PE or another ABI is "unsupported", whatever the policy says
+    if (const char *why = PluginError(path)) {
+        fprintf(stderr, "asi: %s skipped: %s\n", path.c_str(), why);
+        PortRuntimeNote("asi", path, "unsupported", why);
+        return false;
+    }
+    // v1.1.0 (55) P05: disabled, unapproved, changed or Safe Mode: never dlopen'ed (plugin_policy.h)
+    if (!PortPluginAllowed("asi", path))
+        return false;
+    void *handle = dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL);
+    if (!handle) {
+        const char *why = dlerror();
+        fprintf(stderr, "asi: %s: %s\n", path.c_str(), why);
+        PortRuntimeNote("asi", path, "failed", why ? why : "dlopen failed");
+        return false;
+    }
+
+    return StartPlugin(handle, path, verbose);
+}
+
 } // namespace
+
+#ifdef __ANDROID__
+extern "C" void PortAsiCompatInit(const char *, bool, bool);
+#endif
 
 void PortAsiLoaderInitialise()
 {
@@ -210,11 +308,36 @@ void PortAsiLoaderInitialise()
     for (size_t i = 0; i < sizeof(pluginFolders) / sizeof(pluginFolders[0]); i++)
         ReadGlobalIni(std::string(pluginFolders[i]) + "/global.ini", settings);
 
+    LoadBuiltInPoc(settings.debug);  // v1.1.0 (55) P11: off unless the launcher's switch is on
+
     if (!settings.load) {
         fprintf(stderr, "asi: plugin loading is off (global.ini LoadPlugins=0)\n");
+#ifdef __ANDROID__
+        PortAsiCompatInit(NULL, true, false);
+#endif
+        PortRuntimeFlush("asi");
         return;
     }
 
+    const char *bullet = getenv("GTASA_PORT_ASI_BULLET_TIME");
+    const char *safeMode = getenv("GTASA_PORT_SAFE_MODE");
+    const char *profile = getenv("GTASA_PORT_ASI_VISUALS");
+    if (asi_visuals::Parse(profile, safeMode && !strcmp(safeMode,"1"), asi_visuals::current))
+        fprintf(stderr,"[asi-compat] native visual profile: radar bars=%d shoulder aim=%d (no Windows DLL calls)\n",
+                asi_visuals::current.hud,asi_visuals::current.aim);
+    else if (profile && *profile)
+        fprintf(stderr,"[asi-compat] profile skipped (invalid data or safe mode)\n");
+#ifdef __ANDROID__
+    PortAsiCompatInit(getenv("GTASA_PORT_ASI_PROFILES"), safeMode && !strcmp(safeMode, "1"), settings.load);
+#endif
+    if (bullet && !strcmp(bullet, "1") && !(safeMode && !strcmp(safeMode, "1"))) {
+        void *module = dlopen("libgtaind_bullet_time.so", RTLD_NOW | RTLD_LOCAL);
+        if (module) StartPlugin(module, "plugins/gtaind_bullet_time.so", settings.debug);
+        else {
+            const char *why = dlerror();
+            PortRuntimeNote("asi", "plugins/gtaind_bullet_time.so", "failed", why ? why : "dlopen failed");
+        }
+    }
     std::vector<std::string> files;
 
     // LoadExtraPlugins: loaded first, as there
@@ -239,15 +362,30 @@ void PortAsiLoaderInitialise()
         CollectFolder(pluginFolders[i], settings.recursive, files);
     }
 
+    if (!settings.scriptsOnly) {
+        for (int i = 0; ; ++i) {
+            const char *path = PortModLoaderPlugin(i);
+            if (!path) break;
+            files.push_back(path);
+        }
+    }
     if (files.empty()) {
         if (settings.debug)
             fprintf(stderr, "asi: no plugins\n");
+        PortRuntimeFlush("asi");
         return;
     }
 
     int loaded = 0;
-    for (size_t i = 0; i < files.size(); i++)
+    // global.ini can name a plugin that discovery also found. Initialise once.
+    std::set<std::pair<dev_t, ino_t> > seen;
+    for (size_t i = 0; i < files.size(); i++) {
+        struct stat st;
+        if (stat(files[i].c_str(), &st)==0 && st.st_ino &&
+            !seen.insert(std::make_pair(st.st_dev,st.st_ino)).second) continue;
         if (LoadPlugin(files[i], settings.debug))
             loaded++;
+    }
     fprintf(stderr, "asi: %d plugin%s loaded of %d found\n", loaded, loaded == 1 ? "" : "s", (int)files.size());
+    PortRuntimeFlush("asi");
 }

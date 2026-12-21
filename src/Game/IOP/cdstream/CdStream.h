@@ -35,3 +35,9 @@ int CdStreamGetStatus(int cid);
 int CdStreamGetLastPosn();
 int CdStreamSync(int cid);
 void CdStreamRemoveImages();
+#if defined(PLATFORM_LINUX)
+// v1.0.4 (v54): CdStreamGetStatus's answer without taking a read error from the channel (CdStreamGetStatus hands an
+// error out once and clears it). For the catch-up's "has this read ended" look: ProcessLoadingChannel still gets the
+// error from CdStreamGetStatus (cdstream_linux.cpp)
+int CdStreamPeekStatus(int cid);
+#endif

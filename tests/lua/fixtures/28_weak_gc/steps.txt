@@ -1,0 +1,8 @@
+# Regression v61 ARM64: FORTIFY on GC traversal of the base library's __mode.
+reset
+frames 6
+expect_log weak tables OK
+expect_note weak.lua finished
+reset
+frames 6
+expect_log weak tables OK

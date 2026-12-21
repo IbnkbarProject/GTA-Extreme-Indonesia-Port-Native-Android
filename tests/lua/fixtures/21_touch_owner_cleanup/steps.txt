@@ -1,0 +1,9 @@
+# REG-176: a failed script's buttons leave the overlay; another script's stay
+reset
+frames 2
+press X1
+expect_buttons 2
+frames 6
+expect_buttons 1
+expect_held 0
+expect_note x1.lua failed x1 dies

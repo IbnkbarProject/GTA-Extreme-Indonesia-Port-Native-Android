@@ -1,0 +1,5 @@
+# REG-ASI-63: nested MoonLoader protected waits, restricted OS and resource paths
+reset
+frames 12
+expect_log protected wait complete
+expect_note test.lua finished

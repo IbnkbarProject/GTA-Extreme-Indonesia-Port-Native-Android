@@ -39,9 +39,72 @@ final class FloatingShortcutOverlay {
     // the keys the game's own keyboard holds for a shortcut (ModToolbar.ENGINE_KEYS)
     private final Set<Integer> engineDown = new HashSet<Integer>();
     private final RectF rect = new RectF();
+    // Transient display coordinates only. Never write a context's temporary
+    // displacement into another context or into the saved shortcut list.
+    private final Map<FloatingShortcut,float[]> shifted = new java.util.IdentityHashMap<>();
+    private final List<float[]> hud = new ArrayList<>();
+    private boolean pendingFlow;
+
+    void reserveHud(List<TouchControlsView.Control> controls, boolean android, int context,
+                    float sx, float sy, float sr) {
+        hud.clear();
+        if (width<=0 || height<=0) return;
+        for (HudLayoutManager.Zone z:HudLayoutManager.zones(android,width,height))
+            reserve(z.left*width,z.top*height,z.right*width,z.bottom*height);
+        if (HudLayoutManager.driving(context)) {
+            HudLayoutManager.Zone z=HudLayoutManager.SPEEDOMETER;
+            reserve(z.left*width,z.top*height,z.right*width,z.bottom*height);
+        } else if (context==HudLayoutManager.PS_MINIGAME) {
+            HudLayoutManager.Zone z=HudLayoutManager.BEAT_ZONE;
+            reserve(z.left*width,z.top*height,z.right*width,z.bottom*height);
+        }
+        for (TouchControlsView.Control c:controls) reserve(c.x-c.r,c.y-c.r,c.x+c.r,c.y+c.r);
+        if (sr>0) reserve(sx-sr,sy-sr,sx+sr,sy+sr);
+        reflow();
+    }
+
+    private void reserve(float l,float t,float r,float b) {
+        float gap=unit()*.018f;
+        hud.add(new float[]{l-gap,t-gap,r+gap,b+gap});
+    }
+
+    private void occupy(List<float[]> taken) {
+        float gap=unit()*.014f;
+        taken.add(new float[]{rect.left-gap,rect.top-gap,rect.right+gap,rect.bottom+gap});
+    }
+
+    private void reflow() {
+        if (width<=0 || height<=0) return;
+        if (!touches.isEmpty()) { pendingFlow=true; return; }
+        pendingFlow=false;
+        shifted.clear();
+        if (shortcuts.isEmpty()) return;
+        List<float[]> taken=new ArrayList<>(hud);
+        List<FloatingShortcut> blocked=new ArrayList<>();
+        for (FloatingShortcut s:shortcuts) {
+            bounds(s,rect);
+            if (ShortcutPlacement.overlap(taken,rect.left,rect.top,rect.right,rect.bottom)>0)
+                blocked.add(s);
+            else occupy(taken);
+        }
+        for (FloatingShortcut s:blocked) {
+            shifted.put(s,ShortcutPlacement.rail(taken,halfW(s,MEASURE)*2,buttonH(),width,height,
+                    insets[0]*width,insets[1]*width));
+            bounds(s,rect);
+            occupy(taken);
+        }
+    }
     private final Path path = new Path();
     private int width, height;
     private float scale = 1f;
+    private String shape = "pill";
+    void style(String form, int percent, float base) {
+        shape = form;
+        setScale(base);
+        scale *= Math.max(60, Math.min(160, percent)) * 0.01f;
+        for (FloatingShortcut s : shortcuts) s.measuredForH = -1;
+        clampAll();
+    }
     private float[] insets = new float[4];
     private boolean dyomTyping;
 
@@ -88,33 +151,38 @@ final class FloatingShortcutOverlay {
     void load(List<FloatingShortcut> list) {
         releaseAll();
         shortcuts.clear();
-        for (FloatingShortcut s : list) {
-            if (shortcuts.size() >= FloatingShortcut.MAX_SHORTCUTS)
-                break;
-            shortcuts.add(s);
-        }
+        shortcuts.addAll(list);  // v1.1.0 (55): every one (no cap)
         clampAll();
+        reflow();
     }
 
     List<FloatingShortcut> shortcuts() {
         return new ArrayList<FloatingShortcut>(shortcuts);
     }
 
-    boolean full() {
-        return shortcuts.size() >= FloatingShortcut.MAX_SHORTCUTS;
-    }
-
-    /** A new shortcut, placed right of the middle (a little lower each time): false when there are 16 already. */
-    boolean add(FloatingShortcut shortcut) {
-        if (full())
-            return false;
-        int n = shortcuts.size();
-        shortcut.x = 0.60f + (n % 4) * 0.06f;
-        shortcut.y = 0.40f + (n / 4) * 0.10f;
+    /**
+     * A new shortcut at the free spot nearest right of the middle (ShortcutPlacement), the least crowded one when the
+     * screen is full. v1.1.0 (55): never refused (no cap); the buttons already there do not move.
+     */
+    void add(FloatingShortcut shortcut) {
+        if (width > 0 && height > 0) {
+            List<float[]> taken = new ArrayList<>(hud);
+            for (FloatingShortcut s : shortcuts) {
+                bounds(s, rect);
+                occupy(taken);
+            }
+            MEASURE.setTypeface(Typeface.DEFAULT_BOLD);
+            float[] c = ShortcutPlacement.rail(taken, halfW(shortcut, MEASURE) * 2f, buttonH(), width, height,
+                    insets[0] * width, insets[1] * width);
+            shortcut.x = c[0] / width;
+            shortcut.y = c[1] / height;
+            clamp(shortcut, c[0], c[1]);
+        } else {
+            shortcut.x = ShortcutPlacement.START_X;
+            shortcut.y = ShortcutPlacement.START_Y;
+        }
         shortcuts.add(shortcut);
-        clampAll();
         listener.shortcutsChanged(shortcuts());
-        return true;
     }
 
     boolean dragging() {
@@ -136,8 +204,13 @@ final class FloatingShortcutOverlay {
 
     private float halfW(FloatingShortcut s, Paint label) {
         float h = buttonH();
+        if (s.measuredForH == h)
+            return s.measuredHalfW;
         label.setTextSize(h * 0.40f);
-        return Math.max(h * 0.62f, label.measureText(s.label) * 0.5f + h * 0.36f);
+        s.measuredTextW = label.measureText(s.label);
+        s.measuredHalfW = !"pill".equals(shape) ? h*0.5f : Math.max(h * 0.62f, s.measuredTextW * 0.5f + h * 0.36f);
+        s.measuredForH = h;
+        return s.measuredHalfW;
     }
 
     private static final Paint MEASURE = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -145,7 +218,8 @@ final class FloatingShortcutOverlay {
     private void bounds(FloatingShortcut s, RectF out) {
         MEASURE.setTypeface(Typeface.DEFAULT_BOLD);
         float hw = halfW(s, MEASURE), hh = buttonH() * 0.5f;
-        float cx = s.x * width, cy = s.y * height;
+        float[] alt = shifted.get(s);
+        float cx = alt==null ? s.x*width : alt[0], cy = alt==null ? s.y*height : alt[1];
         out.set(cx - hw, cy - hh, cx + hw, cy + hh);
     }
 
@@ -171,7 +245,8 @@ final class FloatingShortcutOverlay {
             FloatingShortcut s = shortcuts.get(i);
             bounds(s, rect);
             rect.inset(-slack, -slack);
-            if (rect.contains(x, y))
+            if (rect.contains(x, y) && (!"circle".equals(shape)
+                    || Math.hypot(x-rect.centerX(), y-rect.centerY()) <= rect.height()*0.5f))
                 return s;
         }
         return null;
@@ -195,7 +270,8 @@ final class FloatingShortcutOverlay {
         for (Touch t : touches.values())
             if (t.shortcut == s)
                 return true;  // a second finger on a button already held: swallowed
-        Touch touch = new Touch(s, x, y, x - s.x * width, y - s.y * height);
+        bounds(s,rect);
+        Touch touch = new Touch(s, x, y, x - rect.centerX(), y - rect.centerY());
         touches.put(id, touch);
         if (s.type != FloatingShortcut.SEQUENCE) {
             keysDown(s.keys);
@@ -214,6 +290,7 @@ final class FloatingShortcutOverlay {
                 return false;
             // a drag, not a press: the keys go up now
             t.dragging = true;
+            shifted.remove(t.shortcut);
             if (t.keysDown) {
                 keysUp(t.shortcut.keys);
                 t.keysDown = false;
@@ -236,9 +313,11 @@ final class FloatingShortcutOverlay {
                 shortcuts.remove(t.shortcut);
                 listener.toast("Shortcut dihapus");
             }
+            reflow();
             listener.shortcutsChanged(shortcuts());
             return;
         }
+        if (pendingFlow && touches.isEmpty()) reflow();
         if (t.shortcut.type == FloatingShortcut.SEQUENCE && !Float.isNaN(x))
             typeSequence(t.shortcut.keys);
     }
@@ -252,6 +331,7 @@ final class FloatingShortcutOverlay {
             touches.remove(id);
             if (t.keysDown)
                 keysUp(t.shortcut.keys);
+            reflow();
             listener.shortcutsChanged(shortcuts());
             return;
         }
@@ -268,12 +348,17 @@ final class FloatingShortcutOverlay {
 
     // ---- the keys ------------------------------------------------------------------------------------------------
 
+    // Two pinned combinations can share a button (RMB and RMB+X).
+    private final int[] shortcutHolds = new int[256];
+
     private void keysDown(int[] keys) {
         // the tap's pulse and the finger's hold, together (ModToolbar's press)
         host.pulse(keys, ModToolbar.PULSE_FRAMES);
         boolean modifier = false;
         for (int key : keys) {
-            host.key(key, true);
+            if (shortcutHolds[key]++ != 0)
+                continue;
+            host.shortcutKey(key, true);
             if (!dyomTyping && ModToolbar.engineKey(key) && engineDown.add(key))
                 host.engineKey(key, true);
             modifier |= key == ModControls.VK_SHIFT || key == ModControls.VK_CONTROL || key == ModToolbar.VK_ALT;
@@ -286,7 +371,9 @@ final class FloatingShortcutOverlay {
 
     private void keysUp(int[] keys) {
         for (int key : keys) {
-            host.key(key, false);
+            if (shortcutHolds[key] == 0 || --shortcutHolds[key] != 0)
+                continue;
+            host.shortcutKey(key, false);
             if (engineDown.remove(key))
                 host.engineKey(key, false);
         }
@@ -323,16 +410,22 @@ final class FloatingShortcutOverlay {
         label.setTypeface(Typeface.DEFAULT_BOLD);
         border.setStyle(Paint.Style.STROKE);
         border.setStrokeWidth(Math.max(1.5f, u * 0.0018f));
-        for (FloatingShortcut s : shortcuts) {
-            boolean pressed = false, moving = false;
+        // v1.1.0 (55): the touches are read once a frame (not once a shortcut), the labels' widths come cached
+        for (int i = 0; i < shortcuts.size(); i++) {
+            FloatingShortcut s = shortcuts.get(i);
+            s.drawPressed = false;
+            s.drawMoving = false;
+        }
+        if (!touches.isEmpty())
             for (Touch t : touches.values()) {
-                if (t.shortcut == s) {
-                    pressed = !t.dragging;
-                    moving = t.dragging;
-                }
+                t.shortcut.drawPressed = !t.dragging;
+                t.shortcut.drawMoving = t.dragging;
             }
+        for (int i = 0; i < shortcuts.size(); i++) {
+            FloatingShortcut s = shortcuts.get(i);
+            boolean pressed = s.drawPressed, moving = s.drawMoving;
             bounds(s, rect);
-            float corner = rect.height() * 0.5f;
+            float corner = rect.height() * ("square".equals(shape) ? 0.10f : 0.5f);
             fill.setStyle(Paint.Style.FILL);
             fill.setColor(pressed ? ModToolbar.QWERTY_KEY_ON : moving ? 0xA0202A36 : ModToolbar.QWERTY_KEY);
             canvas.drawRoundRect(rect, corner, corner, fill);
@@ -340,7 +433,7 @@ final class FloatingShortcutOverlay {
             canvas.drawRoundRect(rect, corner, corner, border);
             float size = rect.height() * 0.40f;
             label.setTextSize(size);
-            float wide = label.measureText(s.label);
+            float wide = s.measuredForH == buttonH() ? s.measuredTextW : label.measureText(s.label);
             if (wide > rect.width() * 0.86f)
                 label.setTextSize(size * rect.width() * 0.86f / wide);
             label.setColor(0xFFF5F7F8);

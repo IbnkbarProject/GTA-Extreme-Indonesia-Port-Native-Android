@@ -35,6 +35,10 @@
 #include "../Vehicles/cargen.h"
 #include <stdio.h>
 #include <string.h>
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/save_transaction.h"
+extern int PortFileMgrSyncAndClose(s_native id);
+#endif
 
 // PC's save is always this long (198 KB), the checksum in its last 4 bytes. Our name, not the original's
 #define SAVE_FILE_SIZE 0x31800
@@ -218,7 +222,10 @@ bool CGenericGameStorage::GenericLoad(bool &bWrongVersion)
 
     for (int32 block = 0; block < BLOCK_NUMBLOCKS; block++)
     {
-#if defined(GTA_PORT)
+#if defined(PLATFORM_LINUX)
+        // v1.1.0 (55) P02: no line per block (28 a load); a failing block still says its number below, and the load
+        // its total
+#elif defined(GTA_PORT)
         fprintf(stderr, "save: block %d/%d at %u\n", block, BLOCK_NUMBLOCKS, (unsigned)ms_FilePos);
 #endif
         if (!LoadDataFromWorkBuffer(tag, SAVE_BLOCK_TAG_LENGTH))
@@ -368,6 +375,9 @@ void CGenericGameStorage::ReportError(eBlocks block, eSaveLoadError error)
 {
     char blockName[40];
     char message[100];
+#if defined(PLATFORM_LINUX)
+    strcpy(blockName, "UNKNOWN");
+#endif
 
     switch (block)
     {
@@ -449,6 +459,16 @@ void CGenericGameStorage::ReportError(eBlocks block, eSaveLoadError error)
     case BLOCK_USER_3DMARKERS:
         strcpy(blockName, "USER3DMARKERS");
         break;
+#if defined(PLATFORM_LINUX)
+    case BLOCK_ENTRYEXIT:
+        strcpy(blockName, "ENTRYEXIT");
+        break;
+    case BLOCK_RADIO:
+        strcpy(blockName, "RADIO");
+        break;
+    default:
+        break;
+#endif
     }
 
     // the message is built but never shown; BLOCK_ENTRYEXIT and BLOCK_RADIO have no case, so blockName stays
@@ -470,6 +490,45 @@ void CGenericGameStorage::ReportError(eBlocks block, eSaveLoadError error)
 
 bool CGenericGameStorage::SaveDataToWorkBuffer(void *pData, int32 SizeOfData)
 {
+#if defined(PLATFORM_LINUX)
+    if (ms_bFailed)
+        return false;
+
+    if (SizeOfData < 0 || (SizeOfData > 0 && pData == NULL) || ms_WorkBuffer == NULL ||
+        ms_WorkBufferPos > SAVE_WORK_BUFFER_SIZE)
+    {
+        PortSaveTxnMarkFailed();
+        PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_WRITE_ERR);
+        ms_bFailed = true;
+        return false;
+    }
+
+    if (SizeOfData == 0)
+        return true;
+
+    const uint8 *src = (const uint8 *)pData;
+    int32 remaining = SizeOfData;
+    while (remaining > 0)
+    {
+        if (ms_WorkBufferPos >= SAVE_WORK_BUFFER_SIZE)
+        {
+            if (!SaveWorkBuffer(false))
+                return false;
+        }
+        int32 chunk = gtaind_save::ComputeSafeChunk(ms_WorkBufferPos, SAVE_WORK_BUFFER_SIZE, remaining);
+        if (chunk <= 0 || ms_WorkBuffer == NULL)
+        {
+            PortSaveTxnMarkFailed();
+            ms_bFailed = true;
+            return false;
+        }
+        memcpy(&ms_WorkBuffer[ms_WorkBufferPos], src, (size_t)chunk);
+        ms_WorkBufferPos += (uint32)chunk;
+        src += chunk;
+        remaining -= chunk;
+    }
+    return true;
+#else
     if (ms_bFailed)
         return false;
 
@@ -494,10 +553,69 @@ bool CGenericGameStorage::SaveDataToWorkBuffer(void *pData, int32 SizeOfData)
     ms_WorkBufferPos += SizeOfData;
 
     return true;
+#endif
 }
 
 bool CGenericGameStorage::SaveWorkBuffer(bool bWithChecksum)
 {
+#if defined(PLATFORM_LINUX)
+    if (ms_bFailed)
+        return false;
+
+    if (ms_WorkBufferPos > 0)
+    {
+        if (ms_FileHandle == 0 || ms_WorkBuffer == NULL || ms_WorkBufferPos > SAVE_WORK_BUFFER_SIZE)
+        {
+            PortSaveTxnMarkFailed();
+            PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_WRITE_ERR);
+            ms_bFailed = true;
+            CloseFile();
+            return false;
+        }
+
+        for (uint32 i = 0; i < ms_WorkBufferPos; i++)
+            ms_CheckSum += ms_WorkBuffer[i];
+
+        if (bWithChecksum)
+        {
+            // no room left for the checksum: write this buffer out first, checking its return value
+            if (ms_WorkBufferPos > SAVE_WORK_BUFFER_SIZE - SAVE_CHECKSUM_SIZE)
+            {
+                if (!SaveWorkBuffer(false))
+                    return false;
+                if (ms_FileHandle == 0 || ms_WorkBuffer == NULL)
+                {
+                    PortSaveTxnMarkFailed();
+                    ms_bFailed = true;
+                    return false;
+                }
+            }
+
+            *(UInt32 *)&ms_WorkBuffer[ms_WorkBufferPos] = ms_CheckSum;
+            ms_WorkBufferPos += SAVE_CHECKSUM_SIZE;
+        }
+
+        int32 amountWritten = CFileMgr::Write(ms_FileHandle, (char *)ms_WorkBuffer, (int32)ms_WorkBufferPos);
+
+        if (CFileMgr::GetErrorReadWrite(ms_FileHandle) || amountWritten != (int32)ms_WorkBufferPos)
+        {
+            PortSaveTxnMarkFailed();
+            PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_WRITE_ERR);
+            ms_bFailed = true;
+            if (!CloseFile())
+                PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_CLOSE_ERR);
+
+            strncpy(ms_SaveFileNameJustSaved, ms_ValidSaveName, MAX_PATH - 1);
+            ms_SaveFileNameJustSaved[MAX_PATH - 1] = '\0';
+            return false;
+        }
+
+        ms_FilePos += ms_WorkBufferPos;
+        ms_WorkBufferPos = 0;
+    }
+
+    return true;
+#else
     if (ms_bFailed)
         return false;
 
@@ -535,10 +653,49 @@ bool CGenericGameStorage::SaveWorkBuffer(bool bWithChecksum)
     }
 
     return true;
+#endif
 }
 
 bool CGenericGameStorage::LoadDataFromWorkBuffer(void *pData, int32 SizeOfData)
 {
+#if defined(PLATFORM_LINUX)
+    if (ms_bFailed)
+        return false;
+
+    if (SizeOfData < 0 || (SizeOfData > 0 && pData == NULL) || ms_WorkBuffer == NULL ||
+        ms_WorkBufferSize > SAVE_WORK_BUFFER_SIZE || ms_WorkBufferPos > ms_WorkBufferSize)
+    {
+        PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_READ_ERR);
+        ms_bFailed = true;
+        return false;
+    }
+
+    if (SizeOfData == 0)
+        return true;
+
+    uint8 *dst = (uint8 *)pData;
+    int32 remaining = SizeOfData;
+    while (remaining > 0)
+    {
+        if (ms_WorkBufferPos >= ms_WorkBufferSize)
+        {
+            if (!LoadWorkBuffer())
+                return false;
+        }
+        int32 chunk = gtaind_save::ComputeSafeChunk(ms_WorkBufferPos, ms_WorkBufferSize, remaining);
+        if (chunk <= 0 || ms_WorkBuffer == NULL)
+        {
+            PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_READ_ERR);
+            ms_bFailed = true;
+            return false;
+        }
+        memcpy(dst, &ms_WorkBuffer[ms_WorkBufferPos], (size_t)chunk);
+        ms_WorkBufferPos += (uint32)chunk;
+        dst += chunk;
+        remaining -= chunk;
+    }
+    return true;
+#else
     if (ms_bFailed)
         return false;
 
@@ -563,10 +720,51 @@ bool CGenericGameStorage::LoadDataFromWorkBuffer(void *pData, int32 SizeOfData)
     ms_WorkBufferPos += SizeOfData;
 
     return true;
+#endif
 }
 
 bool CGenericGameStorage::LoadWorkBuffer()
 {
+#if defined(PLATFORM_LINUX)
+    if (ms_bFailed || ms_FileHandle == 0 || ms_WorkBuffer == NULL)
+        return false;
+
+    if (ms_FilePos >= ms_FileSize)
+        return false;
+
+    UInt32 remaining = ms_FileSize - ms_FilePos;
+    UInt32 SizeOfData = remaining > SAVE_WORK_BUFFER_SIZE ? (UInt32)SAVE_WORK_BUFFER_SIZE : remaining;
+
+    if (SizeOfData == 0)
+        return false;
+
+    if (SizeOfData != ((SizeOfData + 3) & ~3))
+    {
+        fprintf(stderr, "save: last chunk of %u bytes is not 4-aligned (pos %u, size %u)\n",
+                (unsigned)SizeOfData, (unsigned)ms_FilePos, (unsigned)ms_FileSize);
+        return false;
+    }
+
+    {
+        int32 AmountRead = CFileMgr::Read(ms_FileHandle, (char *)ms_WorkBuffer, (int32)SizeOfData);
+
+        if (CFileMgr::GetErrorReadWrite(ms_FileHandle) || AmountRead != (int32)SizeOfData)
+        {
+            PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_READ_ERR);
+            ms_bFailed = true;
+            if (!CloseFile())
+                PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_CLOSE_ERR);
+
+            return false;
+        }
+    }
+
+    ms_FilePos += SizeOfData;
+    ms_WorkBufferSize = SizeOfData;
+    ms_WorkBufferPos = 0;
+
+    return true;
+#else
     if (ms_bFailed)
         return false;
 
@@ -609,10 +807,51 @@ bool CGenericGameStorage::LoadWorkBuffer()
     ms_WorkBufferPos = 0;
 
     return true;
+#endif
 }
 
 bool CGenericGameStorage::OpenFileForReading(char *FileName, UInt32 SlotNumber)
 {
+#if defined(PLATFORM_LINUX)
+    if (ms_FileHandle != 0)
+        CloseFile();
+
+    if (FileName)
+    {
+        snprintf(ms_LoadFileName, sizeof(ms_LoadFileName), "%s", FileName);
+        snprintf(ms_LoadFileNameWithPath, sizeof(ms_LoadFileNameWithPath), "%s%u%s", DefaultPCSaveFileName,
+                 (unsigned)(SlotNumber + 1), ".b");
+    }
+
+    PortSaveTxnRecoverSlot(ms_LoadFileName);
+
+    ms_FileHandle = CFileMgr::OpenFile(ms_LoadFileName, "rb");
+
+    fprintf(stderr, "save: open '%s' -> %s\n", ms_LoadFileName, ms_FileHandle ? "ok" : "FAILED");
+
+    if (ms_FileHandle == 0)
+    {
+        PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_OPEN_ERR);
+        return false;
+    }
+
+    int32 totalSize = CFileMgr::GetTotalSize(ms_FileHandle);
+    if (totalSize <= 0)
+    {
+        CloseFile();
+        PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_READ_ERR);
+        return false;
+    }
+    ms_FileSize = (UInt32)totalSize;
+
+    ms_FilePos = 0;
+    ms_WorkBufferPos = ms_WorkBufferSize = SAVE_WORK_BUFFER_SIZE;
+
+    if (ms_WorkBuffer == NULL)
+        ms_WorkBuffer = new uint8[SAVE_WORK_BUFFER_SIZE + 1];
+
+    return true;
+#else
     if (FileName)
     {
         strcpy(ms_LoadFileName, FileName);
@@ -640,10 +879,42 @@ bool CGenericGameStorage::OpenFileForReading(char *FileName, UInt32 SlotNumber)
         ms_WorkBuffer = new uint8[SAVE_WORK_BUFFER_SIZE + 1];
 
     return true;
+#endif
 }
 
 bool CGenericGameStorage::OpenFileForWriting()
 {
+#if defined(PLATFORM_LINUX)
+    if (ms_FileHandle != 0 || PortSaveTxnIsActive())
+    {
+        PortSaveTxnMarkFailed();
+        CloseFile();
+    }
+
+    const char *tempPath = PortSaveTxnBeginWrite(ms_ValidSaveName);
+    if (!tempPath || !tempPath[0])
+    {
+        PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_OPEN_ERR);
+        return false;
+    }
+
+    ms_FileHandle = CFileMgr::OpenFile(tempPath, "wb");
+    if (ms_FileHandle == 0)
+    {
+        PortSaveTxnFinish(0, 1);
+        PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_OPEN_ERR);
+        return false;
+    }
+
+    PortSaveTxnMarkOpened();
+    ms_FilePos = 0;
+    ms_WorkBufferPos = 0;
+
+    if (ms_WorkBuffer == NULL)
+        ms_WorkBuffer = new uint8[SAVE_WORK_BUFFER_SIZE + 1];
+
+    return true;
+#else
     ms_FileHandle = CFileMgr::OpenFile(ms_ValidSaveName, "wb");
     if (ms_FileHandle == 0)
     {
@@ -658,10 +929,53 @@ bool CGenericGameStorage::OpenFileForWriting()
         ms_WorkBuffer = new uint8[SAVE_WORK_BUFFER_SIZE + 1];
 
     return true;
+#endif
 }
 
 bool CGenericGameStorage::CloseFile()
 {
+#if defined(PLATFORM_LINUX)
+    if (ms_WorkBuffer)
+    {
+        delete[] ms_WorkBuffer;
+        ms_WorkBuffer = NULL;
+    }
+
+    s_native handle = ms_FileHandle;
+    ms_FileHandle = 0;
+
+    if (PortSaveTxnIsActive())
+    {
+        bool syncCloseOk = true;
+        if (PortSaveTxnTakeHandle())
+        {
+            if (handle != 0)
+                syncCloseOk = (PortFileMgrSyncAndClose(handle) == 0);
+            else
+                syncCloseOk = false;
+        }
+        else if (handle != 0)
+        {
+            syncCloseOk = (CFileMgr::CloseFile(handle) == 0);
+        }
+
+        const bool committed = PortSaveTxnFinish(syncCloseOk ? 1 : 0, ms_bFailed ? 1 : 0) != 0;
+        if (!committed)
+        {
+            if (PcSaveHelper.GetErrorCode() == NO_ERR_SUCCESS)
+                PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_CLOSE_ERR);
+            return false;
+        }
+        return true;
+    }
+
+    if (handle == 0)
+        return true;
+
+    if (CFileMgr::CloseFile(handle) != 0)
+        return false;
+    return true;
+#else
     if (ms_WorkBuffer)
     {
         delete[] ms_WorkBuffer;
@@ -671,10 +985,33 @@ bool CGenericGameStorage::CloseFile()
     if (CFileMgr::CloseFile(ms_FileHandle) != 0)
         return false;
     return true;
+#endif
 }
 
 bool CGenericGameStorage::CheckSlotDataValid(int SlotNumber)
 {
+#if defined(PLATFORM_LINUX)
+    if (SlotNumber < 0 || SlotNumber >= NUM_SAVE_SLOTS)
+    {
+        PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_FILE_CORRUPT);
+        return false;
+    }
+
+    char fileName[MAX_PATH];
+
+    PcSaveHelper.GenerateGameFilename(SlotNumber, fileName);
+
+    if (CheckDataNotCorrupt(SlotNumber, fileName))
+    {
+        CStreaming::DeleteAllRwObjects();
+        fprintf(stderr, "save: slot %d '%s' valid\n", SlotNumber, fileName);
+        return true;
+    }
+
+    fprintf(stderr, "save: slot %d '%s' corrupt\n", SlotNumber, fileName);
+    PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_FILE_CORRUPT);
+    return false;
+#else
     char fileName[MAX_PATH];
 
     PcSaveHelper.GenerateGameFilename(SlotNumber, fileName);
@@ -693,6 +1030,7 @@ bool CGenericGameStorage::CheckSlotDataValid(int SlotNumber)
 #endif
     PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_FILE_CORRUPT);
     return false;
+#endif
 }
 
 static void MakeSaveNameSave(char *pName)
@@ -742,6 +1080,45 @@ uint32 CGenericGameStorage::GetCurrentVersionNumber()
 
 bool CGenericGameStorage::CheckDataNotCorrupt(int SlotNumber, char *FileName)
 {
+#if defined(PLATFORM_LINUX)
+    if (SlotNumber < 0 || SlotNumber >= NUM_SAVE_SLOTS || FileName == NULL || FileName[0] == '\0')
+        return false;
+
+    bool bFailed = false;
+
+    ms_bFailed = false;
+    PcSaveHelper.SetErrorCode(NO_ERR_SUCCESS);
+
+    if (!OpenFileForReading(FileName, SlotNumber))
+        return false;
+
+    gtaind_save::PcSaveStreamValidator validator;
+    validator.Reset(ms_FileSize);
+    if (!validator.OkSoFar())
+    {
+        CloseFile();
+        return false;
+    }
+
+    while (LoadWorkBuffer())
+    {
+        if (ms_WorkBuffer == NULL || !validator.Feed(ms_WorkBuffer, (size_t)ms_WorkBufferSize))
+        {
+            bFailed = true;
+            break;
+        }
+    }
+
+    if (ms_bFailed || PcSaveHelper.GetErrorCode() != NO_ERR_SUCCESS)
+        bFailed = true;
+
+    CloseFile();
+
+    if (bFailed)
+        return false;
+
+    return validator.Finalize();
+#else
     int32 OurCheckSum = 0;
     int32 RealCheckSum;
     int32 i;
@@ -781,6 +1158,7 @@ bool CGenericGameStorage::CheckDataNotCorrupt(int SlotNumber, char *FileName)
     if (OurCheckSum == RealCheckSum)
         return true;
     return false;
+#endif
 }
 
 #if defined(GTA_PORT)

@@ -200,6 +200,14 @@ bool PortStreamingModelBroken(int32 index)
     return index >= 0 && index < RESOURCE_ID_TXD && gPortModelFailures[index] == PORT_MODEL_BROKEN;
 }
 
+// v1.1.0 (55) P01a: the failed loads a model has had that do not make it broken yet (dyom_recovery.cpp's telemetry)
+int PortStreamingModelFailures(int32 index)
+{
+    if (index < 0 || index >= RESOURCE_ID_TXD || gPortModelFailures[index] == PORT_MODEL_BROKEN)
+        return 0;
+    return gPortModelFailures[index];
+}
+
 void PortStreamingMarkBroken(int32 index, const char *why)
 {
     if (index < 0 || index >= RESOURCE_ID_TXD || gPortModelFailures[index] == PORT_MODEL_BROKEN)
@@ -229,6 +237,7 @@ static bool PortStreamingNoteLoad(int32 index, bool failed)
 #endif
 #if defined(PLATFORM_LINUX)
 #include "../../../port/linux/platform/near_request.h"
+#include "../../../port/linux/platform/material_tex_recovery.h"
 #include <sched.h>
 unsigned long long PortNanoseconds();  // platform/osw_linux.cpp (platform.h)
 static CStreaming::PortEvictions gPortEvictions;
@@ -254,42 +263,222 @@ void CStreaming::PortTakeEvictions(PortEvictions *out)
 #define PORT_CATCHUP_BUDGET_NS 4000000ULL  // 4 ms
 #define PORT_CATCHUP_WAIT_NS 1500000ULL    // a pass waits this long at most for a read to end
 
-static bool PortChannelReady(int32 ch, bool idle)
+#include "../../../port/linux/platform/stream_dependency.h"
+#include "../../../port/linux/platform/stream_telemetry.h"
+// stream_dependency.h's mirror of the STRINFO_ values
+typedef char PortStrInfoMatches[(PORT_SI_NOTLOADED == STRINFO_NOTLOADED && PORT_SI_LOADED == STRINFO_LOADED &&
+                                 PORT_SI_LOADREQUESTED == STRINFO_LOADREQUESTED &&
+                                 PORT_SI_LOADING == STRINFO_LOADING &&
+                                 PORT_SI_LOADING_LARGEFILE == STRINFO_LOADING_LARGEFILE)
+                                    ? 1
+                                    : -1];
+
+// v1.0.4 (v54): the [stream] line's counters and latencies (stream_telemetry.h), reset by each line
+static PortStreamCounters gPortStream;
+static PortLatencyStats gPortLatency;
+static PortInFlightWatch gPortInFlightWatch;  // GetNextFileOnCd's wait on reads in flight
+static uint32 gPortConversions;   // files ConvertBufferToObject loaded (the catch-up's progress test)
+static uint32 gPortReadsStarted;  // reads RequestModelStream started
+static unsigned long long gPortReadStartNs[2];  // when each channel's read was started (the IMG read time)
+
+static uint32 PortMonoMs()
 {
-    // idle (a new read can start) or its read has ended (255 and 250: still reading)
-    int32 cd;
-    if (idle)
-        return true;
-    cd = CdStreamGetStatus(ch);
-    return cd != 255 && cd != 250;
+    return (uint32)(PortNanoseconds() / 1000000ULL);
 }
+
+// v1.0.4 (v54): RenderWare's stream checks (rw_stream_validate.h: bamatlst.c, bamesh.c, bageomet.c) report here, with
+// the resource ConvertBufferToObject is converting (-1 outside it); a few lines a reason, then a count
+#include "../../../port/linux/platform/rw_stream_validate.h"
+static int32 gPortRwConverting = -1;
+static uint32 gPortRwCounts[PORT_RW_REJECT_COUNT];
+#define PORT_RW_LINES_PER_REASON 6
+
+// v1.0.4 (v54): a special model (290 to 299: a script's or a mod's ped skin) as it finished loading: its TXD slot, and
+// for each geometry the materials, the BinMesh (from the stream or rebuilt: numMeshes 0 is none), how many materials
+// found a texture, the first that did not, and the first texture's raster. The white skin question (a material
+// without its texture, or a mesh built from triangle material 0) gets its answer from the log, for any pack
+struct PortSpecialStats
+{
+    int32 atomics, geometries, materials, textured, meshes, binMeshGeometries;
+    char missing[32];
+    int32 rasterW, rasterH, rasterFormat;
+};
+
+static RpMaterial *PortSpecialMaterialCB(RpMaterial *material, void *data)
+{
+    PortSpecialStats *s = (PortSpecialStats *)data;
+    s->materials++;
+    RwTexture *texture = RpMaterialGetTexture(material);
+    if (texture)
+    {
+        s->textured++;
+        RwRaster *raster = RwTextureGetRaster(texture);
+        if (raster && s->rasterW == 0)
+        {
+            s->rasterW = RwRasterGetWidth(raster);
+            s->rasterH = RwRasterGetHeight(raster);
+            s->rasterFormat = RwRasterGetFormat(raster);
+        }
+    }
+    else if (!s->missing[0])
+        snprintf(s->missing, sizeof(s->missing), "material %d", (int)(s->materials - 1));
+    return material;
+}
+
+static RpAtomic *PortSpecialAtomicCB(RpAtomic *atomic, void *data)
+{
+    PortSpecialStats *s = (PortSpecialStats *)data;
+    s->atomics++;
+    RpGeometry *geometry = RpAtomicGetGeometry(atomic);
+    if (geometry)
+    {
+        s->geometries++;
+        if (geometry->mesh)
+        {
+            s->meshes += geometry->mesh->numMeshes;
+            s->binMeshGeometries++;
+        }
+        RpGeometryForAllMaterials(geometry, PortSpecialMaterialCB, data);
+    }
+    return atomic;
+}
+
+static void PortSpecialModelReport(int32 index)
+{
+    static int32 lines;
+    if (index < MODEL_SPECIAL01 || index > MODEL_SPECIAL01 + 9 || lines >= 24)
+        return;
+    CBaseModelInfo *pModel = CModelInfo::GetModelInfo(index);
+    if (!pModel || !pModel->GetRwObject())
+        return;
+    lines++;
+    PortSpecialStats s;
+    memset(&s, 0, sizeof(s));
+    RwObject *object = pModel->GetRwObject();
+    if (RwObjectGetType(object) == rpCLUMP)
+        RpClumpForAllAtomics((RpClump *)object, PortSpecialAtomicCB, &s);
+    else if (RwObjectGetType(object) == rpATOMIC)
+        PortSpecialAtomicCB((RpAtomic *)object, &s);
+    int32 txd = pModel->GetTexDictionary();
+    fprintf(stderr, "[special model] %d (hash 0x%08x): txd slot %d, %d atomics, %d materials (%d textured%s%s), BinMesh in %d "
+            "of %d geometries (%d meshes), first raster %dx%d format 0x%x\n",
+            (int)index, (unsigned)pModel->GetHashKey(), (int)txd, (int)s.atomics,
+            (int)s.materials, (int)s.textured, s.missing[0] ? ", untextured: " : "", s.missing,
+            (int)s.binMeshGeometries, (int)s.geometries, (int)s.meshes, (int)s.rasterW, (int)s.rasterH,
+            (unsigned)s.rasterFormat);
+}
+
+extern "C" void PortRwStreamReject(int why, long a, long b, long c)
+{
+    if (why <= 0 || why >= PORT_RW_REJECT_COUNT)
+        return;
+    uint32 n = ++gPortRwCounts[why];
+    if (n > PORT_RW_LINES_PER_REASON)
+        return;
+    int32 index = gPortRwConverting;
+    const char *kind = index < 0 ? "-" : index < RESOURCE_ID_TXD ? "model" : index < RESOURCE_ID_COL ? "txd" : "file";
+    fprintf(stderr, "[rw stream] %s %d: %s (%ld %ld %ld)%s\n", kind,
+           index < 0 || index < RESOURCE_ID_TXD || index >= RESOURCE_ID_COL ? index : index - RESOURCE_ID_TXD,
+           PortRwRejectName(why), a, b, c, n == PORT_RW_LINES_PER_REASON ? "; further ones only counted" : "");
+}
+
+// v1.0.4 (v54): has channel ch's read ended (or failed)? CdStreamPeekStatus leaves a read error to
+// ProcessLoadingChannel's CdStreamGetStatus: v53 asked CdStreamGetStatus here, which took the error away, and
+// ProcessLoadingChannel then saw 0 and converted a buffer that had not been read
+static bool PortChannelReadEnded(int32 ch)
+{
+    int32 cd = CdStreamPeekStatus(ch);
+    return cd != CDSTREAM_STATUS_READING && cd != CDSTREAM_STATUS_QUEUED;
+}
+
+static PortCatchUpPacer gPortCatchUpPacer;  // v1.1.0 (55) P02: stream_telemetry.h
 
 void CStreaming::PortStreamingCatchUp()
 {
-    if (ms_disableStreaming || ms_bLoadingBigModel || ms_numModelsRequested < PORT_CATCHUP_BACKLOG)
+    gPortCatchUpPacer.Frame();
+    // v1.0.4 (v54): also with no request waiting, while a channel holds a read that has ended: v53 returned on an
+    // empty request list and that read waited for the next frame's LoadRequestedModels to be converted
+    if (ms_disableStreaming || ms_bLoadingBigModel)
+        return;
+    if (ms_numModelsRequested < PORT_CATCHUP_BACKLOG && ms_channel[0].status == STATUS_IDLE &&
+        ms_channel[1].status == STATUS_IDLE)
         return;
     unsigned long long start = PortNanoseconds();
     uint32 passes = 0;
+    PortCatchUpProgress progress;
+    progress.Start(gPortConversions, gPortReadsStarted);
+    uint32 conversionsAtStart = gPortConversions;
     for (int32 pass = 0; pass < PORT_CATCHUP_PASSES; pass++)
     {
-        if (ms_bLoadingBigModel || ms_numModelsRequested <= 0)
+        if (ms_bLoadingBigModel)
             break;
-        // both channels mid-read: wait a little for one (the reader thread is fast), never past the budget
-        unsigned long long waitStart = PortNanoseconds();
-        while (!PortChannelReady(0, ms_channel[0].status == STATUS_IDLE) &&
-               !PortChannelReady(1, ms_channel[1].status == STATUS_IDLE))
+        if (!gPortCatchUpPacer.MayStart(PortNanoseconds() - start, PORT_CATCHUP_BUDGET_NS))
         {
-            unsigned long long now = PortNanoseconds();
-            if (now - start > PORT_CATCHUP_BUDGET_NS || now - waitStart > PORT_CATCHUP_WAIT_NS)
-                goto done;
-            sched_yield();
-        }
-        if (PortNanoseconds() - start > PORT_CATCHUP_BUDGET_NS)
+            gPortStream.catchUpBudgetOut++;
             break;
-        LoadRequestedModels();
+        }
+        const unsigned long long passStart = PortNanoseconds();
+        const bool busy0 = ms_channel[0].status != STATUS_IDLE, busy1 = ms_channel[1].status != STATUS_IDLE;
+        // a channel in STATUS_ERROR is RetryLoadFile's (LoadRequestedModels): never "ended" here
+        const bool ended0 = ms_channel[0].status == STATUS_LOADING && PortChannelReadEnded(0);
+        const bool ended1 = ms_channel[1].status == STATUS_LOADING && PortChannelReadEnded(1);
+        PortCatchUpStep step = PortCatchUpDecide(ms_numModelsRequested, busy0, ended0, busy1, ended1);
+        if (step == PORT_CU_STOP)
+            break;
+        if (step == PORT_CU_CONVERT)
+        {
+            // nothing waits to be read: only the channels whose reads have ended, nothing new is started
+            gPortStream.catchUpQueueEmpty++;
+            for (int32 ch = 0; ch < 2 && !ms_bLoadingBigModel; ch++)
+                if (ms_channel[ch].status == STATUS_LOADING && PortChannelReadEnded(ch))
+                    ProcessLoadingChannel(ch);
+        }
+        else
+        {
+            if (step == PORT_CU_WAIT_THEN_LOAD)
+            {
+                // both channels mid-read with requests waiting: wait a little for one (the reader thread is fast),
+                // never past the budget
+                unsigned long long waitStart = PortNanoseconds();
+                while ((ms_channel[0].status != STATUS_IDLE && !PortChannelReadEnded(0)) &&
+                       (ms_channel[1].status != STATUS_IDLE && !PortChannelReadEnded(1)))
+                {
+                    unsigned long long now = PortNanoseconds();
+                    if (now - start > PORT_CATCHUP_BUDGET_NS || now - waitStart > PORT_CATCHUP_WAIT_NS)
+                        goto done;
+                    sched_yield();
+                }
+                if (PortNanoseconds() - start > PORT_CATCHUP_BUDGET_NS)
+                {
+                    gPortStream.catchUpBudgetOut++;
+                    break;
+                }
+            }
+            LoadRequestedModels();
+        }
+        gPortCatchUpPacer.Note(PortNanoseconds() - passStart);
         passes++;
+        if (progress.Stop(gPortConversions, gPortReadsStarted))
+        {
+            gPortStream.catchUpNoProgress++;
+            break;
+        }
     }
 done:
+    {
+        unsigned long long tookNs = PortNanoseconds() - start;
+        uint32 tookUs = (uint32)(tookNs / 1000ULL);
+        if (tookUs > gPortStream.catchUpMaxUs)
+            gPortStream.catchUpMaxUs = tookUs;
+        if (tookNs > PORT_CATCHUP_BUDGET_NS)
+        {
+            uint32 overUs = (uint32)((tookNs - PORT_CATCHUP_BUDGET_NS) / 1000ULL);
+            if (overUs > gPortStream.catchUpOvershootUs)
+                gPortStream.catchUpOvershootUs = overUs;
+        }
+    }
+    gPortStream.catchUpPasses += passes;
+    gPortStream.catchUpConversions += gPortConversions - conversionsAtStart;
     if (passes)
     {
         gPortEvictions.catchUpFrames++;
@@ -318,9 +507,22 @@ static uint32 PortNow()
     return CTimer::m_snTimeInMillisecondsNonClipped;
 }
 
+// v1.0.4 (v54): the first request's time on the monotonic clock, for the [stream] latencies (stream_telemetry.h): the
+// game clock above stops in menus. Restarted when the game had stopped asking for the model (cancelled)
+static uint32 gPortMonoRequestedAt[NUM_RESOURCE_IDS];
+#define PORT_REQUEST_CANCELLED_MS 500
+
+static void PortStreamStampClear(int32 index)
+{
+    gPortMonoRequestedAt[index] = 0;
+}
+
 static void PortNoteRequested(int32 index)
 {
     uint32 now = PortNow() | 1;  // 0 means "not requested"
+    if (gPortMonoRequestedAt[index] == 0 || gPortLastRequestedAt[index] == 0 ||
+        (int32)(now - gPortLastRequestedAt[index]) > PORT_REQUEST_CANCELLED_MS)
+        gPortMonoRequestedAt[index] = PortMakeStamp(PortMonoMs());
     gPortLastRequestedAt[index] = now;
     if (gPortFirstRequestedAt[index] == 0)
         gPortFirstRequestedAt[index] = now;
@@ -335,6 +537,17 @@ static int gPortNearPicksLogged;
 
 static void PortNoteLoaded(int32 index)
 {
+    // v1.0.4 (v54): the latency of a model or TXD that was requested
+    if (gPortMonoRequestedAt[index] != 0 && index < RESOURCE_ID_COL)
+    {
+        uint32 ms = PortStampAge(PortMonoMs(), gPortMonoRequestedAt[index]);
+        int cls = gPortNearRequest[index] ? PORT_LAT_NEAR : index < RESOURCE_ID_TXD ? PORT_LAT_MODEL : PORT_LAT_TXD;
+        gPortLatency.Add(cls, index, ms);
+        if (gPortNearRequest[index])
+            gPortStream.nearDone++;
+    }
+    gPortMonoRequestedAt[index] = 0;
+    gPortConversions++;
     gPortFirstRequestedAt[index] = 0;
     gPortNearRequest[index] = 0;
 }
@@ -542,11 +755,21 @@ int CStreaming::PortLodWatch(char *out, int size, const CVector &posn, float rad
             float minY = MIN(pDef->bb.top, pDef->bb.bottom), maxY = MAX(pDef->bb.top, pDef->bb.bottom);
             if (posn.x < minX - radius || posn.x > maxX + radius || posn.y < minY - radius || posn.y > maxY + radius)
                 continue;
-            missing++;
+            // v1.0.4 (v54): an IPL the game ignores (IplStore.cpp's LoadIpls skips it: a script's
+            // REMOVE_IPL, "carter required 0 ignored 1") is meant to be out, not a streaming failure: said as info and
+            // not counted, so it no longer starts the first control's LoadScene. The others count as before (the
+            // LoadScene's padding loads one that is not required yet, near_request.h)
+            const char *kind;
+            if (pDef->ignore)
+                kind = "ignored by the game (info, not counted)";
+            else
+            {
+                kind = pDef->required ? "required and not loaded" : "not required yet (LoadScene's padding loads it)";
+                missing++;
+            }
             used += snprintf(out + used, size - used,
-                             "[lod-watch] stream IPL %d (%.18s) not loaded within %.0f m: required %d, ignored %d; its "
-                             "HD buildings are not in the world, so only their LODs draw\n",
-                             (int)i, pDef->name, radius, (int)pDef->required, (int)pDef->ignore);
+                             "[lod-watch] stream IPL %d (%.18s) not loaded within %.0f m: required %d, ignored %d: %s\n",
+                             (int)i, pDef->name, radius, (int)pDef->required, (int)pDef->ignore, kind);
         }
     }
     return found + missing;
@@ -736,6 +959,11 @@ void CStreaming::Shutdown()
 // original). The cracked exe jumps into .HOODLUM at this function's start, so the protection rewrote these bytes
 void CStreaming::ReInit()
 {
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): a new game's requests start their clocks again, and the priority tier's wait with them
+    memset(gPortMonoRequestedAt, 0, sizeof(gPortMonoRequestedAt));
+    gPortInFlightWatch.Clear();
+#endif
     CTheScripts::StreamedScripts.ReInitialise();
     FlushRequestList();
     DeleteAllRwObjects();
@@ -792,6 +1020,7 @@ void CStreaming::Update()
     height = TheCamera.GetPosition().z - height;
 
 #if defined(PLATFORM_LINUX)
+    PortMaterialTexUpdate();
     // The renderer's loading priority (a building in front of the camera is not loaded) stops these requests until it
     // clears; while it holds, ScanSectorList asks only for unoccluded buildings in its priority sectors, the others
     // only when nothing at all is waiting. One that never clears (a model nothing can load in view) kept the rest of
@@ -1310,6 +1539,9 @@ void CStreaming::RemoveModel(int32 index)
     {
         if (index < RESOURCE_ID_TXD)
         {
+#if defined(PLATFORM_LINUX)
+            PortMaterialTexOnModelRemoved((int)index);
+#endif
             CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(index);
             pModelInfo->DeleteRwObject();
             if (pModelInfo->GetModelType() == MI_TYPE_PED)
@@ -1440,6 +1672,17 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
         pModelInfo = CModelInfo::GetModelInfo(index);
         int32 animBlockIndex = pModelInfo->GetAnimFileIndex();
 
+#if defined(PLATFORM_LINUX)
+        // v1.0.4 (v54): no TXD slot to load it with (CTxdStore::GetTxd has no check)
+        if (!PortTxdSlotValid(pModelInfo->GetTexDictionary()))
+        {
+            gPortStream.invalidSlot++;
+            PortStreamingMarkBroken(index, "its TXD slot is outside the TXD pool");
+            RemoveModel(index);
+            RwStreamClose(pStream, &memInfo);
+            return false;
+        }
+#endif
         if (CTxdStore::GetTxd(pModelInfo->GetTexDictionary()) &&
             (animBlockIndex == -1 || CAnimManager::GetAnimationBlock(animBlockIndex)->m_loaded))
         {
@@ -1448,6 +1691,9 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
                 CAnimManager::AddAnimBlockRef(animBlockIndex);
 
             CTxdStore::SetCurrentTxd(pModelInfo->GetTexDictionary());
+#if defined(PLATFORM_LINUX)
+            PortMaterialTexBeginModel((int)index, (int)pModelInfo->GetTexDictionary());
+#endif
 
             if (pModelInfo->GetRwModelType() == rpATOMIC)
             {
@@ -1475,6 +1721,7 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
                 rt = CFileLoader::LoadClumpFile(pStream, index);
             }
 #if defined(PLATFORM_LINUX)
+            PortMaterialTexEndModel();
             // the file itself failed, not the vehicle list being full below
             bool portFileFailed = !rt;
 #endif
@@ -1512,6 +1759,9 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
         {
 #if defined(PLATFORM_LINUX)
             PortNoteRefusal(index, CTxdStore::GetTxd(pModelInfo->GetTexDictionary()) ? "anim not loaded" : "txd missing");
+            if (!CTxdStore::GetTxd(pModelInfo->GetTexDictionary()))
+                gPortStream.txdMissing++;
+            gPortStream.reread++;
 #endif
             RemoveModel(index);
             // Accepted as the original's: class U, maintainer 2026-11-20 on #3296 (was FAKEMATCH #2832).
@@ -1524,6 +1774,18 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
     else if (index >= RESOURCE_ID_TXD && index < RESOURCE_ID_COL)
     {
         int32 txd = index - RESOURCE_ID_TXD;
+#if defined(PLATFORM_LINUX)
+        // v1.0.4 (v54): a slot the pool does not hold, or a parent outside it
+        if (!PortTxdSlotValid(txd) ||
+            (CTxdStore::GetParentTxdSlot(txd) != -1 && !PortTxdSlotValid(CTxdStore::GetParentTxdSlot(txd))))
+        {
+            gPortStream.invalidSlot++;
+            PortStreamingMarkBroken(index, "a TXD slot or its parent outside the TXD pool");
+            RemoveModel(index);  // a TXD being read: RemoveModel does not touch the TXD store for it
+            RwStreamClose(pStream, &memInfo);
+            return false;
+        }
+#endif
         int32 parent = CTxdStore::GetParentTxdSlot(txd);
 
         if (parent == -1 || CTxdStore::GetTxd(parent))
@@ -1552,6 +1814,8 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
             {
 #if defined(PLATFORM_LINUX)
                 PortNoteRefusal(index, "txd file failed");
+                gPortStream.txdFileFailed++;
+                gPortStream.reread++;
 #endif
                 RemoveModel(index);
                 RequestModel(index, ms_aInfoForModel[index].GetFlags());
@@ -1563,6 +1827,8 @@ bool CStreaming::ConvertBufferToObject(char *pBuffer, int32 index, int32 ch)
         {
 #if defined(PLATFORM_LINUX)
             PortNoteRefusal(index, "parent txd missing");
+            gPortStream.parentMissing++;
+            gPortStream.reread++;
 #endif
             RemoveModel(index);
             RequestModel(index, ms_aInfoForModel[index].GetFlags());
@@ -1683,7 +1949,13 @@ bool CStreaming::FinishLoadingLargeFile(char *pBuffer, int32 index)
     {
         pModelInfo = CModelInfo::GetModelInfo(index);
         CTxdStore::SetCurrentTxd(pModelInfo->GetTexDictionary());
+#if defined(PLATFORM_LINUX)
+        PortMaterialTexBeginModel((int)index, (int)pModelInfo->GetTexDictionary());
+#endif
         rt = CFileLoader::FinishLoadClumpFile(pStream, index);
+#if defined(PLATFORM_LINUX)
+        PortMaterialTexEndModel();
+#endif
         if (rt)
             rt = AddToLoadedVehiclesList(index);
         pModelInfo->RemoveRef();
@@ -1726,11 +1998,30 @@ bool CStreaming::ProcessLoadingChannel(int32 ch)
 
     if (status == 0)
     {
+#if defined(PLATFORM_LINUX)
+        // v1.0.4 (v54): the IMG read's time, from its start to the first look that finds it ended
+        if (gPortReadStartNs[ch])
+        {
+            uint32 us = (uint32)((PortNanoseconds() - gPortReadStartNs[ch]) / 1000ULL);
+            gPortStream.imgReadUsSum += us;
+            if (us > gPortStream.imgReadMaxUs)
+                gPortStream.imgReadMaxUs = us;
+            gPortReadStartNs[ch] = 0;
+        }
+#endif
         if (ms_channel[ch].status == STATUS_LOADING_LARGEFILE)
         {
             index = ms_channel[ch].currentLoading[0];
             ms_channel[ch].status = STATUS_IDLE;
+#if defined(PLATFORM_LINUX)
+            gPortRwConverting = index;  // v1.0.4 (v54): PortRwStreamReject's model
+#endif
             FinishLoadingLargeFile(&ms_pStreamingBuffer[ch][ms_channel[ch].bufferOffset[0] * CDSTREAM_SECTOR_SIZE], index);
+#if defined(PLATFORM_LINUX)
+            gPortRwConverting = -1;
+            if (index >= MODEL_SPECIAL01 && index <= MODEL_SPECIAL01 + 9)
+                PortSpecialModelReport(index);
+#endif
             ms_channel[ch].currentLoading[0] = -1;
         }
         else
@@ -1761,9 +2052,31 @@ bool CStreaming::ProcessLoadingChannel(int32 ch)
                     MakeSpaceFor(size * CDSTREAM_SECTOR_SIZE);
 
 #if defined(PLATFORM_LINUX)
-                if (!ConvertBufferToObject(&ms_pStreamingBuffer[ch][ms_channel[ch].bufferOffset[i] * CDSTREAM_SECTOR_SIZE],
-                                           index, ch))
-                    gPortEvictions.convertFailed++;
+                {
+                    unsigned long long convertStart = PortNanoseconds();
+                    gPortRwConverting = index;
+                    bool converted = ConvertBufferToObject(
+                        &ms_pStreamingBuffer[ch][ms_channel[ch].bufferOffset[i] * CDSTREAM_SECTOR_SIZE], index, ch);
+                    gPortRwConverting = -1;
+                    if (converted && index >= MODEL_SPECIAL01 && index <= MODEL_SPECIAL01 + 9)
+                        PortSpecialModelReport(index);
+                    if (!converted)
+                        gPortEvictions.convertFailed++;
+                    else if (index < RESOURCE_ID_COL)
+                    {
+                        // v1.0.4 (v54): a model's or TXD's conversion time
+                        int kind = index < RESOURCE_ID_TXD ? 0 : 1;
+                        uint32 us = (uint32)((PortNanoseconds() - convertStart) / 1000ULL);
+                        gPortStream.convertUsSum[kind] += us;
+                        gPortStream.convertCount[kind]++;
+                        if (us > gPortStream.convertMaxUs[kind])
+                            gPortStream.convertMaxUs[kind] = us;
+                        if (kind == 0)
+                            gPortStream.dffConverted++;
+                        else
+                            gPortStream.txdConverted++;
+                    }
+                }
 #else
                 ConvertBufferToObject(&ms_pStreamingBuffer[ch][ms_channel[ch].bufferOffset[i] * CDSTREAM_SECTOR_SIZE], index, ch);
 #endif
@@ -1800,6 +2113,293 @@ bool CStreaming::ProcessLoadingChannel(int32 ch)
     return true;
 }
 
+#if defined(PLATFORM_LINUX)
+// v1.0.4 (v54): GetNextFileOnCd with stream_dependency.h's rules. A file whose TXD, parent TXD or IFP is still being
+// read in a channel waits for it (PC read it, and on Android the dependency's channel could end second: "txd
+// missing"). A dependency not loaded is requested as PC does, with PC's flags. A priority request held back by a
+// queued dependency does not stop the reads: the non-priority walk takes that dependency first. The priority counter
+// is set to the priority requests really in the list, never to 0 while some wait (PC's L1927 reset)
+static int gPortPriorityResyncLogged;
+
+bool CStreaming::PortTxdSlotValid(int32 slot)
+{
+    return PortValidSlot(slot, TXDSTORE_SIZE) && CTxdStore::IsValidSlot(slot);
+}
+
+int32 CStreaming::PortCountPriorityRequests()
+{
+    int32 n = 0;
+    for (CStreamingInfo *p = ms_pStartRequestedList->GetNext(); p != ms_pEndRequestedList; p = p->GetNext())
+        if (p->IsFlagSet(STRFLAG_PRIORITY_LOAD))
+            n++;
+    return n;
+}
+
+void CStreaming::PortStreamStampReset(int32 index)
+{
+    if (index >= 0 && index < NUM_RESOURCE_IDS)
+        PortStreamStampClear(index);
+}
+
+void CStreaming::PortTakeStreamLines(char *out, int size)
+{
+    static const char *const classNames[PORT_LAT_CLASSES] = {"near", "model", "txd"};
+    const PortStreamCounters &c = gPortStream;
+    int used = 0;
+    out[0] = '\0';
+    if (size <= 0)
+        return;
+    used += snprintf(out + used, size - used,
+                     "[stream] converted %u dff, %u txd (%u near); deferred for a dependency in flight %u; txd missing "
+                     "%u, parent missing %u, txd file failed %u, read again %u; empty batches %u; priority resync %u, "
+                     "fallback %u (dependency first %u), wait %u, stale wait %u; invalid slots %u\n",
+                     c.dffConverted, c.txdConverted, c.nearDone, c.depDeferred, c.txdMissing, c.parentMissing,
+                     c.txdFileFailed, c.reread, c.emptyBatch, c.priorityResync, c.priorityFallback, c.hintPicked,
+                     c.priorityWait, c.inFlightStale, c.invalidSlot);
+    if (used < size - 1)
+        used += snprintf(out + used, size - used,
+                         "[stream] catch-up %u passes, %u conversions, %u stopped without progress, %u out of budget, "
+                         "%u with no request waiting; longest %.2f ms, overshoot %.2f ms; img reads %u, %.2f ms "
+                         "average, %.2f ms longest; convert dff %.2f/%.2f ms, txd %.2f/%.2f ms (average/longest)\n",
+                         c.catchUpPasses, c.catchUpConversions, c.catchUpNoProgress, c.catchUpBudgetOut,
+                         c.catchUpQueueEmpty, c.catchUpMaxUs / 1000.0, c.catchUpOvershootUs / 1000.0, c.imgReads,
+                         c.imgReads ? c.imgReadUsSum / 1000.0 / c.imgReads : 0.0, c.imgReadMaxUs / 1000.0,
+                         c.convertCount[0] ? c.convertUsSum[0] / 1000.0 / c.convertCount[0] : 0.0,
+                         c.convertMaxUs[0] / 1000.0,
+                         c.convertCount[1] ? c.convertUsSum[1] / 1000.0 / c.convertCount[1] : 0.0,
+                         c.convertMaxUs[1] / 1000.0);
+    for (int cls = 0; cls < PORT_LAT_CLASSES && used < size - 1; cls++)
+    {
+        const PortLatencyStats &l = gPortLatency;
+        if (l.count[cls] == 0)
+            continue;
+        used += snprintf(out + used, size - used,
+                         "[stream] latency %s: <=50 %u, 51-100 %u, 101-250 %u, 251-500 %u, 501-1000 %u, 1001-2000 %u, "
+                         ">2000 %u ms; longest %u ms; worst",
+                         classNames[cls], l.hist[cls][0], l.hist[cls][1], l.hist[cls][2], l.hist[cls][3],
+                         l.hist[cls][4], l.hist[cls][5], l.hist[cls][6], l.maxMs[cls]);
+        for (int k = 0; k < l.worstUsed[cls] && used < size - 1; k++)
+            used += snprintf(out + used, size - used, " %d (%u ms)", (int)l.worstId[cls][k], l.worstMs[cls][k]);
+        if (used < size - 1)
+            used += snprintf(out + used, size - used, "\n");
+    }
+    gPortStream.Reset();
+    gPortLatency.Reset();
+}
+
+int32 CStreaming::PortWalkRequests(int32 cdPosn, bool bUsePriority, const PortDepHints *prefer, PortDepHints *record)
+{
+    CStreamingInfo *pRequest, *pNextRequest;
+    int32 index;
+    PortCdPick pick, nearPick, hintPick;
+    pick.Reset();
+    nearPick.Reset();
+    hintPick.Reset();
+    const bool priorityTier = bUsePriority && ms_numPriorityRequests != 0;
+    const bool nearTier = PortNearTierActive(bUsePriority, ms_numPriorityRequests);
+
+    pRequest = ms_pStartRequestedList->GetNext();
+    while (pRequest != ms_pEndRequestedList)
+    {
+        index = (int32)(pRequest - ms_aInfoForModel);
+        pNextRequest = pRequest->GetNext();
+
+        if (priorityTier && !pRequest->IsFlagSet(STRFLAG_PRIORITY_LOAD))
+        {
+            pRequest = pNextRequest;
+            continue;
+        }
+
+        PortBlockKind block = PORT_BLOCK_NONE;
+        int32 dep = -1;
+        if (index < RESOURCE_ID_TXD)
+        {
+#if defined(PLATFORM_LINUX)
+            PortMaterialTexOnModelRemoved((int)index);
+#endif
+            CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(index);
+            int32 txd = pModelInfo ? pModelInfo->GetTexDictionary() : -1;
+            if (!pModelInfo || !PortTxdSlotValid(txd))
+            {
+                // no TXD slot to read it with (PC indexed the streaming info before the TXD range with -1): not
+                // readable, and not requested again
+                gPortStream.invalidSlot++;
+                PortStreamingMarkBroken(index, "its TXD slot is outside the TXD pool");
+                RemoveModel(index);
+                pRequest = pNextRequest;
+                continue;
+            }
+            dep = txd + RESOURCE_ID_TXD;
+            PortDepState s = PortClassifyDep(ms_aInfoForModel[dep].GetStatus(), false);
+            if (s == PORT_DEP_NEED_REQUEST)
+                RequestModel(dep, ms_aInfoForModel[index].GetFlags());
+            if (!PortDepAllowsRead(s))
+            {
+                block = PortBlockOf(s);
+                // a near model's TXD is near too (jeffers4_lae.txd, laeroads2s.txd)
+                if (gPortNearRequest[index])
+                    gPortNearRequest[dep] = 1;
+            }
+            else
+            {
+                int32 animIndex = pModelInfo->GetAnimFileIndex();
+                if (animIndex != -1)
+                {
+                    dep = animIndex + RESOURCE_ID_IFP;
+                    s = PortClassifyDep(ms_aInfoForModel[dep].GetStatus(), false);
+                    if (s == PORT_DEP_NEED_REQUEST)
+                        RequestModel(dep, STRFLAG_FORCE_LOAD);
+                    if (!PortDepAllowsRead(s))
+                        block = PortBlockOf(s);
+                }
+            }
+        }
+        else if (index < RESOURCE_ID_COL)
+        {
+            if (!PortTxdSlotValid(index - RESOURCE_ID_TXD))
+            {
+                gPortStream.invalidSlot++;
+                PortStreamingMarkBroken(index, "a TXD request for a slot the pool does not hold");
+                RemoveModel(index);
+                pRequest = pNextRequest;
+                continue;
+            }
+            int32 parentTxd = CTxdStore::GetParentTxdSlot(index - RESOURCE_ID_TXD);
+            if (parentTxd != -1)
+            {
+                if (!PortTxdSlotValid(parentTxd))
+                {
+                    gPortStream.invalidSlot++;
+                    PortStreamingMarkBroken(index, "its parent TXD slot is outside the TXD pool");
+                    RemoveModel(index);
+                    pRequest = pNextRequest;
+                    continue;
+                }
+                dep = parentTxd + RESOURCE_ID_TXD;
+                PortDepState s = PortClassifyDep(ms_aInfoForModel[dep].GetStatus(), false);
+                if (s == PORT_DEP_NEED_REQUEST)
+                    RequestModel(dep, STRFLAG_FORCE_LOAD);
+                if (!PortDepAllowsRead(s))
+                {
+                    block = PortBlockOf(s);
+                    if (gPortNearRequest[index])
+                        gPortNearRequest[dep] = 1;
+                }
+            }
+        }
+        else if (index >= RESOURCE_ID_IFP && index < RESOURCE_ID_RRR)
+        {
+            // model 7: its anims wait for it (unnamed)
+            if (CCutsceneMgr::IsCutsceneProcessing())
+                block = PORT_BLOCK_CONDITION;
+            else if (ms_aInfoForModel[MODEL_MALE01].GetStatus() != STRINFO_LOADED)
+            {
+                // a MALE01 waiting for a channel is a queued dependency the fallback can read; otherwise a rule
+                dep = MODEL_MALE01;
+                block = ms_aInfoForModel[MODEL_MALE01].GetStatus() == STRINFO_LOADREQUESTED ? PORT_BLOCK_QUEUED
+                                                                                         : PORT_BLOCK_CONDITION;
+            }
+        }
+
+        if (block != PORT_BLOCK_NONE)
+        {
+            if (block == PORT_BLOCK_IN_FLIGHT)
+                gPortStream.depDeferred++;
+            if (record && priorityTier)
+                record->Note(block, dep);
+            pRequest = pNextRequest;
+            continue;
+        }
+
+        uint32 posn = ms_aInfoForModel[index].GetCdPosn();
+        pick.Offer(index, posn, cdPosn);
+        if (nearTier && gPortNearRequest[index])
+            nearPick.Offer(index, posn, cdPosn);
+        if (prefer && prefer->Contains(index))
+            hintPick.Offer(index, posn, cdPosn);
+        pRequest = pNextRequest;
+    }
+
+    // a dependency a priority request waits for goes first, then a near file, then the image order
+    int32 hintIndex = hintPick.Result();
+    if (hintIndex != -1)
+    {
+        gPortStream.hintPicked++;
+        return hintIndex;
+    }
+    // Phase 7G: a near file goes ahead of the distant ones (ms_numPriorityRequests and the purge are untouched)
+    int32 nearIndex = nearPick.Result();
+    int32 nextOnCdIndex = pick.Result();
+    if (nearIndex != -1)
+    {
+        if (nearIndex != nextOnCdIndex && gPortNearPicksLogged < 4)
+        {
+            gPortNearPicksLogged++;
+            fprintf(stderr, "[streaming] near-camera request %d read ahead of the image order%s\n", (int)nearIndex,
+                    gPortNearPicksLogged == 4 ? "; no more are logged" : "");
+        }
+        return nearIndex;
+    }
+    return nextOnCdIndex;
+}
+
+int32 CStreaming::GetNextFileOnCd(int32 cdPosn, bool bUsePriority)
+{
+    PortDepHints hints;
+    hints.Reset();
+    int32 next = PortWalkRequests(cdPosn, bUsePriority, NULL, &hints);
+    if (next != -1)
+    {
+        if (bUsePriority && ms_numPriorityRequests != 0)
+            gPortInFlightWatch.Clear();
+        return next;
+    }
+    if (ms_numPriorityRequests == 0)
+        return -1;
+
+    // nothing readable while the counter says priority requests wait: the counter as the list has it (PC set it to 0)
+    int32 live = PortCountPriorityRequests();
+    if (live != ms_numPriorityRequests)
+    {
+        gPortStream.priorityResync++;
+        if (gPortPriorityResyncLogged < 4)
+        {
+            gPortPriorityResyncLogged++;
+            fprintf(stderr, "[streaming] priority counter %d resynced to the %d priority request(s) in the list%s\n",
+                    (int)ms_numPriorityRequests, (int)live, gPortPriorityResyncLogged == 4 ? "; no more are logged" : "");
+        }
+        ms_numPriorityRequests = PortResyncPriorityCount(live);
+    }
+    if (!bUsePriority)
+        return -1;  // the walk without the priority tier found nothing: there is nothing to read
+
+    // every priority request waits for a read in flight: wait for it, for so long, and only while a channel holds it
+    bool stale = false;
+    if (live > 0 && hints.inFlight && !hints.queued && !hints.condition)
+    {
+        bool inChannel = hints.flightCount == 0;
+        for (int k = 0; k < hints.flightCount && !inChannel; k++)
+        {
+            int32 dep = hints.flight[k];
+            for (int32 ch = 0; ch < 2; ch++)
+                for (int32 i = 0; i < NUM_STREAMING_CHANNEL_MODELS; i++)
+                    inChannel |= ms_channel[ch].status != STATUS_IDLE && ms_channel[ch].currentLoading[i] == dep;
+        }
+        stale = gPortInFlightWatch.Stale(PortMonoMs(), PORT_INFLIGHT_WAIT_MS) || !inChannel;
+    }
+    if (PortDecideNoPriorityCandidate(live, hints, stale) == PORT_PRI_WAIT)
+    {
+        gPortStream.priorityWait++;
+        return -1;
+    }
+    if (stale)
+        gPortStream.inFlightStale++;
+    gPortInFlightWatch.Clear();
+    if (live > 0)
+        gPortStream.priorityFallback++;
+    return PortWalkRequests(cdPosn, false, hints.count ? &hints : NULL, NULL);
+}
+#else
 int32 CStreaming::GetNextFileOnCd(int32 cdPosn, bool bUsePriority)
 {
     CStreamingInfo *pRequest, *pNextRequest;
@@ -1830,6 +2430,9 @@ int32 CStreaming::GetNextFileOnCd(int32 cdPosn, bool bUsePriority)
 
         if (index < RESOURCE_ID_TXD)
         {
+#if defined(PLATFORM_LINUX)
+            PortMaterialTexOnModelRemoved((int)index);
+#endif
             CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(index);
             int32 txd = pModelInfo->GetTexDictionary();
             int32 status = ms_aInfoForModel[txd + RESOURCE_ID_TXD].GetStatus();
@@ -1932,6 +2535,7 @@ int32 CStreaming::GetNextFileOnCd(int32 cdPosn, bool bUsePriority)
 
     return nextOnCdIndex;
 }
+#endif
 
 int32 CStreaming::GetCdImageOffset(int32 cdPosn)
 {
@@ -2049,16 +2653,26 @@ void CStreaming::RequestModelStream(int32 ch)
 
     ms_aInfoForModel[index].GetCdPosnAndSize(startPosn, size);
 
+#if defined(PLATFORM_LINUX)
+    bool portSetBigModel = false;
+#endif
     if (size > ms_streamingBufferSize)
     {
         if (ch == 1 || ms_channel[1].status != STATUS_IDLE)
             return;
         ms_bLoadingBigModel = true;
 #if defined(PLATFORM_LINUX)
+        portSetBigModel = true;
         gPortEvictions.bigModelLoads++;
 #endif
     }
 
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): the priority tier holds for this batch only when its first file is a priority request: the
+    // fallback of GetNextFileOnCd may give a non-priority file (a dependency a priority request waits for) while the
+    // counter still counts priority requests, and PC's test broke at the first file and read 0 bytes
+    const bool portPriorityGate = ms_numPriorityRequests != 0 && ms_aInfoForModel[index].IsFlagSet(STRFLAG_PRIORITY_LOAD);
+#endif
     for (i = 0; i < NUM_STREAMING_CHANNEL_MODELS && index != -1; i++)
     {
         if (ms_aInfoForModel[index].GetStatus() != STRINFO_LOADREQUESTED)
@@ -2066,31 +2680,87 @@ void CStreaming::RequestModelStream(int32 ch)
 
         ms_aInfoForModel[index].GetCdPosnAndSize(posn, size);
 
+#if defined(PLATFORM_LINUX)
+        if (PortBatchStopsAtNonPriority(portPriorityGate, ms_numPriorityRequests,
+                                        ms_aInfoForModel[index].IsFlagSet(STRFLAG_PRIORITY_LOAD) != 0))
+            break;
+#else
         if (ms_numPriorityRequests != 0 && !ms_aInfoForModel[index].IsFlagSet(STRFLAG_PRIORITY_LOAD))
             break;
+#endif
 
         if (index < RESOURCE_ID_TXD)
         {
+#if defined(PLATFORM_LINUX)
+            PortMaterialTexOnModelRemoved((int)index);
+#endif
             CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(index);
+#if defined(PLATFORM_LINUX)
+            if (!pModelInfo || !PortTxdSlotValid(pModelInfo->GetTexDictionary()))
+                break;
+#endif
             if (bIsLoadingPed && pModelInfo->GetModelType() == MI_TYPE_PED)
                 break;
             if (bIsLoadingLargeFile && pModelInfo->GetModelType() == MI_TYPE_VEHICLE)
                 break;
 
             int32 txd = pModelInfo->GetTexDictionary() + RESOURCE_ID_TXD;
+#if defined(PLATFORM_LINUX)
+            // v1.0.4 (v54): a TXD being read goes with its model only from earlier in this batch (converted first);
+            // one in the other channel may end after this read, the "txd missing" of port_TECNO_KL4_v53.log
+            {
+                bool inBatch = false;
+                for (int32 k = 0; k < numIndex; k++)
+                    inBatch |= aIndex[k] == txd;
+                if (!PortDepAllowsRead(PortClassifyDep(ms_aInfoForModel[txd].GetStatus(), inBatch)))
+                    break;
+            }
+#else
             if (ms_aInfoForModel[txd].GetStatus() != STRINFO_LOADED &&
                 ms_aInfoForModel[txd].GetStatus() != STRINFO_LOADING)
                 break;
+#endif
 
             int32 animIndex = pModelInfo->GetAnimFileIndex();
             if (animIndex != -1)
             {
                 animIndex += RESOURCE_ID_IFP;
+#if defined(PLATFORM_LINUX)
+                bool inBatch = false;
+                for (int32 k = 0; k < numIndex; k++)
+                    inBatch |= aIndex[k] == animIndex;
+                if (!PortDepAllowsRead(PortClassifyDep(ms_aInfoForModel[animIndex].GetStatus(), inBatch)))
+                    break;
+#else
                 if (ms_aInfoForModel[animIndex].GetStatus() != STRINFO_LOADED &&
                     ms_aInfoForModel[animIndex].GetStatus() != STRINFO_LOADING)
                     break;
+#endif
             }
         }
+#if defined(PLATFORM_LINUX)
+        else if (index < RESOURCE_ID_COL)
+        {
+            // v1.0.4 (v54): a TXD with a parent goes only when the parent is loaded or earlier in this batch (PC read
+            // the next TXDs on the disc without looking: "parent txd missing")
+            if (!PortTxdSlotValid(index - RESOURCE_ID_TXD))
+                break;
+            int32 parent = CTxdStore::GetParentTxdSlot(index - RESOURCE_ID_TXD);
+            if (parent != -1)
+            {
+                if (!PortTxdSlotValid(parent))
+                    break;
+                parent += RESOURCE_ID_TXD;
+                bool inBatch = false;
+                for (int32 k = 0; k < numIndex; k++)
+                    inBatch |= aIndex[k] == parent;
+                if (!PortDepAllowsRead(PortClassifyDep(ms_aInfoForModel[parent].GetStatus(), inBatch)))
+                    break;
+            }
+            if (bIsLoadingLargeFile && size > 200)
+                break;
+        }
+#endif
         else if (index >= RESOURCE_ID_IFP && index < RESOURCE_ID_RRR)
         {
             if (CCutsceneMgr::IsCutsceneProcessing() || ms_aInfoForModel[MODEL_MALE01].GetStatus() != STRINFO_LOADED)
@@ -2141,6 +2811,19 @@ void CStreaming::RequestModelStream(int32 ch)
     for (; i < NUM_STREAMING_CHANNEL_MODELS; i++)
         ms_channel[ch].currentLoading[i] = -1;
 
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): nothing was taken (the first file stopped the batch): no read of 0 sectors, the channel stays idle
+    if (numIndex == 0)
+    {
+        gPortStream.emptyBatch++;
+        if (portSetBigModel)
+            ms_bLoadingBigModel = false;
+        return;
+    }
+    gPortReadsStarted++;
+    gPortStream.imgReads++;
+    gPortReadStartNs[ch] = PortNanoseconds();
+#endif
     CdStreamRead(ch, ms_pStreamingBuffer[ch], startPosn, totalSize);
 
     ms_channel[ch].status = STATUS_LOADING;
@@ -2569,6 +3252,32 @@ void CStreaming::RemoveAllUnusedModels()
     }
 }
 
+#if defined(PLATFORM_LINUX)
+// v1.0.4 (v54): the memory watch's trim (osw_linux.cpp's MemoryTick) in a mission: RemoveAllUnusedModels as it is,
+// but a model a script asked for (STRFLAG_MISSION_REQUIRED) or the game keeps (STRFLAG_DONTDELETE) stays loaded with its
+// flags. PC's loop above removes every unreferenced model from 1000 on and clears its flags, which is what ReInit wants
+// (a new game drops them all) but took a DYOM object between its HAS_MODEL_LOADED and its CREATE_OBJECT when the trim
+// came in between. The vehicles' part (RemoveLoadedVehicle) already keeps them (CarIsCandateForRemoval)
+int32 CStreaming::PortTrimUnusedModels()
+{
+    int32 removed = 0;
+    for (int32 i = 0; i < 50; i++)
+        RemoveLoadedVehicle();
+
+    for (int32 i = 1000; i < RESOURCE_ID_TXD; i++)
+    {
+        if (ms_aInfoForModel[i].GetStatus() == STRINFO_LOADED && CModelInfo::GetModelInfo(i) &&
+            CModelInfo::GetModelInfo(i)->GetNumRefs() == 0 &&
+            !ms_aInfoForModel[i].IsFlagSet(STRFLAG_DONTDELETE | STRFLAG_MISSION_REQUIRED))
+        {
+            RemoveModel(i);
+            ms_aInfoForModel[i].ClearFlags();
+            removed++;
+        }
+    }
+    return removed;
+}
+#endif
 void CStreaming::RemoveUnusedModelsInLoadedList()
 {
 }
@@ -3101,6 +3810,11 @@ bool CStreaming::RemoveUnusedTxds(int32 memory)
 // compares i with both ends of the txd range, which its loop has turned into pointers
 bool CStreaming::IsTxdUsedByRequestedModels(int32 txd)
 {
+#if defined(PLATFORM_LINUX)
+    // Secondary dictionaries requested for live materials have no queued DFF owner.
+    if (PortMaterialTexAwaitingTxd(txd))
+        return true;
+#endif
     CStreamingInfo *pRequest = ms_pStartRequestedList->GetNext();
     int32 index;
 
@@ -3130,11 +3844,22 @@ bool CStreaming::IsTxdUsedByRequestedModels(int32 txd)
                 if (CModelInfo::GetModelInfo(index)->GetTexDictionary() == txd)
                     return true;
             }
+#if defined(PLATFORM_LINUX)
+            // v1.0.4 (v54): the resource in the channel, not the loop's counter (PC's test of i was never true, so a
+            // child TXD being read did not keep its parent: the parent was dropped before its read)
+            else if (index >= RESOURCE_ID_TXD && index < RESOURCE_ID_COL)
+            {
+                if (CStreaming::PortTxdSlotValid(index - RESOURCE_ID_TXD) &&
+                    CTxdStore::GetParentTxdSlot(index - RESOURCE_ID_TXD) == txd)
+                    return true;
+            }
+#else
             else if (i >= RESOURCE_ID_TXD && i < RESOURCE_ID_COL)
             {
                 if (CTxdStore::GetParentTxdSlot(index - RESOURCE_ID_TXD) == txd)
                     return true;
             }
+#endif
         }
         index = ms_channel[1].currentLoading[i];
         if (index != -1)
@@ -3144,11 +3869,22 @@ bool CStreaming::IsTxdUsedByRequestedModels(int32 txd)
                 if (CModelInfo::GetModelInfo(index)->GetTexDictionary() == txd)
                     return true;
             }
+#if defined(PLATFORM_LINUX)
+            // v1.0.4 (v54): the resource in the channel, not the loop's counter (PC's test of i was never true, so a
+            // child TXD being read did not keep its parent: the parent was dropped before its read)
+            else if (index >= RESOURCE_ID_TXD && index < RESOURCE_ID_COL)
+            {
+                if (CStreaming::PortTxdSlotValid(index - RESOURCE_ID_TXD) &&
+                    CTxdStore::GetParentTxdSlot(index - RESOURCE_ID_TXD) == txd)
+                    return true;
+            }
+#else
             else if (i >= RESOURCE_ID_TXD && i < RESOURCE_ID_COL)
             {
                 if (CTxdStore::GetParentTxdSlot(index - RESOURCE_ID_TXD) == txd)
                     return true;
             }
+#endif
         }
     }
 
@@ -3302,6 +4038,8 @@ void CStreaming::RequestSpecialModel(int32 index, const char *pName, int32 flags
     // the slot gets another file: what was broken about the last one does not hold for it
     if (index >= 0 && index < RESOURCE_ID_TXD)
         gPortModelFailures[index] = 0;
+    // v1.0.4 (v54): and its request's clock starts again (stream_telemetry.h)
+    PortStreamStampReset(index);
 #endif
 
     if (pModelInfo->GetNumRefs() > 0)

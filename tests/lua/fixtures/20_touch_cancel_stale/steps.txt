@@ -1,0 +1,16 @@
+# REG-176: a pause or lost focus releases every held button once (ACTION_CANCEL too); a removed button's old handle is refused
+reset
+frames 2
+press A
+press B
+frames 1
+expect_held 2
+remember B
+releaseall
+frames 2
+expect_held 0
+expect_log releases 2
+expect_buttons 1
+press_stale
+expect_nolog invalid button handle
+expect_held 0

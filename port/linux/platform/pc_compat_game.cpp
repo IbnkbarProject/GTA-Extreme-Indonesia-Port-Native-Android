@@ -1,3 +1,4 @@
+#include "pool_controls.h"
 // What the PC 1.0 bridge (pc_compat_bridge.cpp) reaches in the game: the PC
 // globals, struct fields and functions that GTA Extreme Indonesia v7.1's CLEO
 // scripts and DYOM's scr.scm use. Every address and offset below was checked
@@ -5,9 +6,14 @@
 // (HANDOFF.md, Phase 4); nothing else is mapped, and an access anywhere else
 // is logged as unmapped.
 #include "pc_compat_game.h"
+#include "platform.h"
 
 #include "limits.h"
 #include "pc_compat_bridge.h"
+#include "cleo_input.h"          // v1.1.0 (56) P02: the virtual keys
+#include "pc_compat_weapon_info.h"
+#include "pc_keyboard_mirror.h"   // v1.1.0 (56) P02
+#include "win32_virtual.h"        // v1.1.0 (56) P02
 
 #include "Animation/AnimBlendClumpData.h"
 #include "Control/cheat.h"
@@ -15,6 +21,7 @@
 #include "Control/script.h"
 #include "Collision/ColPoint.h"
 #include "Core/Camera.h"
+#include "Core/Pad.h"
 #include "Core/Physical.h"
 #include "Core/Pools.h"
 #include "Vehicles/Heli.h"  // the vehicle pool's slot size on 32-bit targets (Pools.h: CPool<CVehicle, CHeli>)
@@ -36,6 +43,7 @@
 #include "Text/text.h"
 #include "Vehicles/Automobile.h"
 #include "Vehicles/Vehicle.h"
+#include "Weapons/WeaponInfo.h"
 
 #include <rphanim.h>
 
@@ -779,6 +787,93 @@ bool SaveSlotRead(uint32_t offset, int size, uint32_t *value)
     return ReadBytes(&FrontEndMenuManager.m_field15f, 1, offset, size, value);
 }
 
+// 0xBA6818 FrontEndMenuManager (0xBA6748) + 0xD0 m_ControlMethod (Frontend.h:468: 0 mouse+kb, 1 joypad)
+bool ControlMethodRead(uint32_t offset, int size, uint32_t *value)
+{
+    return ReadBytes(&FrontEndMenuManager.m_ControlMethod, 1, offset, size, value);
+}
+
+// 0xB610E0: PC 1.0 US continuous millisecond timer (keeps ticking while paused; RZL hold-repeat & splash timers)
+bool ContinuousClockRead(uint32_t offset, int size, uint32_t *value)
+{
+    uint32_t ms = win32_virtual::TickMillis(PortNanoseconds());
+    return ReadBytes(&ms, 4, offset, size, value);
+}
+
+// 0xB7CEE4..0xB7CEEB CWorld::Players[0] + 0x14C..0x153 (player.h:185-192):
+// DoesNotGetTired, FastReload, FireProof, MaxHealth, MaxArmour, bGetOutOfJailFree, bFreeHealthCare, bCanDoDriveBy
+bool PlayerAbilitiesRead(uint32_t offset, int size, uint32_t *value)
+{
+    if (size <= 0 || offset + (uint32_t)size > 8u)
+        return false;
+    CPlayerInfo &p = CWorld::Players[0];
+    uint8_t packed[8] = {
+        (uint8_t)(p.DoesNotGetTired ? 1 : 0),
+        (uint8_t)(p.FastReload ? 1 : 0),
+        (uint8_t)(p.FireProof ? 1 : 0),
+        p.MaxHealth,
+        p.MaxArmour,
+        (uint8_t)(p.bGetOutOfJailFree ? 1 : 0),
+        (uint8_t)(p.bFreeHealthCare ? 1 : 0),
+        (uint8_t)(p.bCanDoDriveBy ? 1 : 0),
+    };
+    return ReadBytes(packed, 8, offset, size, value);
+}
+
+bool PlayerAbilitiesWrite(uint32_t offset, int size, uint32_t value)
+{
+    if (size <= 0 || offset + (uint32_t)size > 8u)
+        return false;
+    CPlayerInfo &p = CWorld::Players[0];
+    uint8_t packed[8] = {
+        (uint8_t)(p.DoesNotGetTired ? 1 : 0),
+        (uint8_t)(p.FastReload ? 1 : 0),
+        (uint8_t)(p.FireProof ? 1 : 0),
+        p.MaxHealth,
+        p.MaxArmour,
+        (uint8_t)(p.bGetOutOfJailFree ? 1 : 0),
+        (uint8_t)(p.bFreeHealthCare ? 1 : 0),
+        (uint8_t)(p.bCanDoDriveBy ? 1 : 0),
+    };
+    if (!WriteBytes(packed, 8, offset, size, value))
+        return false;
+    p.DoesNotGetTired = packed[0] != 0;
+    p.FastReload = packed[1] != 0;
+    p.FireProof = packed[2] != 0;
+    p.MaxHealth = packed[3];
+    p.MaxArmour = packed[4];
+    p.bGetOutOfJailFree = packed[5] != 0;
+    p.bFreeHealthCare = packed[6] != 0;
+    p.bCanDoDriveBy = packed[7] != 0;
+    return true;
+}
+
+// 0xC8AAB8 aWeaponInfo[NUM_WEAPON_INFOS] (WeaponInfo.cpp:11, stride 0x70 bytes; RZL weapon mods/backup)
+bool WeaponInfoRead(uint32_t offset, int size, uint32_t *value)
+{
+    uint32_t slot = offset / pc_weapon_info::kPcStride;
+    uint32_t fieldOff = offset % pc_weapon_info::kPcStride;
+    if (slot >= (uint32_t)NUM_WEAPON_INFOS || fieldOff + (uint32_t)size > pc_weapon_info::kPcStride)
+        return false;
+    return pc_weapon_info::AccessEntry(aWeaponInfo[slot], fieldOff, size, false, value);
+}
+
+bool WeaponInfoWrite(uint32_t offset, int size, uint32_t value)
+{
+    uint32_t slot = offset / pc_weapon_info::kPcStride;
+    uint32_t fieldOff = offset % pc_weapon_info::kPcStride;
+    if (slot >= (uint32_t)NUM_WEAPON_INFOS || fieldOff + (uint32_t)size > pc_weapon_info::kPcStride)
+        return false;
+    return pc_weapon_info::AccessEntry(aWeaponInfo[slot], fieldOff, size, true, &value);
+}
+
+// 0x400088 PE FileHeader.TimeDateStamp LSB (0xCA on 1.0 US, matching kVersionBytes)
+const UInt8 kVersionPeStampLsb = 0xCA;
+bool PeVersionStampRead(uint32_t offset, int size, uint32_t *value)
+{
+    return ReadBytes(&kVersionPeStampLsb, 1, offset, size, value);
+}
+
 // 0x8D44F8 TrainConfigs[16][16] (Train.cpp; CTrain::CreateMissionTrain)
 bool TrainsRead(uint32_t offset, int size, uint32_t *value)
 {
@@ -1155,6 +1250,121 @@ void AddGlobal(uint32_t address, uint32_t size, const char *name, bool (*read)(u
     PcBridgeAddGlobal(&global);
 }
 
+// ---- v1.1.0 (56) P02: the PC's keyboard states and the virtual user32.dll (pc_keyboard_mirror.h, win32_virtual.h)
+
+// CKeyboardState is 312 int16 here as on the PC (no padding), so the engine's own fields are the PC's offsets
+typedef char KeyboardStateIsThePcs[sizeof(CKeyboardState) == pc_keyboard::kSize ? 1 : -1];
+
+int16_t *KeyFields(CKeyboardState &state)
+{
+    return (int16_t *)&state;
+}
+
+bool VirtualDown(int vk, void *)
+{
+    if (PortPoolButtonForKey(vk) >= 0 && PortPoolControlsActive()) return false;
+    return PortCleoIsVirtualKeyDown(vk) != 0;
+}
+
+bool VirtualWasDown(int vk, void *)
+{
+    if (PortPoolButtonForKey(vk) >= 0 && PortPoolControlsActive()) return false;
+    return PortCleoWasVirtualKeyDown(vk) != 0;
+}
+
+bool CallerDown(int vk, void *)
+{
+    if (PortPoolButtonForKey(vk) >= 0 && PortPoolControlsActive()) return false;
+    return PortCleoIsVirtualKeyDownForCaller(vk) != 0;
+}
+
+bool TempKeysRead(uint32_t offset, int size, uint32_t *value)
+{
+    return pc_keyboard::Read(KeyFields(CPad::TempKeyState), VirtualDown, NULL, offset, size, value);
+}
+
+bool OldKeysRead(uint32_t offset, int size, uint32_t *value)
+{
+    return pc_keyboard::Read(KeyFields(CPad::OldKeyState), VirtualWasDown, NULL, offset, size, value);
+}
+
+bool NewKeysRead(uint32_t offset, int size, uint32_t *value)
+{
+    return pc_keyboard::Read(KeyFields(CPad::NewKeyState), VirtualDown, NULL, offset, size, value);
+}
+
+bool TempKeysWrite(uint32_t offset, int size, uint32_t value)
+{
+    return pc_keyboard::Write(KeyFields(CPad::TempKeyState), offset, size, value);
+}
+
+bool OldKeysWrite(uint32_t offset, int size, uint32_t value)
+{
+    return pc_keyboard::Write(KeyFields(CPad::OldKeyState), offset, size, value);
+}
+
+bool NewKeysWrite(uint32_t offset, int size, uint32_t value)
+{
+    return pc_keyboard::Write(KeyFields(CPad::NewKeyState), offset, size, value);
+}
+
+bool CallLoaderVersion(uint32_t, const uint32_t *args, int count, uint32_t *result)
+{
+    *result = 0;
+    if (count != 3) return false;
+    uint8_t *out[3];
+    for (int i = 0; i < 3; ++i) {
+        uint32_t length = 1;
+        out[i] = (uint8_t *)PcBridgeResolve(args[i], &length, true);
+        if (!out[i] || length != 1) return false;
+    }
+    return win32_virtual::LoaderVersion(out[0], out[1], out[2]);
+}
+
+bool CallCleoVersion(uint32_t, const uint32_t *, int count, uint32_t *result)
+{
+    if (count || !result) return false;
+    *result = win32_virtual::kScriptAbi;
+    return true;
+}
+
+bool CallTickCount(uint32_t, const uint32_t *, int count, uint32_t *result)
+{
+    if (count || !result) return false;
+    *result = win32_virtual::TickMillis(PortNanoseconds());
+    return true;
+}
+
+bool CallGetAsyncKeyState(uint32_t, const uint32_t *args, int count, uint32_t *result)
+{
+    if (count != 1)
+        return false;
+    *result = win32_virtual::KeyState(CallerDown(win32_virtual::KeyOf(args[0]), NULL));
+    return true;
+}
+
+bool CallGetKeyState(uint32_t, const uint32_t *args, int count, uint32_t *result)
+{
+    if (count != 1)
+        return false;
+    *result = win32_virtual::KeyState(CallerDown(win32_virtual::KeyOf(args[0]), NULL));
+    return true;
+}
+
+bool CallGetKeyboardState(uint32_t, const uint32_t *args, int count, uint32_t *result)
+{
+    *result = 0;  // FALSE
+    if (count != 1)
+        return false;
+    uint32_t room = (uint32_t)win32_virtual::kKeyboardStateBytes;
+    uint8_t *out = (uint8_t *)PcBridgeResolve(args[0], &room, true);
+    if (!out || room < (uint32_t)win32_virtual::kKeyboardStateBytes)
+        return true;
+    win32_virtual::FillKeyboardState(out, CallerDown, NULL);
+    *result = 1;  // TRUE
+    return true;
+}
+
 bool gRegistered;
 
 }  // namespace
@@ -1198,7 +1408,13 @@ void PortPcBridgeInitialise()
     AddGlobal(0xB7449C, 4, "CPools::ms_pObjectPool", ObjectPoolRead, NULL);
     AddGlobal(0xB7CB64, 4, "CTimer::ms_fTimeScale", TimeScaleRead, TimeScaleWrite);
     AddGlobal(0xB7CE84, 4, "CWorld::Players[0].LastTimeBigGunFired", BigGunRead, BigGunWrite);
+    AddGlobal(0xB7CEE4, 8, "CWorld::Players[0].AbilitiesAndCaps", PlayerAbilitiesRead, PlayerAbilitiesWrite);
+    AddGlobal(0xB610E0, 4, "gContinuousClockMs", ContinuousClockRead, NULL);
+    AddGlobal(0xBA6818, 1, "FrontEndMenuManager.m_ControlMethod", ControlMethodRead, NULL);
     AddGlobal(0xBA68A7, 1, "FrontEndMenuManager.m_field15f", SaveSlotRead, NULL);
+    AddGlobal(pc_weapon_info::kPcBase, (uint32_t)NUM_WEAPON_INFOS * pc_weapon_info::kPcStride, "aWeaponInfo",
+              WeaponInfoRead, WeaponInfoWrite);
+    AddGlobal(0x400088, 1, "PE TimeDateStamp LSB (1.0 US)", PeVersionStampRead, NULL);
     {
         Int32 count;
         PortTrainConfigs(&count);
@@ -1230,6 +1446,17 @@ void PortPcBridgeInitialise()
                       "CCamera::Find3rdPersonCamTargetVector");
     PcBridgeAddNative(0x6D1080, true, PCB_ANY_THIS, 0, CallGetVehicleAppearance, "CVehicle::GetVehicleAppearance");
     PcBridgeAddNative(0x6FC580, false, 0, 21, CallRegisterCorona, "CCoronas::RegisterCorona");
+
+    // v1.1.0 (56) P02
+    AddGlobal(pc_keyboard::kTempAddress, pc_keyboard::kSize, "CPad::TempKeyState", TempKeysRead, TempKeysWrite);
+    AddGlobal(pc_keyboard::kOldAddress, pc_keyboard::kSize, "CPad::OldKeyState", OldKeysRead, OldKeysWrite);
+    AddGlobal(pc_keyboard::kNewAddress, pc_keyboard::kSize, "CPad::NewKeyState", NewKeysRead, NewKeysWrite);
+    PcBridgeAddNative(win32_virtual::kLoaderVersion, false, 0, 3, CallLoaderVersion, "modloader!GetLoaderVersion");
+    PcBridgeAddStdcallNative(win32_virtual::kCleoVersion, 0, CallCleoVersion, "CLEO!_CLEO_GetVersion@0");
+    PcBridgeAddStdcallNative(win32_virtual::kTickCount, 0, CallTickCount, "kernel32!GetTickCount");
+    PcBridgeAddStdcallNative(win32_virtual::kGetAsyncKeyState, 1, CallGetAsyncKeyState, "user32!GetAsyncKeyState");
+    PcBridgeAddStdcallNative(win32_virtual::kGetKeyState, 1, CallGetKeyState, "user32!GetKeyState");
+    PcBridgeAddStdcallNative(win32_virtual::kGetKeyboardState, 1, CallGetKeyboardState, "user32!GetKeyboardState");
 }
 
 // v1.0.1: Ped.cpp's player climb cap, off while a script has 0x5E91CE NOPed (ZCapWrite)

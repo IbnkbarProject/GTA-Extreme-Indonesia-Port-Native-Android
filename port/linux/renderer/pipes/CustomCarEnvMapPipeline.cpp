@@ -17,6 +17,7 @@
 #include "RwStuff/VisibilityPlugins.h"
 
 #include "../glue/custompipes.h"
+#include "../../platform/display_tuning.h"
 
 extern "C" bool PortPerfReflections();  // port/linux/platform/perf_tuning.cpp
 
@@ -442,15 +443,14 @@ void CClouds::RenderHorizon()
 
     // PC D3D9: also Type D3DLIGHT_DIRECTIONAL, Range 1000, Falloff 0, Attenuation0 1, which a directional light doesn't use
 #if defined(GTA_FIXES)
-    // Fix from SilentPatch (MIT, by Silent; this part by aap): no diffuse or ambient from the specular light, as PC's
-    // pipeline under GTA_FIXES (src/Game/Pipes/MBR/CustomCarEnvMapPipeline.cpp has the cause)
-    specularLight.Diffuse.red = 0.0f;
-    specularLight.Diffuse.green = 0.0f;
-    specularLight.Diffuse.blue = 0.0f;
+    // Keep SilentPatch's separate light slot and scorched-mesh guard. Blend from its
+    // zero-fill lighting to the original PC coefficients in the existing specular pass.
+    const int fill = display_tuning::CarFill();
+    specularLight.Diffuse.red = specularLight.Diffuse.green = specularLight.Diffuse.blue =
+        display_tuning::Diffuse(fill);
     specularLight.Diffuse.alpha = 1.0f;
-    specularLight.Ambient.red = 0.0f;
-    specularLight.Ambient.green = 0.0f;
-    specularLight.Ambient.blue = 0.0f;
+    specularLight.Ambient.red = specularLight.Ambient.green = specularLight.Ambient.blue =
+        display_tuning::Ambient(fill);
     specularLight.Ambient.alpha = 1.0f;
 #else
     specularLight.Diffuse.red = 0.25f;

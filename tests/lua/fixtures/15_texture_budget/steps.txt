@@ -1,0 +1,10 @@
+# REG-174: 8 MiB of textures per script: the third 1024x1024 is refused (nil, logged), a release makes room
+write_png moonloader/resource/a.png 1024 1024
+write_png moonloader/resource/b.png 1024 1024
+write_png moonloader/resource/c.png 1024 1024
+reset
+frames 2
+expect_log third nil
+expect_log over the script's texture budget
+expect_log after release true
+expect_textures 2

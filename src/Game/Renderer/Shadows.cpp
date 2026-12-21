@@ -39,6 +39,9 @@
 
 // the launcher's Shadows setting (platform/shadow_quality.cpp): 0 off, 1 low, 2 PC's full path
 extern "C" int PortShadowQuality();
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/shadow_policy.h"
+#endif
 
 // Android's (its Shadows.cpp:31; libGTASA's DWARF has it): nothing on PC reads it, the first of this file's .data (8d5220)
 UInt32 Colours[8] = {0xffffffff, 0xff0000ff, 0x00ff00ff, 0x0000ffff, 0xffff00ff, 0xff00ffff, 0x00ffffff, 0x000000ff};
@@ -580,7 +583,12 @@ void CShadows::StoreShadowForVehicle(CVehicle *pVehicle, VEH_SHD_TYPE VehicleSha
             else
                 bIsPlayerVehicle = (pVehicle == FindPlayerVehicle());
 
+#if defined(PLATFORM_LINUX)
+            if (shadow_policy::DynamicCar(PortShadowQuality(),
+                    pVehicle->m_vecMoveSpeed.Magnitude() * CTimer::GetTimeStep() > 0.1f, bIsPlayerVehicle))
+#else
             if (pVehicle->m_vecMoveSpeed.Magnitude() * CTimer::GetTimeStep() > 0.1f || bIsPlayerVehicle)
+#endif
             {
                 if (pVehicle->GetMatrix().GetUp().z > 0.0f)
                 {
@@ -676,6 +684,24 @@ void CShadows::StoreShadowForPedObject(CEntity *pPed, float ShadowDisplacementX,
         return;
 #endif
     CVector ShadowPos;
+#if defined(PLATFORM_LINUX)
+    if (PortShadowQuality() == 1)
+    {
+        if (!gpShadowPedTex || (pPed->GetIsTypePed() && ((CPed *)pPed)->m_nPhysicalFlags.bIsInWater))
+            return;
+        // The root bone moves with the animation. Anchor the patch to the entity instead.
+        ShadowPos = pPed->GetPosition();
+        const CVector &sun = CTimeCycle::m_VectorToSun[CTimeCycle::m_CurrentStoredValue];
+        const shadow_policy::Contact contact = shadow_policy::PedContact(sun.x, sun.y);
+        ShadowDisplacementX = contact.dx;
+        ShadowDisplacementY = contact.dy;
+        ShadowFrontX = contact.frontX;
+        ShadowFrontY = contact.frontY;
+        ShadowSideX = contact.sideX;
+        ShadowSideY = contact.sideY;
+    }
+    else
+#endif
     ((CPed *)pPed)->GetBonePosition(ShadowPos, BONETAG_ROOT, false);
     float DistSqr = (ShadowPos.x - TheCamera.GetPosition().x) * (ShadowPos.x - TheCamera.GetPosition().x) +
                     (ShadowPos.y - TheCamera.GetPosition().y) * (ShadowPos.y - TheCamera.GetPosition().y);
@@ -713,6 +739,10 @@ void CShadows::StoreShadowForPedObject(CEntity *pPed, float ShadowDisplacementX,
 void CShadows::StoreRealTimeShadow(CPhysical *pPhysical, float ShadowDisplacementX, float ShadowDisplacementY,
                                    float ShadowFrontX, float ShadowFrontY, float ShadowSideX, float ShadowSideY)
 {
+#if defined(PLATFORM_LINUX)
+    if (!shadow_policy::Cameras(PortShadowQuality()))
+        return;
+#endif
     CRealTimeShadow *pRealTimeShadow = pPhysical->m_pRealTimeShadow;
     if (!pRealTimeShadow)
         return;
@@ -875,6 +905,13 @@ void CShadows::SetRenderModeForShadowType(UInt8 ShadowType)
 // It adds a pass that draws each shadow stored OnWater onto the water's waves, in 2 by 2 quads
 void CShadows::RenderStoredShadows()
 {
+#if defined(PLATFORM_LINUX)
+    if (PortShadowQuality() == 0)
+    {
+        ShadowsStoredToBeRendered = 0;
+        return;
+    }
+#endif
     CVector ShadowPos;
     CColPoint TestColPoint;
     UInt8 lightingMult;
@@ -1049,6 +1086,10 @@ void CShadows::RenderStoredShadows()
 // is drawn
 void CShadows::RenderStaticShadows()
 {
+#if defined(PLATFORM_LINUX)
+    if (PortShadowQuality() != 2)
+        return;
+#endif
     RenderBuffer::ClearRenderBuffer();
 
     RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);

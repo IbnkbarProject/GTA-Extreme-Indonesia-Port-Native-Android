@@ -1,0 +1,10 @@
+[
+  {"id":"M56-mouse-aim-as-fire","kind":"cpp","suite":"key_state","covers":"REG-215",
+   "file":"port/linux/platform/window_sdl2.cpp","find":"if (touchButtons & 2u) buttons |= SDL_BUTTON_RMASK;","replace":"if (touchButtons & 2u) buttons |= SDL_BUTTON_LMASK;"},
+  {"id":"M56-mouse-tap-lost","kind":"cpp","suite":"key_state","covers":"REG-215",
+   "file":"port/linux/platform/key_state.h","find":"held_[1] || mouseTap_[0]","replace":"held_[1]"},
+  {"id":"M56-mouse-pin-rmb","kind":"java","suite":"FloatingShortcutTest","covers":"REG-047",
+   "file":"port/android/app/src/main/java/mu/alma/gtasa/port/FloatingShortcut.java","find":"name(\"RMB\", 0x02, true);","replace":"name(\"RMB\", 0x01, true);"},
+  {"id":"M56-anim-peak-last","kind":"cpp","suite":"v56_perf","covers":"REG-277",
+   "file":"port/linux/platform/animation_timing.h","find":"if (cost > peak) peak = cost;","replace":"peak = cost;"}
+]

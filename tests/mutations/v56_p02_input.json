@@ -1,0 +1,398 @@
+[
+ {
+  "id": "M56-P02-ascii-lower",
+  "covers": "REG-223",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))",
+  "replace": "    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))"
+ },
+ {
+  "id": "M56-P02-func-off-by-one",
+  "covers": "REG-223",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "        return 0x70 + field;  // VK_F1..VK_F12",
+  "replace": "        return 0x6F + field;  // VK_F1..VK_F12"
+ },
+ {
+  "id": "M56-P02-named-swap",
+  "covers": "REG-223",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "{\"kLSHIFT\", 0xA0},       {\"kRSHIFT\", 0xA1},",
+  "replace": "{\"kRSHIFT\", 0xA1},       {\"kLSHIFT\", 0xA0},"
+ },
+ {
+  "id": "M56-P02-numpad-enter-vk",
+  "covers": "REG-223",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "{\"kNUMPAD_ENTER\", 0}",
+  "replace": "{\"kNUMPAD_ENTER\", 0x0D}"
+ },
+ {
+  "id": "M56-P02-named-base",
+  "covers": "REG-223",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "const int kNamedBase = 268;",
+  "replace": "const int kNamedBase = 267;"
+ },
+ {
+  "id": "M56-P02-engine-ignored",
+  "covers": "REG-224",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "    if (value != 0)\n        return value;\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P02-virtual-ignored",
+  "covers": "REG-224",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "    return vk && down && down(vk, ctx) ? kDown : 0;",
+  "replace": "    return 0;"
+ },
+ {
+  "id": "M56-P02-read-bound",
+  "covers": "REG-224",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "    if ((size != 1 && size != 2 && size != 4) || offset >= kSize || (uint32_t)size > kSize - offset)\n        return false;\n    uint32_t out = 0;",
+  "replace": "    if ((size != 1 && size != 2 && size != 4) || offset >= kSize)\n        return false;\n    uint32_t out = 0;"
+ },
+ {
+  "id": "M56-P02-read-size3",
+  "covers": "REG-224",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "    if ((size != 1 && size != 2 && size != 4) || offset >= kSize || (uint32_t)size > kSize - offset)\n        return false;\n    uint32_t out = 0;",
+  "replace": "    if (size < 1 || size > 4 || offset >= kSize || (uint32_t)size > kSize - offset)\n        return false;\n    uint32_t out = 0;"
+ },
+ {
+  "id": "M56-P02-read-byte-order",
+  "covers": "REG-224",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "        uint32_t byte = (at & 1) ? (uint32_t)(field >> 8) : (uint32_t)(field & 0xFF);",
+  "replace": "        uint32_t byte = (at & 1) ? (uint32_t)(field & 0xFF) : (uint32_t)(field >> 8);"
+ },
+ {
+  "id": "M56-P02-write-bound",
+  "covers": "REG-224",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "    if (!engine || (size != 1 && size != 2 && size != 4) || offset >= kSize || (uint32_t)size > kSize - offset)",
+  "replace": "    if (!engine || (size != 1 && size != 2 && size != 4) || offset >= kSize)"
+ },
+ {
+  "id": "M56-P02-write-high-byte",
+  "covers": "REG-224",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_keyboard_mirror.h",
+  "find": "            field = (uint16_t)((field & 0x00FF) | (byte << 8));",
+  "replace": "            field = (uint16_t)(byte << 8);"
+ },
+ {
+  "id": "M56-P02-was-not-captured",
+  "covers": "REG-225",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/key_state.h",
+  "find": "            if (IsDown(vk))\n                was_[vk >> 3] |= (unsigned char)(1u << (vk & 7));\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P02-was-kept-on-release",
+  "covers": "REG-225",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        memset(slotLatched_, 0, sizeof(slotLatched_));\n        memset(was_, 0, sizeof(was_));\n        memset(sites_, 0, sizeof(sites_));\n        ClearTyping();",
+  "replace": "        memset(slotLatched_, 0, sizeof(slotLatched_));\n        memset(sites_, 0, sizeof(sites_));\n        ClearTyping();"
+ },
+ {
+  "id": "M56-P02-just-ignores-was",
+  "covers": "REG-225",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/key_state.h",
+  "find": "    bool JustPressed(int vk) const { return IsDown(vk) && !WasDown(vk); }",
+  "replace": "    bool JustPressed(int vk) const { return IsDown(vk); }"
+ },
+ {
+  "id": "M56-P02-was-raw-down",
+  "covers": "REG-225",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/key_state.h",
+  "find": "            if (IsDown(vk))\n                was_",
+  "replace": "            if (Down(vk))\n                was_"
+ },
+ {
+  "id": "M56-P02-old-reads-now",
+  "covers": "REG-225",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_compat_game.cpp",
+  "find": "pc_keyboard::Read(KeyFields(CPad::OldKeyState), VirtualWasDown, NULL",
+  "replace": "pc_keyboard::Read(KeyFields(CPad::OldKeyState), VirtualDown, NULL"
+ },
+ {
+  "id": "M56-P02-new-readonly",
+  "covers": "REG-225",
+  "kind": "cpp",
+  "suite": "pc_keyboard_mirror",
+  "file": "port/linux/platform/pc_compat_game.cpp",
+  "find": "\"CPad::NewKeyState\", NewKeysRead, NewKeysWrite);",
+  "replace": "\"CPad::NewKeyState\", NewKeysRead, NULL);"
+ },
+ {
+  "id": "M56-P02-lib-any",
+  "covers": "REG-226",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/win32_virtual.h",
+  "find": "    if (SameNoCase(base, \"user32.dll\") || SameNoCase(base, \"user32\"))\n        return kUser32;\n    return 0;",
+  "replace": "    return kUser32;"
+ },
+ {
+  "id": "M56-P02-lib-prefix",
+  "covers": "REG-226",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/win32_virtual.h",
+  "find": "    return *a == *b;",
+  "replace": "    return true;"
+ },
+ {
+  "id": "M56-P02-lib-path",
+  "covers": "REG-226",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/win32_virtual.h",
+  "find": "        if (*p == '\\\\' || *p == '/')",
+  "replace": "        if (*p == '/')"
+ },
+ {
+  "id": "M56-P02-proc-nocase",
+  "covers": "REG-226",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/win32_virtual.h",
+  "find": "    if (strcmp(name, \"GetAsyncKeyState\") == 0)",
+  "replace": "    if (SameNoCase(name, \"GetAsyncKeyState\"))"
+ },
+ {
+  "id": "M56-P02-proc-any-lib",
+  "covers": "REG-226",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/win32_virtual.h",
+  "find": "    if (library != kUser32 || !name)",
+  "replace": "    if (!name)"
+ },
+ {
+  "id": "M56-P02-keystate-zero-ext",
+  "covers": "REG-227",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/win32_virtual.h",
+  "find": "const uint32_t kKeyDown = 0xFFFF8000u;",
+  "replace": "const uint32_t kKeyDown = 0x8000u;"
+ },
+ {
+  "id": "M56-P02-keystate-bit0",
+  "covers": "REG-227",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/win32_virtual.h",
+  "find": "const uint32_t kKeyDown = 0xFFFF8000u;",
+  "replace": "const uint32_t kKeyDown = 0xFFFF8001u;"
+ },
+ {
+  "id": "M56-P02-keyboard-byte",
+  "covers": "REG-227",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/win32_virtual.h",
+  "find": "const uint8_t kKeyboardDown = 0x80;",
+  "replace": "const uint8_t kKeyboardDown = 0x01;"
+ },
+ {
+  "id": "M56-P02-stdcall-pop",
+  "covers": "REG-228",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/pc_compat_bridge.cpp",
+  "find": "    int wantedPop = native.method || native.calleePops ? 0 : native.count;",
+  "replace": "    int wantedPop = native.method ? 0 : native.count;"
+ },
+ {
+  "id": "M56-P02-stdcall-flag",
+  "covers": "REG-228",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/pc_compat_bridge.cpp",
+  "find": "    Native native = {false, 0, count, function, name, true};",
+  "replace": "    Native native = {false, 0, count, function, name, false};"
+ },
+ {
+  "id": "M56-P02-cdecl-flag",
+  "covers": "REG-228",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/pc_compat_bridge.cpp",
+  "find": "    Native native = {method, thisAddress, count, function, name, false};",
+  "replace": "    Native native = {method, thisAddress, count, function, name, true};"
+ },
+ {
+  "id": "M56-P02-unknown-lib-continues",
+  "covers": "REG-229",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "            Log(\"%s: library \\\"%s\\\" (0AA2) is not available on Android; script stopped\", ctx.name, name);\n            return false;",
+  "replace": "            Log(\"%s: library \\\"%s\\\" (0AA2) is not available on Android; script stopped\", ctx.name, name);\n            SetResult(script, 0);\n            SetCondition(script, true);\n            return true;"
+ },
+ {
+  "id": "M56-P02-proc-missing-true",
+  "covers": "REG-229",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "    uint32_t address = win32_virtual::ProcAddress(handle, name);\n    SetResult(script, (Int32)address);\n    SetCondition(script, address != 0);",
+  "replace": "    uint32_t address = win32_virtual::ProcAddress(handle, name);\n    SetResult(script, (Int32)address);\n    SetCondition(script, true);"
+ },
+ {
+  "id": "M56-P02-caller-not-cleared",
+  "covers": "REG-229",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "    PcBridgeCall(address, method, self, arguments, (int)count, (int)pop, &result);\n    PortCleoSetCallerSlot(-1);",
+  "replace": "    PcBridgeCall(address, method, self, arguments, (int)count, (int)pop, &result);"
+ },
+ {
+  "id": "M56-P02-aa2-old-stop",
+  "covers": "REG-229",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "        return LibraryCommand(ctx, script, opcode);",
+  "replace": "        return false;"
+ },
+ {
+  "id": "M56-P02-caller-no-latch",
+  "covers": "REG-229",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/cleo_input.cpp",
+  "find": "    return gCallerSlot >= 0 ? PortCleoIsVirtualKeyDownFor(gCallerSlot, vk) : PortCleoIsVirtualKeyDown(vk);",
+  "replace": "    return PortCleoIsVirtualKeyDown(vk);"
+ },
+ {
+  "id": "M56-P02-caller-unbounded",
+  "covers": "REG-229",
+  "kind": "cpp",
+  "suite": "win32_input",
+  "file": "port/linux/platform/cleo_input.cpp",
+  "find": "    gCallerSlot = slot >= 0 && slot < key_state::kSlots ? slot : -1;",
+  "replace": "    gCallerSlot = slot;"
+ },
+ {
+  "id": "M56-P02-e10-inverted",
+  "covers": "REG-222",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "void H_0E10(Call &c) { c.io.Condition(c.engine.MouseWheel(true)); }",
+  "replace": "void H_0E10(Call &c) { c.io.Condition(c.engine.MouseWheel(false)); }"
+ },
+ {
+  "id": "M56-P02-e23-int",
+  "covers": "REG-222",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "void H_0E23(Call &c) { c.io.ResultFloat(c.engine.MouseSensitivity()); }",
+  "replace": "void H_0E23(Call &c) { c.io.ResultInt((int)c.engine.MouseSensitivity()); }"
+ },
+ {
+  "id": "M56-P02-e3d-no-range",
+  "covers": "REG-222",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "    c.io.Condition(vk > 0 && vk < 256 && c.engine.KeyJustPressed(vk));",
+  "replace": "    c.io.Condition(c.engine.KeyJustPressed(vk));"
+ },
+ {
+  "id": "M56-P02-e3e-sticks",
+  "covers": "REG-222",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "    c.io.Condition(pad >= 0 && pad < kPads && button >= kFirstPadButton && button <= kLastPadButton &&",
+  "replace": "    c.io.Condition(pad >= 0 && pad < kPads && button >= 0 && button <= kLastPadButton &&"
+ },
+ {
+  "id": "M56-P02-e3e-last",
+  "covers": "REG-222",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "button >= kFirstPadButton && button <= kLastPadButton &&",
+  "replace": "button >= kFirstPadButton && button < kLastPadButton &&"
+ },
+ {
+  "id": "M56-P02-e3e-order",
+  "covers": "REG-222",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "    int pad = c.io.Int(), button = c.io.Int();\n    c.io.Condition(pad >= 0",
+  "replace": "    int button = c.io.Int(), pad = c.io.Int();\n    c.io.Condition(pad >= 0"
+ },
+ {
+  "id": "M56-P02-e67-pad",
+  "covers": "REG-222",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "    c.io.Condition(pad >= 0 && pad < kPads && c.engine.AimPressed(pad));",
+  "replace": "    c.io.Condition(c.engine.AimPressed(pad));"
+ },
+ {
+  "id": "M56-P02-f13-badpad",
+  "covers": "REG-222",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "    c.io.ResultInt(pad >= 0 && pad < kPads ? c.engine.PadIdleMs(pad) : 0);",
+  "replace": "    c.io.ResultInt(c.engine.PadIdleMs(pad));"
+ },
+ {
+  "id": "M56-P02-e8d-unverified",
+  "covers": "REG-222",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_status.def",
+  "find": "CLEO_EXT_ROW(0x0E68, EXT_CLEOPLUS, UNSUPPORTED, ANY, 0, \"not_implemented\")",
+  "replace": "CLEO_EXT_ROW(0x0E68, EXT_CLEOPLUS, NATIVE, ANY, H_0E67, \"guessed\")"
+ }
+]

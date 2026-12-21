@@ -45,6 +45,7 @@
 #include "../Core/ModelIds.h"
 #if defined(PLATFORM_LINUX)
 #include "../../../port/linux/platform/gtaind_formats.h"
+#include "../../../port/linux/platform/radar_shape.h"  // v1.1.0 (56) P08
 #endif
 
 // in the reverse of the original's .bss order (ba8300-ba86bb), as the precompiled header lays out the last defined
@@ -153,6 +154,142 @@ CSprite2d CRadar::RadarBlipSprites[MAX_RADAR_SPRITE_BLIPS];
 // Maths.h's DEGTORAD: libGTASA's rows 1169:38 and 1325:98 put the multiply and the divide in one column (was written
 // out, `x * PI / 180.0f`)
 
+#if defined(PLATFORM_LINUX)
+// v1.1.0 (56) P08: the round mask's corner fans (the corner and kArcSteps + 1 points on its quarter circle) and the
+// native border's vertices (radar_shape.h)
+static RwIm2DVertex gPortRadarFan[radar_shape::kArcSteps + 2];
+static RwIm2DVertex gPortRadarRing[(4 * radar_shape::kArcSteps + 1) * 2];
+
+static void PortRadarSetVertex(RwIm2DVertex *v, float x, float y, float z, int alpha)
+{
+    RwIm2DVertexSetScreenX(v, x);
+    RwIm2DVertexSetScreenY(v, y);
+    RwIm2DVertexSetScreenZ(v, z);
+    RwIm2DVertexSetRecipCameraZ(v, CSprite2d::RecipNearClip);
+    RwIm2DVertexSetIntRGBA(v, 0, 0, 0, alpha);
+}
+
+static void PortRadarFanVertex(int i, float x, float y)
+{
+    PortRadarSetVertex(&gPortRadarFan[i], x, y, CSprite2d::NearScreenZ, 0);
+}
+
+static void PortRadarStrip(RwIm2DVertex *vertices, int count)
+{
+    void *shade, *alphaTest;
+    RwRenderStateGet(rwRENDERSTATESHADEMODE, &shade);
+    RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTION, &alphaTest);
+    RwRenderStateSet(rwRENDERSTATESHADEMODE, (void *)rwSHADEMODEGOURAUD);
+    RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, (void *)rwALPHATESTFUNCTIONALWAYS);
+    void *raster, *vertexAlpha, *srcBlend, *destBlend, *zTest, *zWrite;
+    RwRenderStateGet(rwRENDERSTATETEXTURERASTER, &raster);
+    RwRenderStateGet(rwRENDERSTATEVERTEXALPHAENABLE, &vertexAlpha);
+    RwRenderStateGet(rwRENDERSTATESRCBLEND, &srcBlend);
+    RwRenderStateGet(rwRENDERSTATEDESTBLEND, &destBlend);
+    RwRenderStateGet(rwRENDERSTATEZTESTENABLE, &zTest);
+    RwRenderStateGet(rwRENDERSTATEZWRITEENABLE, &zWrite);
+    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, NULL);
+    RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
+    RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
+    RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
+    RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)FALSE);
+    RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
+    RwIm2DRenderPrimitive_BUGFIX(rwPRIMTYPETRISTRIP, vertices, count);
+    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, raster);
+    RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, vertexAlpha);
+    RwRenderStateSet(rwRENDERSTATESRCBLEND, srcBlend);
+    RwRenderStateSet(rwRENDERSTATEDESTBLEND, destBlend);
+    RwRenderStateSet(rwRENDERSTATEZTESTENABLE, zTest);
+    RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, zWrite);
+    RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, alphaTest);
+    RwRenderStateSet(rwRENDERSTATESHADEMODE, shade);
+}
+
+// One untextured strip below the blips. Degenerate triangles join adjacent rows.
+static void PortRadarSquareShade(float left, float top, float right, float bottom)
+{
+    const int n = 12;
+    static RwIm2DVertex grid[n * (2 * (n + 1) + 2)];
+    int count = 0;
+    for (int row = 0; row < n; ++row)
+    {
+        for (int col = 0; col <= n; ++col)
+        {
+            float u = (float)col / n;
+            for (int side = 0; side < 2; ++side)
+            {
+                float v = (float)(row + side) / n;
+                RwIm2DVertex point;
+                PortRadarSetVertex(&point, left+(right-left)*u, top+(bottom-top)*v, CSprite2d::NearScreenZ,
+                                   radar_shape::ShadeAlpha(2*u-1, 2*v-1));
+                if (col == 0 && side == 0 && row != 0)
+                {
+                    grid[count] = grid[count-1];
+                    ++count;
+                    grid[count++] = point;
+                }
+                grid[count++] = point;
+            }
+        }
+    }
+    PortRadarStrip(grid, count);
+}
+
+// hud.cpp, in place of hud.txd's radardisc when its shape is not the radar's (PortRadarBorderKind): a black ring
+// whose inner edge is the round mask's own polygon (the same angles, the same TransformRadarPointToScreenSpace, so
+// never an oval of its own or a gap), or a black square frame just outside the square map. Shape-specific widths at 720
+// lines (radar_shape::BorderPixels). The render states it changes are put back
+void PortRadarDrawNativeBorder()
+{
+    int kind = PortRadarBorderKind();
+    if (kind == radar_shape::BORDER_TEXTURE)
+        return;
+    float t = radar_shape::BorderPixels((float)RsGlobal.screenHeight, kind);
+    if (kind == radar_shape::BORDER_NATIVE_SQUARE)
+    {
+        CVector2D a, b;
+        CRadar::TransformRadarPointToScreenSpace(a, CVector2D(-1.0f, 1.0f));
+        CRadar::TransformRadarPointToScreenSpace(b, CVector2D(1.0f, -1.0f));
+        float left = a.x < b.x ? a.x : b.x, right = a.x < b.x ? b.x : a.x;
+        float top = a.y < b.y ? a.y : b.y, bottom = a.y < b.y ? b.y : a.y;
+        PortRadarSquareShade(left, top, right, bottom);
+        // Round both mask edges to framebuffer pixels. Cover the seam by one pixel.
+        t = (float)(int)(t + 0.5f);
+        left = (float)(int)(left + 0.5f) + 1.0f;
+        top = (float)(int)(top + 0.5f) + 1.0f;
+        right = (float)(int)(right + 0.5f) - 1.0f;
+        bottom = (float)(int)(bottom + 0.5f) - 1.0f;
+        CRGBA black(0, 0, 0, 255);
+        CSprite2d::DrawRect(CRect(left - t, top - t, right + t, top), black);
+        CSprite2d::DrawRect(CRect(left - t, bottom, right + t, bottom + t), black);
+        CSprite2d::DrawRect(CRect(left - t, top, left, bottom), black);
+        CSprite2d::DrawRect(CRect(right, top, right + t, bottom), black);
+        return;
+    }
+    CVector2D centre, inner;
+    CRadar::TransformRadarPointToScreenSpace(centre, CVector2D(0.0f, 0.0f));
+    const int steps = 4 * radar_shape::kArcSteps;
+    static RwIm2DVertex fade[(steps + 1) * 2];
+    for (int k = 0; k <= steps; k++)
+    {
+        CVector2D at;
+        float outerX, outerY;
+        radar_shape::RingPoint(k, &at.x, &at.y);
+        CRadar::TransformRadarPointToScreenSpace(inner, at);
+        // A strip with a repeated centre covers the entire disc, not just the rim.
+        PortRadarSetVertex(&fade[k * 2], centre.x, centre.y, CSprite2d::NearScreenZ,
+                           radar_shape::ShadeAlpha(0.f, 0.f));
+        PortRadarSetVertex(&fade[k * 2 + 1], inner.x, inner.y, CSprite2d::NearScreenZ,
+                           radar_shape::ShadeAlpha(1.f, 0.f));
+        radar_shape::Outward(centre.x, centre.y, inner.x, inner.y, t, &outerX, &outerY);
+        PortRadarSetVertex(&gPortRadarRing[k * 2], inner.x, inner.y, CSprite2d::NearScreenZ, 255);
+        PortRadarSetVertex(&gPortRadarRing[k * 2 + 1], outerX, outerY, CSprite2d::NearScreenZ, 255);
+    }
+    PortRadarStrip(fade, (steps + 1) * 2);
+    PortRadarStrip(gPortRadarRing, (steps + 1) * 2);
+}
+
+#endif
 // The mask's numbers are its shape: the radar's square has 4 corners, and each corner's rounding is a fan of 8 points,
 // the corner and 7 on its quarter circle (6 steps of HALFPI / 6)
 void CRadar::DrawRadarMask()
@@ -181,12 +318,25 @@ void CRadar::DrawRadarMask()
     RwIm2DRenderPrimitive_BUGFIX(rwPRIMTYPETRIFAN, CSprite2d::maVertices, 4);
 
 #if defined(PLATFORM_LINUX)
-    // radarrect.asi: the mask stays a square
+    // v1.1.0 (56) P08: the shape radar_shape.h resolved (launcher.conf radarshape, hud.txd's radardisc,
+    // radarrect.asi): a square keeps the square; round corners as PC's, in radar_shape::kArcSteps steps a quarter
+    // instead of 6, the polygon the native ring's inner edge follows (PortRadarDrawNativeBorder: no gap, no overlap)
+    PortRadarShapeNote(RsGlobal.screenWidth, RsGlobal.screenHeight);
     int32 roundedCorners = PortRadarRectEnabled() ? 0 : 4;
     for (i = 0; i < roundedCorners; i++)
+    {
+        TransformRadarPointToScreenSpace(screenPt[0], radarCorners[i]);
+        PortRadarFanVertex(0, screenPt[0].x, screenPt[0].y);
+        for (j = 0; j <= radar_shape::kArcSteps; j++)
+        {
+            radar_shape::ArcPoint(i, j, &radarPt.x, &radarPt.y);
+            TransformRadarPointToScreenSpace(screenPt[1], radarPt);
+            PortRadarFanVertex(j + 1, screenPt[1].x, screenPt[1].y);
+        }
+        RwIm2DRenderPrimitive_BUGFIX(rwPRIMTYPETRIFAN, gPortRadarFan, radar_shape::kArcSteps + 2);
+    }
 #else
     for (i = 0; i < 4; i++)
-#endif
     {
         radarPt = radarCorners[i];
         TransformRadarPointToScreenSpace(screenPt[0], radarPt);
@@ -199,6 +349,7 @@ void CRadar::DrawRadarMask()
         CSprite2d::SetMaskVertices(8, (float *)screenPt, CSprite2d::NearScreenZ);
         RwIm2DRenderPrimitive_BUGFIX(rwPRIMTYPETRIFAN, CSprite2d::maVertices, 8);
     }
+#endif
 
     RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, (void *)rwALPHATESTFUNCTIONGREATER);
 }

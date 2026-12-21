@@ -1,0 +1,165 @@
+# Generated from port/linux/platform/moon_api.def by gen_moon_ui.py: name, group, impl, status, note (- for none)
+main	script	CORE	SUPPORTED	the script's main function runs as a thread once the file has run
+wait	script	CORE	SUPPORTED	milliseconds of game time; wait(0) = the next frame
+lua_thread.create	script	CORE	SUPPORTED	up to 128 threads in all; 2 ms of Lua per frame for every script together
+print	script	CORE	SUPPORTED	to moonloader/moonloader.log
+require	script	CORE	SUPPORTED	source modules from script-local lib then moonloader/lib (a.b = lib/a/b.lua or lib/a/b/init.lua), cached, a cycle is an error; no bytecode, no C modules
+thisScript	script	CORE	PARTIAL	name, author, version, description from the script_* calls; no reload/unload methods
+script_name	script	CORE	SUPPORTED	-
+script_author	script	CORE	SUPPORTED	-
+script_version	script	CORE	SUPPORTED	-
+script_version_number	script	CORE	SUPPORTED	thisScript().version_num
+script_authors	script	CORE	SUPPORTED	author list and first author
+script_description	script	CORE	SUPPORTED	-
+script_properties	script	CORE	PARTIAL	accepted and kept; no property changes behaviour
+script_dependencies	script	CORE	PARTIAL	accepted and kept; dependencies are not fetched
+inicfg	script	CORE	SUPPORTED	require 'inicfg': load/save under moonloader/config/<name>.ini, saved atomically (tmp, .bak, rename), a damaged file falls back to its .bak
+getWorkingDirectory	script	CORE	PARTIAL	the current script folder's path; io is not available to open files there
+isSampAvailable	script	CORE	SUPPORTED	always false: there is no SA-MP on Android
+isSampLoaded	script	CORE	SUPPORTED	always false: there is no SA-MP on Android
+isSampfuncsLoaded	script	CORE	SUPPORTED	always false: there is no SAMPFUNCS on Android
+isCleoLoaded	script	CORE	SUPPORTED	true: the native CLEO runtime is part of the game
+localClock	script	CORE	SUPPORTED	seconds since the game started (monotonic)
+getGameTimer	script	CORE	SUPPORTED	game time in milliseconds
+getDistanceBetweenCoords2d	script	CORE	SUPPORTED	-
+getDistanceBetweenCoords3d	script	CORE	SUPPORTED	-
+memory.read	memory	CORE	PARTIAL	PC addresses only through the bridge's mapped globals (pc_compat_bridge); no raw native memory
+memory.write	memory	CORE	PARTIAL	PC addresses only through the bridge's mapped globals (pc_compat_bridge); no raw native memory
+readMemory	memory	CORE	PARTIAL	as memory.read
+writeMemory	memory	CORE	PARTIAL	as memory.write
+memory.getint8	memory	CORE	PARTIAL	signed 8-bit, mapped PC globals only
+memory.getuint8	memory	CORE	PARTIAL	unsigned 8-bit, mapped PC globals only
+memory.getint16	memory	CORE	PARTIAL	signed 16-bit, mapped PC globals only
+memory.getuint16	memory	CORE	PARTIAL	unsigned 16-bit, mapped PC globals only
+memory.getint32	memory	CORE	PARTIAL	signed 32-bit, mapped PC globals only
+memory.getuint32	memory	CORE	PARTIAL	unsigned 32-bit, mapped PC globals only
+memory.setint8	memory	CORE	PARTIAL	as memory.write with width 1
+memory.setuint8	memory	CORE	PARTIAL	as memory.write with width 1
+memory.setint16	memory	CORE	PARTIAL	as memory.write with width 2
+memory.setuint16	memory	CORE	PARTIAL	as memory.write with width 2
+memory.setint32	memory	CORE	PARTIAL	as memory.write with width 4
+memory.setuint32	memory	CORE	PARTIAL	as memory.write with width 4
+callFunction	memory	NONE	UNSUPPORTED	calls a PC function by address: no arbitrary native calls
+callMethod	memory	NONE	UNSUPPORTED	calls a PC method by address: no arbitrary native calls
+getModuleHandle	memory	CORE	PARTIAL	built-in CLEO, Mod Loader, MoonLoader and limited user32/kernel32 compatibility handles only
+getModuleProcAddress	memory	CORE	PARTIAL	symbolic IDs for allowlisted exports only, no native function pointers
+isPlayerPlaying	player	ENGINE	SUPPORTED	-
+getPlayerMoney	player	ENGINE	SUPPORTED	player 0 (PLAYER_HANDLE)
+givePlayerMoney	player	ENGINE	SUPPORTED	player 0; negative takes money
+storeWantedLevel	player	ENGINE	SUPPORTED	player 0
+alterWantedLevel	player	ENGINE	SUPPORTED	player 0, level 0..6
+doesCharExist	player	ENGINE	SUPPORTED	false for a stale or invalid handle (no error)
+isCharDead	player	ENGINE	SUPPORTED	-
+isCharInAnyCar	player	ENGINE	SUPPORTED	-
+isCharOnFoot	player	ENGINE	SUPPORTED	-
+isCharInCar	player	ENGINE	SUPPORTED	-
+storeCarCharIsInNoSave	player	ENGINE	SUPPORTED	-1 when on foot
+getCharCoordinates	player	ENGINE	SUPPORTED	-
+setCharCoordinates	player	ENGINE	SUPPORTED	-
+getCharHeading	player	ENGINE	SUPPORTED	degrees; the car's heading while in one, as the script command
+setCharHeading	player	ENGINE	SUPPORTED	degrees; ignored in a car, as the script command
+getCharHealth	player	ENGINE	SUPPORTED	-
+setCharHealth	player	ENGINE	SUPPORTED	-
+getCharArmour	player	ENGINE	SUPPORTED	-
+getCharModel	player	ENGINE	SUPPORTED	-
+giveWeaponToChar	player	ENGINE	SUPPORTED	-
+doesVehicleExist	vehicle	ENGINE	SUPPORTED	false for a stale or invalid handle (no error)
+getCarCoordinates	vehicle	ENGINE	SUPPORTED	-
+setCarCoordinates	vehicle	ENGINE	SUPPORTED	-
+getCarHeading	vehicle	ENGINE	SUPPORTED	degrees
+setCarHeading	vehicle	ENGINE	SUPPORTED	degrees
+getCarHealth	vehicle	ENGINE	SUPPORTED	-
+setCarHealth	vehicle	ENGINE	SUPPORTED	-
+getCarModel	vehicle	ENGINE	SUPPORTED	-
+getCarSpeed	vehicle	ENGINE	SUPPORTED	as GET_CAR_SPEED
+requestModel	vehicle	ENGINE	SUPPORTED	-
+hasModelLoaded	vehicle	ENGINE	SUPPORTED	-
+loadAllModelsNow	vehicle	ENGINE	SUPPORTED	-
+markModelAsNoLongerNeeded	vehicle	ENGINE	SUPPORTED	-
+createCar	vehicle	ENGINE	SUPPORTED	the model must be loaded and the pool have room, else -1
+markCarAsNoLongerNeeded	vehicle	ENGINE	SUPPORTED	as MARK_CAR_AS_NO_LONGER_NEEDED
+setTimeOfDay	world	ENGINE	SUPPORTED	-
+getTimeOfDay	world	ENGINE	SUPPORTED	hours, minutes
+forceWeatherNow	world	ENGINE	SUPPORTED	-
+getCurrentWeather	world	ENGINE	SUPPORTED	the weather now (old weather type)
+getActiveInterior	world	ENGINE	SUPPORTED	-
+getGroundZFor3dCoord	world	ENGINE	SUPPORTED	-
+addOneOffSound	world	ENGINE	SUPPORTED	-
+printStringNow	world	ENGINE	SUPPORTED	-
+printHelpString	world	ENGINE	SUPPORTED	-
+isKeyDown	input	ENGINE	PARTIAL	the touch controls' and keyboard's virtual keys (no key while DYOM takes text); no physical PC keyboard state
+isKeyJustPressed	input	ENGINE	PARTIAL	as isKeyDown
+wasKeyPressed	input	ENGINE	PARTIAL	rising edge of the virtual key snapshot
+wasKeyReleased	input	ENGINE	PARTIAL	falling edge except while DYOM takes text
+getAllChars	player	ENGINE	SUPPORTED	snapshot of occupied ped handles
+getAllVehicles	vehicle	ENGINE	SUPPORTED	snapshot of occupied vehicle handles
+getCurrentCharWeapon	player	ENGINE	SUPPORTED	weapon type in the active slot
+getAmmoInCharWeapon	player	ENGINE	SUPPORTED	total in the matching weapon slot, zero when absent
+taskKillCharOnFoot	player	ENGINE	PARTIAL	on-foot primary task for up to 3 seconds
+taskShootAtCoord	player	ENGINE	PARTIAL	on-foot firearms only, 1 to 3000 ms
+getHeadingFromVector2d	world	CORE	SUPPORTED	degrees from forward in [0,360)
+isPointOnScreen	render	CORE	PARTIAL	projected center only; ignores radius
+doesFileExist	script	CORE	PARTIAL	PNG and MP3 resource files in the moonloader sandbox
+getCharSpeed	player	ENGINE	SUPPORTED	movement speed in game units per second
+getCarSpeedVector	vehicle	ENGINE	PARTIAL	world-space engine velocity, no local-space transform
+releaseWeather	world	ENGINE	SUPPORTED	return to the weather cycle
+getCursorPos	input	NONE	UNSUPPORTED	no mouse cursor on a touch screen: use gtaind.addArea / gtaind.getTouch
+showCursor	input	NONE	UNSUPPORTED	no mouse cursor on a touch screen
+setVirtualKeyDown	input	NONE	UNSUPPORTED	would press keys for other scripts and the controls: not exposed
+getScreenResolution	render	CORE	SUPPORTED	the game's render size in pixels
+convert3DCoordsToScreen	render	ENGINE	SUPPORTED	x, y in pixels; nil behind the camera
+convertGameScreenCoordsToWindowScreenCoords	render	CORE	SUPPORTED	640 x 448 to pixels
+convertWindowScreenCoordsToGameScreenCoords	render	CORE	SUPPORTED	pixels to 640 x 448
+renderCreateFont	render	RENDER	PARTIAL	the game's four font styles stand in for Windows faces (pricedown, gothic, menu, sans); 8 fonts per script
+renderReleaseFont	render	RENDER	SUPPORTED	-
+renderFontDrawText	render	RENDER	PARTIAL	one line, game font characters; colour tags are not parsed
+renderGetFontDrawTextLength	render	RENDER	SUPPORTED	the game font's width in pixels
+renderGetFontDrawHeight	render	RENDER	SUPPORTED	-
+renderDrawBox	render	RENDER	SUPPORTED	-
+renderDrawBoxWithBorder	render	RENDER	SUPPORTED	-
+renderDrawLine	render	RENDER	SUPPORTED	width 1..64
+renderLoadTextureFromFile	render	RENDER	PARTIAL	PNG from moonloader/ or moonloader/resource/ only, loaded in the Lua tick (never while drawing), longest side 1024, 8 MiB per script
+renderReleaseTexture	render	RENDER	SUPPORTED	-
+renderDrawTexture	render	RENDER	SUPPORTED	with rotation in degrees and an ARGB tint
+renderGetTextureSize	render	RENDER	SUPPORTED	-
+renderDrawPolygon	render	NONE	UNSUPPORTED	not ported: draw with renderDrawBox / renderDrawLine
+renderBegin	render	NONE	UNSUPPORTED	Direct3D 9 primitives do not exist on GLES
+renderEnd	render	NONE	UNSUPPORTED	Direct3D 9 primitives do not exist on GLES
+renderVertex	render	NONE	UNSUPPORTED	Direct3D 9 primitives do not exist on GLES
+renderColor	render	NONE	UNSUPPORTED	Direct3D 9 primitives do not exist on GLES
+renderSetRenderState	render	NONE	UNSUPPORTED	Direct3D 9 render states do not exist on GLES
+getD3DDevice	render	NONE	UNSUPPORTED	there is no Direct3D device
+gtaind.addButton	touch	TOUCH	SUPPORTED	a drawn button (x, y, w, h in 0..1 of the screen, label, toggle); 16 per script
+gtaind.addArea	touch	TOUCH	SUPPORTED	an invisible touch area, the widgets' backend
+gtaind.removeButton	touch	TOUCH	SUPPORTED	-
+gtaind.setButtonPosition	touch	TOUCH	SUPPORTED	-
+gtaind.setButtonSize	touch	TOUCH	SUPPORTED	-
+gtaind.setButtonOpacity	touch	TOUCH	SUPPORTED	0.1..1
+gtaind.setButtonVisible	touch	TOUCH	SUPPORTED	hiding releases it
+gtaind.setButtonLabel	touch	TOUCH	SUPPORTED	-
+gtaind.isButtonHeld	touch	TOUCH	SUPPORTED	-
+gtaind.wasButtonPressed	touch	TOUCH	SUPPORTED	each press seen once
+gtaind.wasButtonReleased	touch	TOUCH	SUPPORTED	each release seen once (a lost finger and a pause count)
+gtaind.getButtonToggle	touch	TOUCH	SUPPORTED	-
+gtaind.setButtonToggle	touch	TOUCH	SUPPORTED	-
+gtaind.getTouch	touch	TOUCH	SUPPORTED	the finger in the button or area, 0..1, while held
+gtaind.ui	touch	CORE	SUPPORTED	require 'gtaind.ui': window, label, button, checkbox, slider, menu over the render queue and one touch area
+vkeys	library	CORE	SUPPORTED	require 'vkeys' and the VK_* globals: the PC virtual key codes, id_to_name / name_to_id
+imgui	library	CORE	PARTIAL	EXPERIMENTAL, off unless the launcher's Lua ImGui switch is on: Begin/End, Text, Button, Checkbox, SliderInt/SliderFloat, tab bar, ColorEdit3 (presets) over gtaind.ui; not Dear ImGui
+mimgui	library	CORE	PARTIAL	EXPERIMENTAL ImGui switch: OnFrame, OnInitialize, new.bool/int/float and touch widgets only, no FFI
+moonloader	library	CORE	PARTIAL	built-in globals and virtual key constants, including lib.moonloader
+vector3d	library	CORE	PARTIAL	constructor, xyz, get, arithmetic with scalars, dot, length and normalize
+bit	library	CORE	PARTIAL	32-bit integer band/bor/bxor/bnot, shifts, rotates, bswap, tobit, tohex. No LuaJIT cdata or fractions
+ffi	library	NONE	UNSUPPORTED	this is Lua 5.1, not LuaJIT: no FFI
+samp.events	library	NONE	UNSUPPORTED	no SA-MP on Android
+sampAddChatMessage	library	NONE	UNSUPPORTED	no SA-MP on Android
+sampRegisterChatCommand	library	NONE	UNSUPPORTED	no SA-MP on Android
+sampGetPlayerNickname	library	NONE	UNSUPPORTED	no SA-MP on Android
+sampSendChat	library	NONE	UNSUPPORTED	no SA-MP on Android
+io	library	NONE	UNSUPPORTED	not opened (sandbox): use inicfg for settings
+os	library	CORE	PARTIAL	clock and zero-argument time only; all other OS operations blocked
+lfs	library	NONE	UNSUPPORTED	C modules are not loaded
+downloadUrlToFile	library	NONE	UNSUPPORTED	no network access for scripts
+onWindowMessage	library	NONE	UNSUPPORTED	Win32 window messages do not exist on Android
+onD3DPresent	library	CORE	PARTIAL	top-level callback once per scheduled Lua tick, no Direct3D device
+onScriptTerminate	library	NONE	UNSUPPORTED	events are not dispatched

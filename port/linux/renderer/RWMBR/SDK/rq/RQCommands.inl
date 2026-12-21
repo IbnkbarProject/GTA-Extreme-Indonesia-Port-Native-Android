@@ -88,3 +88,7 @@ RQCOMMAND(rqShutdown, 0)
 RQCOMMAND(rqCleanup, 0)
 // PC: the port's own
 RQCOMMAND(rqTextureFromBackBuffer, sizeof(void *) + 32)
+#if defined(__ANDROID__)
+RQCOMMAND(rqWorldBegin, 0)
+RQCOMMAND(rqHudBegin, 0)
+#endif

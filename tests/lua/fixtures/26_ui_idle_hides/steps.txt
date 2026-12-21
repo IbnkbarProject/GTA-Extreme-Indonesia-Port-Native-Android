@@ -1,0 +1,8 @@
+# REG-177: a gtaind.ui window not begun for 200 ms gives its touch area up (no finger claimed by an unseen window)
+reset
+frames 4
+expect_buttons 1
+expect_draw text IDLE
+frames 30
+expect_buttons 0
+expect_draw_count text 0

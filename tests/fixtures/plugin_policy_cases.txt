@@ -1,0 +1,30 @@
+# v1.1.0 (55) P05: one policy and its decisions, read by BOTH tests/cpp/test_plugin_policy.cpp (plugin_policy.h, the
+# loaders' side) and tests/java/.../PluginManagerTest.java (PluginPolicyFile.java, the launcher's side), so the two
+# can never disagree. A case is: path | the file's bytes (hashed by each side's SHA-256; "-" = cannot be read) |
+# the decision. "abc" hashes to ba7816bf..., "" to e3b0c442..., "neon v2" to anything else.
+@policy
+gtaind-plugins 1
+# approvals the launcher wrote
+approve ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad CLEO/neon_by_DK22.cs
+approve BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD scripts\Plugin.so
+approve e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 moonloader/empty.lua
+approve ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad modloader/Lampu Sen/cleo/turn_indicators2.1.cs
+disable modloader/Lampu Sen/cleo/turn_indicators2.1.cs
+disable ./CLEO//off.cs
+approve nothex CLEO/bad.cs
+approve ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad ../outside.so
+something else
+@cases
+CLEO/neon_by_DK22.cs|abc|allowed
+cleo\NEON_BY_DK22.CS|abc|allowed
+./CLEO/neon_by_DK22.cs|abc|allowed
+CLEO/neon_by_DK22.cs|neon v2|changed_since_approval
+scripts/plugin.so|abc|allowed
+moonloader/empty.lua||allowed
+moonloader/empty.lua|-|unreadable
+modloader/Lampu Sen/cleo/turn_indicators2.1.cs|abc|disabled
+CLEO/off.cs|abc|disabled
+CLEO/off.cs|-|disabled
+CLEO/new.cs|abc|pending_approval
+CLEO/bad.cs|abc|pending_approval
+../outside.so|abc|pending_approval

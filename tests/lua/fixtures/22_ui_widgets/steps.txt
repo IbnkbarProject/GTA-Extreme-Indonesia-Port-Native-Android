@@ -1,0 +1,28 @@
+# REG-177: gtaind.ui: window, button, checkbox, slider and menu from one touch area (rows 45 px at 720 high)
+reset
+frames 3
+expect_buttons 1
+expect_draw text MENU
+expect_draw text OK
+press #0 0.5 0.15
+frames 1
+release #0
+frames 1
+expect_log state 1 false 0 1
+press #0 0.5 0.35
+frames 1
+release #0
+frames 1
+expect_log state 1 true 0 1
+press #0 0.1 0.55
+frames 1
+move #0 0.98 0.55
+frames 2
+release #0
+frames 1
+expect_log state 1 true 10 1
+press #0 0.5 0.82
+frames 1
+release #0
+frames 1
+expect_log state 1 true 10 2

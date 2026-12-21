@@ -111,13 +111,14 @@ public class GameActivity extends SDLActivity {
     }
 
     private final Handler fpsHandler = new Handler(Looper.getMainLooper());
+    private final CreatorBadge creatorBadge = BuildConfig.CREATOR_FPS ? new CreatorBadge() : null;
     private final Runnable fpsTick = new Runnable() {
         @Override
         public void run() {
             if (fpsView != null) {
-                int fps = nativeFrameRate();
+                int fps = creatorBadge != null ? creatorBadge.next() : nativeFrameRate();
                 if (fps > 0) {
-                    String text = fps + " FPS";
+                    String text = fps + (BuildConfig.CREATOR_FPS ? " FPS SIM" : " FPS");
                     if (!text.contentEquals(fpsView.getText()))
                         fpsView.setText(text);
                 }
@@ -125,6 +126,93 @@ public class GameActivity extends SDLActivity {
             fpsHandler.postDelayed(this, 1000);
         }
     };
+
+    // v1.1.0 (55) P09: the Performance Monitor (PerfMonitor.java): one TextView fed from the native snapshot at the
+    // chosen interval; OFF stops the poll. While the sniper scope is up it shrinks to one line.
+    private TextView perfView;
+    private int perfMode, perfInterval = 1000;
+    private volatile boolean perfScope;
+    private final float[] perfSnap = new float[PerfMonitor.F_COUNT];
+    private final PerfMonitor.History perfHistory = new PerfMonitor.History();
+    private final Runnable perfTick = new Runnable() {
+        @Override
+        public void run() {
+            if (perfView == null || perfMode == PerfMonitor.OFF)
+                return;
+            if (nativePerfSnapshot(perfSnap)) {
+                perfHistory.add(perfSnap);
+                String text = PerfMonitor.format(perfSnap, PerfMonitor.effectiveMode(perfMode, perfScope));
+                if (text != null && !text.contentEquals(perfView.getText()))
+                    perfView.setText(text);
+                if (text != null && perfView.getVisibility() != android.view.View.VISIBLE)
+                    perfView.setVisibility(android.view.View.VISIBLE);
+            }
+            fpsHandler.postDelayed(this, perfInterval);
+        }
+    };
+
+    /** the monitor's view from the settings: mode, corner, size, opacity, interval (also live, from the dialog) */
+    void applyPerfMonitor(boolean live) {
+        android.content.SharedPreferences prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
+        int mode = PerfMonitor.mode(prefs.getInt(LauncherSettings.KEY_PERF_MODE, PerfMonitor.OFF));
+        perfInterval = PerfMonitor.interval(prefs.getInt(LauncherSettings.KEY_PERF_INTERVAL, 1000));
+        if (live && mode != perfMode) {
+            try {
+                nativePerfConfigure(mode, perfInterval);
+            } catch (UnsatisfiedLinkError ignored) {
+            }
+        }
+        perfMode = mode;
+        if (perfView == null && mode != PerfMonitor.OFF && mLayout != null) {
+            perfView = new TextView(this);
+            perfView.setTextColor(0xFFF3D27A);
+            perfView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            perfView.setShadowLayer(2f, 0f, 0f, Color.BLACK);
+            float density = getResources().getDisplayMetrics().density;
+            perfView.setPadding((int) (7 * density), (int) (3 * density), (int) (7 * density), (int) (3 * density));
+            GradientDrawable background = new GradientDrawable();
+            background.setColor(0x99101418);
+            background.setCornerRadius(5 * density);
+            perfView.setBackground(background);
+            perfView.setVisibility(android.view.View.GONE);
+            mLayout.addView(perfView, new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        if (perfView == null)
+            return;
+        int corner = PerfMonitor.index(prefs.getInt(LauncherSettings.KEY_PERF_CORNER, 0), 4, 0);
+        float density = getResources().getDisplayMetrics().density;
+        RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.addRule(corner < 2 ? RelativeLayout.ALIGN_PARENT_TOP : RelativeLayout.ALIGN_PARENT_BOTTOM);
+        params.addRule(corner % 2 == 0 ? RelativeLayout.ALIGN_PARENT_LEFT : RelativeLayout.ALIGN_PARENT_RIGHT);
+        params.leftMargin = params.rightMargin = (int) (8 * density);
+        // top left is the FPS badge's: the monitor goes under it
+        params.topMargin = (int) ((corner == 0 ? 34 : 6) * density);
+        params.bottomMargin = (int) (6 * density);
+        perfView.setLayoutParams(params);
+        perfView.setTextSize(PerfMonitor.TEXT_SP[PerfMonitor.index(prefs.getInt(LauncherSettings.KEY_PERF_SIZE, 0), 3,
+                0)]);
+        perfView.setAlpha(PerfMonitor.OPACITY_PERCENT[PerfMonitor.index(prefs.getInt(LauncherSettings.KEY_PERF_OPACITY,
+                1), 3, 1)] / 100f);
+        fpsHandler.removeCallbacks(perfTick);
+        if (mode == PerfMonitor.OFF)
+            perfView.setVisibility(android.view.View.GONE);
+        else
+            fpsHandler.postDelayed(perfTick, perfInterval);
+    }
+
+    /** the samples so far as a report in <game>/.gtaind/perf_report.txt (off the UI thread), when there are any */
+    private void writePerfReport() {
+        if (perfHistory.size() == 0)
+            return;
+        final String text = PerfMonitor.report(perfHistory, "perangkat: " + android.os.Build.MANUFACTURER + " "
+                + android.os.Build.MODEL + ", Android " + android.os.Build.VERSION.RELEASE);
+        final File out = new File(LaunchConfiguration.gameDirOr(getSharedPreferences(LauncherSettings.PREFS,
+                MODE_PRIVATE).getString(LauncherSettings.KEY_DIR, LauncherSettings.DEFAULT_DIR)),
+                PerfMonitor.REPORT_FILE);
+        new Thread(() -> AtomicText.write(out, text), "perf-report").start();
+    }
 
     // while a mission pack runs, the DYOM pill says so
     private final Handler packHandler = new Handler(Looper.getMainLooper());
@@ -140,6 +228,31 @@ public class GameActivity extends SDLActivity {
             packHandler.postDelayed(this, 1500);
         }
     };
+
+    // v1.1.0 (55) P10: the Lua scripts' gtaind.* buttons: one int asked every 150 ms, the snapshot only when it changed
+    private int luaTouchSeen = -1;
+    private final Runnable luaPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (controls != null) {
+                int changes = nativeLuaTouchChanges();
+                if (changes != luaTouchSeen) {
+                    luaTouchSeen = changes;
+                    controls.loadLuaButtons(nativeLuaTouchSnapshot());
+                }
+            }
+            packHandler.postDelayed(this, 150);
+        }
+    };
+
+    /** TouchControlsView's LuaTouchButtons: a press (0), move (1) or release (2) to native; nonzero = taken */
+    static int luaTouch(int handle, int action, float x, float y) {
+        return nativeLuaTouch(handle, action, x, y);
+    }
+
+    static void luaTouchSuspend(int mask) {
+        nativeLuaTouchSuspend(mask);
+    }
 
     private final Handler coopHandler = new Handler(Looper.getMainLooper());
     private final Runnable coopPoll = new Runnable() {
@@ -165,6 +278,32 @@ public class GameActivity extends SDLActivity {
         applyEdgeToEdge();
 
         SharedPreferences prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
+        final String ratio = prefs.getString(LauncherSettings.ASPECT, "full");
+        if (mLayout != null && !"full".equals(ratio)) {
+            // Fit SDL, touch overlay, keyboard and HUD together before the first surface size event.
+            android.widget.FrameLayout matte = new android.widget.FrameLayout(this) {
+                @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                    int[] size = LauncherSettings.frame(ratio, MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
+                    ViewGroup.LayoutParams lp = getChildAt(0).getLayoutParams();
+                    lp.width = size[0];
+                    lp.height = size[1];
+                    super.onMeasure(widthSpec,heightSpec);
+                }
+            };
+            matte.setBackgroundColor(android.graphics.Color.BLACK);
+            ((ViewGroup)mLayout.getParent()).removeView(mLayout);
+            matte.addView(mLayout,new android.widget.FrameLayout.LayoutParams(-1,-1,android.view.Gravity.CENTER));
+            setContentView(matte);
+        }
+        // v1.1.0 (55) P04: this launch's configuration (the launcher's PLAY wrote it) is the game folder's only
+        // source from here on: picking another installation in the launcher meanwhile cannot move this game
+        LaunchConfiguration launch = LaunchConfiguration.resolve(
+                getIntent() != null ? getIntent().getStringExtra(LaunchConfiguration.EXTRA) : null,
+                new File(getFilesDir(), LaunchConfiguration.FILE));
+        LaunchConfiguration.setCurrent(launch);
+        if (launch == null)
+            android.util.Log.w("GameActivity", "no launch configuration: the game folder comes from the launcher's "
+                    + "last setting (KEY_DIR)");
         // v1.0.3: an update that wiped the prefs gets the HUD back from <gameDir>/user/hud_layout.ini first
         HudBackup.sync(this);
         HudLayoutManager.setRadarScale(RadarScale.factor(
@@ -183,6 +322,8 @@ public class GameActivity extends SDLActivity {
                     new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT));
             controls.setSurface(mSurface);
+            pointerStyle = -1;
+            pointerIcon(false);
             nativePhysicalLook(prefs.getInt(LauncherSettings.KEY_LOOK_SENSITIVITY, 100),
                     (prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_X, false) ? 1 : 0)
                     | (prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, false) ? 2 : 0));
@@ -192,7 +333,8 @@ public class GameActivity extends SDLActivity {
             controls.setGamepadAutoHide(prefs.getBoolean(LauncherSettings.KEY_GAMEPAD_AUTOHIDE, true));
             gamepads = new GamepadMonitor(this, controls);
             if (pad && prefs.getBoolean(LauncherSettings.KEY_MOD_TOOLBAR, true)) {
-                File gameDir = new File(prefs.getString(LauncherSettings.KEY_DIR, LauncherSettings.DEFAULT_DIR));
+                File gameDir = new File(LaunchConfiguration.gameDirOr(
+                        prefs.getString(LauncherSettings.KEY_DIR, LauncherSettings.DEFAULT_DIR)));
                 controls.setToolbar(toolbarHost(gameDir));
                 prescanCleo(gameDir);
             }
@@ -207,7 +349,7 @@ public class GameActivity extends SDLActivity {
             fpsView = new TextView(this);
             if (!prefs.getBoolean(LauncherSettings.KEY_FPS, true))
                 fpsView.setVisibility(android.view.View.GONE);
-            fpsView.setText("-- FPS");
+            fpsView.setText(creatorBadge != null ? creatorBadge.next() + " FPS SIM" : "-- FPS");
             fpsView.setTextColor(0xFFF3D27A);
             fpsView.setTextSize(12);
             fpsView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
@@ -234,6 +376,7 @@ public class GameActivity extends SDLActivity {
             mLayout.addOnLayoutChangeListener((lv, lLeft, lTop, lRight, lBottom, oLeft, oTop, oRight, oBottom) ->
                     placeFpsBadge(lRight - lLeft, lBottom - lTop));
         }
+        applyPerfMonitor(false);  // v1.1.0 (55) P09: launcher.conf already started the native side
 
         // The private co-op's status and chat. The launcher's coop mode decides
         // whether it is there at all; the game itself reports through
@@ -246,9 +389,19 @@ public class GameActivity extends SDLActivity {
     /** What the DYOM and CLEO buttons do. */
     private ModToolbar.Host toolbarHost(final File gameDir) {
         return new ModToolbar.Host() {
+            @Override public void keyboardOpened() { releaseMouse(); }
+            @Override public void cursorToggle() { toggleCursor(); }
+            @Override public boolean cursorFree() { return pointer.free(); }
+
             @Override
             public void key(int vk, boolean down) {
-                nativeSetVirtualKey(vk, down);
+                // v1.1.0 (56) P01: the keyboard panel's own source: the overlay's arrows no longer let its keys go
+                nativeSetVirtualKeyOwner(InputContract.OWNER_KEYBOARD, vk, down);
+            }
+
+            @Override
+            public void shortcutKey(int vk, boolean down) {
+                nativeSetVirtualKeyOwner(InputContract.OWNER_SHORTCUT, vk, down);
             }
 
             @Override
@@ -351,7 +504,12 @@ public class GameActivity extends SDLActivity {
 
             @Override
             public void addShortcut() {
-                showAddShortcut();
+                showAddShortcut(null, null);
+            }
+
+            @Override
+            public void addShortcut(String keys, String label) {
+                showAddShortcut(keys, label);
             }
         };
     }
@@ -371,8 +529,9 @@ public class GameActivity extends SDLActivity {
 
         @Override
         public void scriptPad(int padButton, boolean down) {
+            // v1.1.0 (56) P06: the keyboard's own source (pad_owner.h), apart from the overlay's touches
             if (controls != null)
-                controls.scriptPad(padButton, down);
+                controls.scriptPad(InputContract.OWNER_KEYBOARD, padButton, down);
         }
 
         @Override
@@ -386,6 +545,43 @@ public class GameActivity extends SDLActivity {
 
     /** v1.0.3: ModToolbar.ENGINE_KEYS as Android's keys (SDL's scancodes for the PC game's keyboard). */
     static int engineKeyCode(int vk) {
+        if (vk >= 0x60 && vk <= 0x69) return KeyEvent.KEYCODE_NUMPAD_0 + vk - 0x60;
+        if (vk >= 'A' && vk <= 'Z') return KeyEvent.KEYCODE_A + vk - 'A';
+        if (vk >= '0' && vk <= '9') return KeyEvent.KEYCODE_0 + vk - '0';
+        if (vk >= 0x70 && vk <= 0x7B) return KeyEvent.KEYCODE_F1 + vk - 0x70;
+        switch (vk) {
+            case 0x6A: return KeyEvent.KEYCODE_NUMPAD_MULTIPLY;
+            case 0x6B: return KeyEvent.KEYCODE_NUMPAD_ADD;
+            case 0x6D: return KeyEvent.KEYCODE_NUMPAD_SUBTRACT;
+            case 0x6E: return KeyEvent.KEYCODE_NUMPAD_DOT;
+            case 0x6F: return KeyEvent.KEYCODE_NUMPAD_DIVIDE;
+            case 0x08: return KeyEvent.KEYCODE_DEL;
+            case 0x11: return KeyEvent.KEYCODE_CTRL_LEFT;
+            case 0x12: return KeyEvent.KEYCODE_ALT_LEFT;
+            case 0x14: return KeyEvent.KEYCODE_CAPS_LOCK;
+            case 0x1B: return KeyEvent.KEYCODE_ESCAPE;
+            case 0x21: return KeyEvent.KEYCODE_PAGE_UP;
+            case 0x22: return KeyEvent.KEYCODE_PAGE_DOWN;
+            case 0x23: return KeyEvent.KEYCODE_MOVE_END;
+            case 0x24: return KeyEvent.KEYCODE_MOVE_HOME;
+            case 0x25: return KeyEvent.KEYCODE_DPAD_LEFT;
+            case 0x26: return KeyEvent.KEYCODE_DPAD_UP;
+            case 0x27: return KeyEvent.KEYCODE_DPAD_RIGHT;
+            case 0x28: return KeyEvent.KEYCODE_DPAD_DOWN;
+            case 0x2D: return KeyEvent.KEYCODE_INSERT;
+            case 0x2E: return KeyEvent.KEYCODE_FORWARD_DEL;
+            case 0xBA: return KeyEvent.KEYCODE_SEMICOLON;
+            case 0xBB: return KeyEvent.KEYCODE_EQUALS;
+            case 0xBC: return KeyEvent.KEYCODE_COMMA;
+            case 0xBD: return KeyEvent.KEYCODE_MINUS;
+            case 0xBE: return KeyEvent.KEYCODE_PERIOD;
+            case 0xBF: return KeyEvent.KEYCODE_SLASH;
+            case 0xC0: return KeyEvent.KEYCODE_GRAVE;
+            case 0xDB: return KeyEvent.KEYCODE_LEFT_BRACKET;
+            case 0xDC: return KeyEvent.KEYCODE_BACKSLASH;
+            case 0xDD: return KeyEvent.KEYCODE_RIGHT_BRACKET;
+            case 0xDE: return KeyEvent.KEYCODE_APOSTROPHE;
+        }
         switch (vk) {
             case ModControls.VK_RETURN: return KeyEvent.KEYCODE_ENTER;
             case 'F': return KeyEvent.KEYCODE_F;
@@ -399,63 +595,38 @@ public class GameActivity extends SDLActivity {
     private Dialog shortcutDialog;
 
     /**
-     * v1.0.3: + PIN: Tambah Shortcut Melayang. A label (up to 10 letters, made from the keys when empty), the kind
-     * (Kode / Urutan: STM or S+T+M typed one by one; Combo Bersamaan: Z+1, SHIFT+CTRL+F at once; Tombol Tunggal: one
-     * key, held while the finger stays) and the keys. The shortcut floats on the game, the panel shut or open.
+     * v1.0.3: + PIN: Tambah Shortcut Melayang. v1.1.0 (55) P03: one field, its kind read from the text
+     * (FloatingShortcut.parseAuto: Z or F4 one key held, SHIFT+F at once, STM or NEONON typed one by one), a label (up
+     * to 10 letters, made from the keys when empty), BATAL / TAMBAH. No cap on how many there are.
      */
-    private void showAddShortcut() {
+    private void showAddShortcut(String presetKeys, String presetLabel) {
         if (shortcutDialog != null || keyboardDialog != null || isFinishing() || isDestroyed() || controls == null)
             return;
-        if (controls.floatingFull()) {
-            controls.showToast("Maksimal " + FloatingShortcut.MAX_SHORTCUTS + " shortcut melayang");
-            return;
-        }
         releaseMouse();
         controls.releaseAll();
         GtaDialog box = new GtaDialog(this, "Tambah Shortcut Melayang");
         box.message("Tombol melayang di layar game. Geser untuk memindah, seret ke \uD83D\uDDD1 Buang untuk menghapus.");
-        final int[] type = {FloatingShortcut.SEQUENCE};
-        final String[] hints = {"Contoh: STM atau S+T+M", "Contoh: Z+1 atau SHIFT+CTRL+F", "Contoh: X, F5, NUM+"};
-        final String[] names = {"Kode / Urutan", "Combo Bersamaan", "Tombol Tunggal"};
-        final Button[] chips = new Button[3];
-        final EditText keys = box.input(hints[0], GtaDialog.CODE_INPUT);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < 3; i++) {
-            final int kind = i;
-            chips[i] = box.chip(names[i]);
-            chips[i].setOnClickListener(v -> {
-                type[0] = kind;
-                keys.setHint(hints[kind]);
-                for (int j = 0; j < 3; j++)
-                    chips[j].setAlpha(j == kind ? 1f : 0.45f);
-            });
-            chips[i].setAlpha(i == 0 ? 1f : 0.45f);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            params.rightMargin = box.dp(6);
-            row.addView(chips[i], params);
-        }
-        HorizontalScrollView chipRow = new HorizontalScrollView(this);
-        chipRow.addView(row);
-        box.view(chipRow);
+        final EditText keys = box.input("Contoh: STM, Z, LMB, RMB+X, SHIFT+F", GtaDialog.CODE_INPUT);
         final EditText label = box.input("Label (opsional, maks. 10 huruf)",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         label.setFilters(new android.text.InputFilter[]{
                 new android.text.InputFilter.LengthFilter(FloatingShortcut.MAX_LABEL)});
+        // v1.1.0 (56) P03: filled from the CLEO menu's AUTO tab ([+])
+        if (presetKeys != null)
+            keys.setText(presetKeys);
+        if (presetLabel != null)
+            label.setText(FloatingShortcut.cleanLabel(presetLabel));
         nativeCoopTyping(true);
         box.button("Batal", false, null);
         box.button("Tambah", true, () -> {
-            FloatingShortcut.Result result = FloatingShortcut.parse(type[0], keys.getText().toString(),
-                    label.getText().toString(), 0.6f, 0.4f);
+            FloatingShortcut.Result result = FloatingShortcut.parseAuto(keys.getText().toString(),
+                    label.getText().toString(), ShortcutPlacement.START_X, ShortcutPlacement.START_Y);
             if (result.shortcut == null) {
                 controls.showToast(result.error);
                 return;
             }
             if (controls.addFloatingShortcut(result.shortcut))
                 controls.showToast("Shortcut \"" + result.shortcut.label + "\" ditambahkan");
-            else
-                controls.showToast("Maksimal " + FloatingShortcut.MAX_SHORTCUTS + " shortcut melayang");
         });
         box.onDismiss(() -> {
             shortcutDialog = null;
@@ -483,12 +654,26 @@ public class GameActivity extends SDLActivity {
         long start = SystemClock.uptimeMillis();
         List<String> off = offPacksOf(gameDir);
         Set<String> present = CleoAutoScanner.present(gameDir, off);
-        List<CleoAutoScanner.Script> auto = CleoAutoScanner.scanFolder(gameDir, off, config);
+        List<CleoAutoScanner.Script> auto = CleoAutoScanner.scanFolder(gameDir, off, config, cleoAnalyzer());
         boolean madara = present != null && present.contains("salto.cs");
         Log.i(TAG, "CLEO scan: " + (present == null ? "no folder" : present.size() + " scripts") + ", AUTO "
                 + auto.size() + " scripts, salto.cs " + (madara ? "loaded" : "absent") + ", "
                 + (SystemClock.uptimeMillis() - start) + " ms");
         return new Object[]{present, auto, madara};
+    }
+
+    /**
+     * v1.1.0 (56) P03: the AUTO tab's analyzer from the APK's operand table and registry (the Plugin Manager's own);
+     * null (the pattern scan, as v55) when they cannot be read.
+     */
+    private CleoInputAnalyzer cleoAnalyzer() {
+        try (java.io.InputStream table = getAssets().open(CleoDependencyScanner.TABLE_ASSET);
+             java.io.InputStream registry = getAssets().open(CleoDependencyScanner.REGISTRY_ASSET)) {
+            return new CleoInputAnalyzer(CleoDependencyScanner.fromStreams(table, registry));
+        } catch (java.io.IOException | RuntimeException e) {
+            Log.w(TAG, "CLEO scan: no operand table (" + e.getClass().getSimpleName() + "), pattern scan");
+            return null;
+        }
     }
 
     /** Starts the scan when the game starts, so the first CLEO menu does not wait for it. */
@@ -703,14 +888,34 @@ public class GameActivity extends SDLActivity {
     }
 
     /** v1.0.0: PENGATURAN LAUNCHER in the game (the pause menu's entry, the CLEO menu's gear). */
+    private android.app.Dialog worldPicker;
+
+    void showWorldPicker(int kind) {
+        if (worldPicker != null || settingsDialog != null || isFinishing() || isDestroyed()) return;
+        releaseMouse();
+        if (controls != null) controls.releaseAll();
+        nativeCoopTyping(true);
+        worldPicker = new WorldPicker(this, kind).show(() -> {
+            worldPicker = null;
+            suppressBack();
+            packHandler.postDelayed(() -> nativeCoopTyping(false), TYPING_RELEASE_MS);
+            applyEdgeToEdge();
+            if (displayListener != null) refreshSafeInsets("world picker closed");
+        });
+    }
+
     void showInGameSettings() {
-        if (settingsDialog != null || isFinishing() || isDestroyed())
+        showInGameSettings(false);
+    }
+
+    void showInGameSettings(boolean overlay) {
+        if (worldPicker != null || settingsDialog != null || isFinishing() || isDestroyed())
             return;
         releaseMouse();
         if (controls != null)
             controls.releaseAll();
         nativeCoopTyping(true);
-        settingsDialog = new InGameSettingsDialog(this);
+        settingsDialog = new InGameSettingsDialog(this, overlay);
         settingsDialog.show(() -> {
             settingsDialog = null;
             suppressBack();
@@ -791,7 +996,8 @@ public class GameActivity extends SDLActivity {
                     androidHud);
             controls.setGamepadAutoHide(prefs.getBoolean(LauncherSettings.KEY_GAMEPAD_AUTOHIDE, true));
             controls.setKeyboardButton(prefs.getBoolean(LauncherSettings.KEY_KEYBOARD_BUTTON, true));
-            controls.setKeyboardMode(prefs.getString(LauncherSettings.KEY_KB_MODE, ModToolbar.KB_COMPACT));
+            controls.setKeyboardMode(KeyboardModes.normalize(prefs.getString(LauncherSettings.KEY_KB_MODE, null)));
+            controls.setSniperToggleEnabled(prefs.getBoolean(LauncherSettings.KEY_TOGGLE_SNIPER_SCOPE, false));
             nativePhysicalLook(prefs.getInt(LauncherSettings.KEY_LOOK_SENSITIVITY, 100),
                     (prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_X, false) ? 1 : 0)
                     | (prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, false) ? 2 : 0));
@@ -1089,8 +1295,9 @@ public class GameActivity extends SDLActivity {
 
     @Override
     protected void onPause() {
-        releaseMouse();
+        resetPointer();
         engineKeys.releaseAllImmediate();
+        releaseGamepadMirror();
         if (controls != null)
             controls.releaseAll();
         if (gamepads != null)
@@ -1101,8 +1308,11 @@ public class GameActivity extends SDLActivity {
         nativeSetPaused(true);
         insetHandler.removeCallbacks(insetRecheck);
         fpsHandler.removeCallbacks(fpsTick);
+        fpsHandler.removeCallbacks(perfTick);
+        writePerfReport();
         coopHandler.removeCallbacks(coopPoll);
         packHandler.removeCallbacks(packPoll);
+        packHandler.removeCallbacks(luaPoll);
         if (keyboardDialog != null) {
             keyboardDialog.dismiss();
             keyboardDialog = null;
@@ -1115,6 +1325,7 @@ public class GameActivity extends SDLActivity {
             cheatDialog.dismiss();
             cheatDialog = null;
         }
+        if (worldPicker != null) worldPicker.dismiss();
         if (settingsDialog != null)
             settingsDialog.dismiss();
         super.onPause();
@@ -1133,6 +1344,12 @@ public class GameActivity extends SDLActivity {
         if (controls != null) {
             packHandler.removeCallbacks(packPoll);
             packHandler.postDelayed(packPoll, 1500);
+            packHandler.removeCallbacks(luaPoll);
+            packHandler.postDelayed(luaPoll, 150);
+        }
+        if (perfView != null && perfMode != PerfMonitor.OFF) {
+            fpsHandler.removeCallbacks(perfTick);
+            fpsHandler.postDelayed(perfTick, perfInterval);
         }
         if (fpsView != null) {
             fpsHandler.removeCallbacks(fpsTick);
@@ -1150,11 +1367,13 @@ public class GameActivity extends SDLActivity {
         if (keyboardDialog != null) keyboardDialog.dismiss();
         if (coopChatDialog != null) coopChatDialog.dismiss();
         if (cheatDialog != null) cheatDialog.dismiss();
+        if (worldPicker != null) worldPicker.dismiss();
         if (settingsDialog != null) settingsDialog.dismiss();
         dismissMissionDialog();
         fpsHandler.removeCallbacks(fpsTick);
         coopHandler.removeCallbacks(coopPoll);
         packHandler.removeCallbacks(packPoll);
+        packHandler.removeCallbacks(luaPoll);
         // v1.0.1: the display listener goes before SDL's onDestroy (a turn now would find no window)
         insetHandler.removeCallbacks(insetRecheck);
         if (displayManager != null && displayListener != null)
@@ -1178,7 +1397,17 @@ public class GameActivity extends SDLActivity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
+        if (key == KeyEvent.KEYCODE_BREAK && event.isFromSource(InputDevice.SOURCE_KEYBOARD)
+                && (toggleDown || (mouseSeen && !frontend && !mouseBlocked() && event.getAction()==KeyEvent.ACTION_DOWN))) {
+            if (!toggleDown && event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0) {
+                toggleDown = true;
+                toggleCursor();
+            }
+            if (event.getAction()==KeyEvent.ACTION_UP) toggleDown = false;
+            return true;
+        }
         if (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE) {
+            escapeDown = event.getAction()==KeyEvent.ACTION_DOWN;
             releaseMouse();
             // v1.0.0: the Back that closed a dialog (or its keyboard) is not the game's Escape
             if (backSuppressed())
@@ -1191,7 +1420,7 @@ public class GameActivity extends SDLActivity {
                 && key != KeyEvent.KEYCODE_VOLUME_UP && key != KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (key == KeyEvent.KEYCODE_BACK) key = KeyEvent.KEYCODE_ESCAPE;
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                controls.onGamepadInput();
+                if (!pointer.free() && !controls.overlayOpen()) controls.onGamepadInput();
                 SDLActivity.onNativeKeyDown(key);
                 return true;
             }
@@ -1209,11 +1438,28 @@ public class GameActivity extends SDLActivity {
 
     // v1.0.3: the physical gamepad's arrows CLEO holds, and when its Y went down
     private final java.util.Set<Integer> gamepadArrows = new java.util.HashSet<Integer>();
+
+    /**
+     * v1.1.0 (56) P01: a pause or a lost focus: the gamepad's mirrored arrows and Y let go (natively too). Up to v55
+     * the set kept an arrow whose up never came, and that arrow's next press was ignored.
+     */
+    private void releaseGamepadMirror() {
+        gamepadArrows.clear();
+        gamepadHandler.removeCallbacks(gamepadYRelease);
+        gamepadYDown = 0;
+        try {
+            nativeSetVirtualKeyOwner(InputContract.OWNER_GAMEPAD, -1, false);
+        } catch (UnsatisfiedLinkError e) {
+            return;
+        }
+        if (controls != null)
+            controls.scriptPad(InputContract.OWNER_GAMEPAD, ModControls.TRIANGLE, false);
+    }
     private long gamepadYDown;
     private final Handler gamepadHandler = new Handler(Looper.getMainLooper());
     private final Runnable gamepadYRelease = () -> {
         if (controls != null)
-            controls.scriptPad(ModControls.TRIANGLE, false);
+            controls.scriptPad(InputContract.OWNER_GAMEPAD, ModControls.TRIANGLE, false);
     };
 
     /**
@@ -1229,23 +1475,23 @@ public class GameActivity extends SDLActivity {
         int vk = TouchControlsView.gamepadArrowVk(event.getKeyCode());
         if (vk != 0) {
             if (down && event.getRepeatCount() == 0 && controls.cleoArrows() && gamepadArrows.add(vk))
-                nativeSetVirtualKey(vk, true);
+                nativeSetVirtualKeyOwner(InputContract.OWNER_GAMEPAD, vk, true);
             else if (!down && gamepadArrows.remove(vk))
-                nativeSetVirtualKey(vk, false);
+                nativeSetVirtualKeyOwner(InputContract.OWNER_GAMEPAD, vk, false);
             return;
         }
         if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_Y) {
             if (down && event.getRepeatCount() == 0 && controls.cleoArrows()) {
                 gamepadHandler.removeCallbacks(gamepadYRelease);
                 gamepadYDown = SystemClock.uptimeMillis();
-                controls.scriptPad(ModControls.TRIANGLE, true);
+                controls.scriptPad(InputContract.OWNER_GAMEPAD, ModControls.TRIANGLE, true);
             } else if (!down && gamepadYDown != 0) {
                 long left = 140 - (SystemClock.uptimeMillis() - gamepadYDown);
                 gamepadYDown = 0;
                 if (left > 0)
                     gamepadHandler.postDelayed(gamepadYRelease, left);
                 else
-                    controls.scriptPad(ModControls.TRIANGLE, false);
+                    controls.scriptPad(InputContract.OWNER_GAMEPAD, ModControls.TRIANGLE, false);
             }
         }
     }
@@ -1281,14 +1527,44 @@ public class GameActivity extends SDLActivity {
      * SDL_AndroidSendMessage from the port's frame loop, so the on-screen pad can
      * change with it. The constant is SDLActivity's COMMAND_USER + 1.
      */
+    /** v1.1.0 (56) P06: the frame's state snapshot (main.c, native_state.h); false before the first frame. */
+    static native boolean nativeStateSnapshot(int[] out);
+
+    private final int[] stateFields = new int[InputContract.SNAPSHOT_FIELDS];
+    private final InputContract.SnapshotGate stateGate = new InputContract.SnapshotGate();
+
+    /** The snapshot native published last, or null when there is none to read. */
+    private InputContract.Snapshot readNativeState() {
+        try {
+            if (!nativeStateSnapshot(stateFields))
+                return null;
+        } catch (UnsatisfiedLinkError e) {
+            return null;
+        }
+        return InputContract.Snapshot.parse(stateFields);
+    }
+
     @Override
     protected boolean onUnhandledMessage(int command, Object param) {
-        if (command == COMMAND_USER + 1 && param instanceof Integer) {
-            int state = (Integer) param;
+        // v1.1.0 (56) P06: 0x8001 (the legacy word changed) and 0x8006 (only the capabilities did) both read the
+        // frame's snapshot: the legacy word and the capabilities of ONE frame, applied together (v56 correction 4)
+        if ((command == InputContract.MSG_LEGACY_STATE && param instanceof Integer) ||
+                command == InputContract.MSG_NATIVE_STATE) {
+            InputContract.Snapshot snap = readNativeState();
+            if (snap == null) {
+                if (command != InputContract.MSG_LEGACY_STATE)
+                    return true;
+                snap = InputContract.Snapshot.legacyOnly((Integer) param);
+            }
+            if (!stateGate.accept(snap))
+                return true;  // a frame already applied (or an older one)
+            int state = snap.legacy;
             frontend = (state & (2 | 64)) != 0;
-            if (frontend) releaseMouse();
-            if (controls != null)
-                controls.setGameStateBits(state);
+            perfScope = (state & SniperScopeToggle.SNIPER_SCOPE_BIT) != 0;  // v1.1.0 (55) P09
+            if (controls != null) {
+                controls.setNativeState(snap);
+                updatePointer();
+            }
             return true;
         }
         // The game reports a failed mission: (failures << 1) | skipAvailable, or
@@ -1386,8 +1662,10 @@ public class GameActivity extends SDLActivity {
     }
 
     private static native void nativePhysicalLook(int percent, int flags);
+    static native void nativeSwimLook(int dx, int dy);
     private static native void nativeExternalMouseMotion(int dx, int dy);
     private static native void nativeExternalMouseButton(int mask);
+    private static native void nativeReleaseExternalMouse();
     private static native void nativeExternalMouseWheel(int wheel);
     private static native void nativeTrimMemory(int level);
     private float lastX = Float.NaN, lastY, remainderX, remainderY;
@@ -1407,54 +1685,194 @@ public class GameActivity extends SDLActivity {
 
     @Override protected SDLSurface createSDLSurface(android.content.Context context) {
         return new SDLSurface(context) {
+            @Override public void onPointerCaptureChange(boolean hasCapture) {
+                super.onPointerCaptureChange(hasCapture);
+                capturePending = false;
+                if (!hasCapture) {
+                    if (pointer.capture()) clearMouseInput();
+                    return;
+                }
+                if (!pointer.capture() || !hasWindowFocus() || frontend || controls == null
+                        || controls.overlayOpen() || mouseBlocked() || escapeDown)
+                    releaseMouse();
+                else pointerIcon(false);
+            }
             @Override public boolean onCapturedPointerEvent(MotionEvent event) {
                 return mouse(event, true);
             }
         };
     }
 
-    void releaseMouse() {
-        if (Build.VERSION.SDK_INT >= 26 && mSurface != null && mSurface.hasPointerCapture())
-            mSurface.releasePointerCapture();
-        if (controls != null) nativeExternalMouseButton(0);
+    @Override protected boolean ownsAndroidPointer() { return true; }
+
+    private final MousePolicy pointer = new MousePolicy();
+    private boolean mouseSeen, toggleDown, capturePending, mouseUiGesture, escapeDown;
+    private final Runnable captureTimeout = () -> capturePending = false;
+    private int pointerStyle = -1;
+    private final int[] mouseOrigin = new int[2];
+
+    private void pointerIcon(boolean arrow) {
+        int style = arrow ? android.view.PointerIcon.TYPE_ARROW : android.view.PointerIcon.TYPE_NULL;
+        if (mSurface == null || controls == null || pointerStyle == style) return;
+        android.view.PointerIcon icon = android.view.PointerIcon.getSystemIcon(this,style);
+        mSurface.setPointerIcon(icon);
+        controls.setPointerIcon(icon);
+        pointerStyle = style;
+    }
+
+    private void clearMouseInput() {
+        if (controls != null) {
+            nativeReleaseExternalMouse();
+            if (mouseDown) controls.cancelMenuMouse();
+        }
         mouseDown = false;
         lastX = Float.NaN;
+        remainderX = remainderY = 0;
+    }
+
+    void releaseMouse() {
+        if (Build.VERSION.SDK_INT >= 26 && mSurface != null && (capturePending || mSurface.hasPointerCapture()))
+            mSurface.releasePointerCapture();
+        capturePending = false;
+        clearMouseInput();
+        pointerIcon(pointer.arrow() || pointer.capture());
+    }
+
+    private void resetPointer() {
+        pointer.reset();
+        releaseMouse();
+        if (mouseUiGesture && controls != null) controls.releaseAll();
+        mouseUiGesture = false;
+    }
+
+    private boolean mouseBlocked() {
+        return keyboardDialog != null || coopChatDialog != null || missionDialog != null
+                || cheatDialog != null || worldPicker != null || settingsDialog != null;
+    }
+
+    private void toggleCursor() {
+        if (controls == null || frontend || mouseBlocked()) return;
+        pointer.toggle();
+        if (pointer.free()) controls.showMouseHud();
+        updatePointer();
+        android.widget.Toast.makeText(this, pointer.free() ? "Kursor bebas" : "Kamera mouse",
+                android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    private void updatePointer() {
+        if (controls == null || mSurface == null) return;
+        MousePolicy.Mode old = pointer.mode();
+        pointer.update(hasWindowFocus(),frontend,controls.overlayOpen() || mouseBlocked() || escapeDown);
+        if (pointer.mode() == MousePolicy.Mode.MOUSE_OVERLAY && old != pointer.mode())
+            controls.showMouseHud();
+        if (!pointer.capture()) {
+            if (old != pointer.mode() || capturePending || (Build.VERSION.SDK_INT >= 26 && mSurface.hasPointerCapture()))
+                releaseMouse();
+            pointerIcon(pointer.arrow());
+            return;
+        }
+        if (old != pointer.mode()) clearMouseInput();
+        if (Build.VERSION.SDK_INT >= 26 && !mSurface.hasPointerCapture() && !capturePending) {
+            if (mSurface.requestFocus()) {
+                capturePending = true;
+                mSurface.requestPointerCapture();
+                // A vendor may deny capture without notifying the View. Allow
+                // another physical event to retry rather than wedging forever.
+                mSurface.removeCallbacks(captureTimeout);
+                mSurface.postDelayed(captureTimeout, 500);
+            }
+        }
+        pointerIcon(false);
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getPointerCount() != 0 && (event.getToolType(event.getActionIndex()) == MotionEvent.TOOL_TYPE_FINGER
+                || event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))) {
+            if (pointer.mode() != MousePolicy.Mode.TOUCH || pointer.free() || capturePending)
+                resetPointer();
+            return super.dispatchTouchEvent(event);
+        }
         if (mouse(event, false)) return true;
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) releaseMouse();
         return super.dispatchTouchEvent(event);
+    }
+
+    // A free mouse clicks the same targets as a finger, with window coordinates
+    // translated once (also on a centred 4:3 surface). Never fall through to SDL.
+    private boolean mouseHud(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_SCROLL) {
+            controls.mouseOverlayWheel(event.getAxisValue(MotionEvent.AXIS_VSCROLL));
+            return true;
+        }
+        if (action == MotionEvent.ACTION_DOWN) {
+            if ((event.getButtonState() & (MotionEvent.BUTTON_SECONDARY | MotionEvent.BUTTON_TERTIARY)) != 0)
+                return true;
+            mouseUiGesture = true;
+        }
+        if (!mouseUiGesture || (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_UP
+                && action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_CANCEL)) return true;
+        controls.getLocationInWindow(mouseOrigin);
+        MotionEvent local = MotionEvent.obtain(event);
+        local.offsetLocation(-mouseOrigin[0],-mouseOrigin[1]);
+        try { controls.dispatchTouchEvent(local); }
+        finally { local.recycle(); }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) mouseUiGesture = false;
+        return true;
     }
 
     private boolean mouse(MotionEvent e, boolean captured) {
         if (controls == null || (!captured && !e.isFromSource(InputDevice.SOURCE_MOUSE)
                 && !e.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE))) return false;
-        if (controls.overlayOpen() || keyboardDialog != null || coopChatDialog != null || missionDialog != null
-                || cheatDialog != null || settingsDialog != null || !hasWindowFocus()) {
-            releaseMouse();
-            return false;
+        int action = e.getActionMasked();
+        boolean relativeEvent = captured || e.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE);
+        if (action == MotionEvent.ACTION_CANCEL || !hasWindowFocus()) {
+            resetPointer();
+            return true;
         }
-        controls.onGamepadInput();
+        if (mouseBlocked() || escapeDown) {
+            releaseMouse();
+            return true;
+        }
+        // A late captured delta cannot restart mouse mode after a finger
+        // took over. A non-captured relative device may still send scroll.
+        if (captured && (!pointer.capture() || !mSurface.hasPointerCapture())) return true;
+        if (action == MotionEvent.ACTION_HOVER_EXIT) {
+            // A capture itself can send HOVER_EXIT. Never undo capture here.
+            if (frontend && mouseDown) clearMouseInput();
+            return true;
+        }
+        mouseSeen = true;
+        pointer.physicalEvent();
+        updatePointer();
+        if (relativeEvent && !pointer.capture() && action != MotionEvent.ACTION_SCROLL)
+            return true; // relative deltas have no absolute menu coordinates
+        if (pointer.mode() == MousePolicy.Mode.MOUSE_OVERLAY || pointer.mode() == MousePolicy.Mode.MOUSE_FREE
+                || mouseUiGesture) {
+            controls.showMouseHud();
+            return mouseHud(e);
+        }
         float x = e.getX(), y = e.getY();
-        int buttons = e.getActionMasked() == MotionEvent.ACTION_CANCEL ? 0 : e.getButtonState();
+        int buttons = e.getButtonState();
         float wheel = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
-        if (wheel != 0) nativeExternalMouseWheel(Math.round(wheel * 120));
+        if (action == MotionEvent.ACTION_SCROLL && wheel != 0)
+            nativeExternalMouseWheel(Math.round(wheel * 120));
         if (frontend) {
-            if (captured) { releaseMouse(); return true; }
+            if (action == MotionEvent.ACTION_SCROLL) return true;
             boolean down = (buttons & MotionEvent.BUTTON_PRIMARY) != 0;
+            if (action == MotionEvent.ACTION_UP) down = false;
+            if (action == MotionEvent.ACTION_DOWN && buttons == 0) down = true;
             controls.mouseMenu(x,y,mouseDown,down);
             mouseDown = down;
             return true;
         }
-        if (!captured && Build.VERSION.SDK_INT >= 26 && !mSurface.hasPointerCapture()) {
-            mSurface.requestFocus();
-            mSurface.requestPointerCapture();
-        }
+        controls.onGamepadInput();
+        if (action == MotionEvent.ACTION_SCROLL) return true;
+        if (action == MotionEvent.ACTION_HOVER_ENTER) lastX = Float.NaN;
+        if (action == MotionEvent.ACTION_UP) buttons = 0;
         float dx = e.getAxisValue(MotionEvent.AXIS_RELATIVE_X);
         float dy = e.getAxisValue(MotionEvent.AXIS_RELATIVE_Y);
-        if (dx == 0 && dy == 0) {
-            boolean relative = captured || e.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE);
+        if (dx == 0 && dy == 0 && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE)) {
+            boolean relative = relativeEvent;
             dx = relative ? x : Float.isNaN(lastX) ? 0 : x-lastX;
             dy = relative ? y : Float.isNaN(lastX) ? 0 : y-lastY;
         }
@@ -1474,6 +1892,17 @@ public class GameActivity extends SDLActivity {
 
     private static native int nativeFrameRate();
 
+    // v1.1.0 (55) P10: the Lua scripts' touch buttons (main.c, moonloader.cpp)
+    private static native int nativeLuaTouch(int handle, int action, float x, float y);
+    private static native void nativeLuaTouchSuspend(int mask);
+    private static native int nativeLuaTouchChanges();
+    private static native String nativeLuaTouchSnapshot();
+
+    // v1.1.0 (55) P09: the Performance Monitor (main.c, perf_monitor.h)
+    private static native boolean nativePerfSnapshot(float[] out);
+
+    static native void nativePerfConfigure(int mode, int intervalMs);
+
     private static native void nativeMissionRetry();
 
     private static native void nativeMissionSkip();
@@ -1492,6 +1921,7 @@ public class GameActivity extends SDLActivity {
     /** v1.0.2 (v49): a line straight into port.log; false while port.log is not open yet (the caller sends it again). */
     private static native boolean nativeLogLine(String line);
 
+    static native void nativeGameOption(int item, int value);
     static native void nativeSetWidescreen(boolean on);
 
     static native void nativeSetAutoAim(boolean on);
@@ -1502,8 +1932,14 @@ public class GameActivity extends SDLActivity {
 
     static native boolean nativeGetMadaraJump();
 
+    // v1.1.0 (56) P10: the cacmods adapter (CHEAT MENU's Cacmods tab): a command, and whether it runs this session
+    static native void nativeAdapterCommand(int command);
+
+    static native boolean nativeAdapterActive();
+
     // v1.0.0 (v43, main.c): Bayangan (0 off, 1 low, 2 high), Lalu Lintas and Gaya HUD, live from PENGATURAN LAUNCHER
     static native void nativeSetShadowQuality(int quality);
+    static native int nativeRequestedShadowQuality();
 
     static native void nativeSetLowTraffic(boolean low);
 
@@ -1511,6 +1947,9 @@ public class GameActivity extends SDLActivity {
 
     /* CLEO's keyboard (0AB0): Windows virtual keys held, tapped for some game frames, or typed. */
     static native void nativeSetVirtualKey(int vk, boolean down);
+
+    /** v1.1.0 (56) P01: a held key for one source (InputContract.OWNER_*); vk -1 lets that source's keys go. */
+    static native void nativeSetVirtualKeyOwner(int owner, int vk, boolean down);
 
     static native void nativePulseVirtualKey(int vk, int frames);
 
@@ -1544,7 +1983,12 @@ public class GameActivity extends SDLActivity {
         // v1.0.1: the insets again with the focus (the library is loaded by then): native gets what it lacks
         if (hasFocus && displayListener != null)
             refreshSafeInsets("focus");
-        if (!hasFocus) releaseMouse();
+        if (!hasFocus) {
+            escapeDown = toggleDown = false;
+            resetPointer();
+        }
+        if (!hasFocus)
+            releaseGamepadMirror();
         if (!hasFocus && controls != null)
             controls.releaseAll();
     }

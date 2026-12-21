@@ -23,10 +23,13 @@ if (propsPath && new File(propsPath).exists()) {
 
 android {
     namespace 'mu.alma.gtasa.port'
+    buildFeatures { buildConfig true }
     compileSdk 34
     ndkVersion '26.1.10909125'
 
     defaultConfig {
+        // Private recording APK only. Normal builds always use the game's measured FPS.
+        buildConfigField 'boolean', 'CREATOR_FPS', (project.findProperty('gtaind.creatorFps') == 'true').toString()
         applicationId 'mu.alma.gtasa.gtaind'
         minSdk 24
         targetSdk 34
@@ -54,8 +57,42 @@ android {
         // v1.0.3: versionCode 53 (installs over local 52: CLEO 0AB2 returns every value (DBALL Z's raycasts); stale
         // object / car handles guarded in 27 SCM commands + CLEO never cut inside an AND/OR block, 16000 / 96000 steps
         // and a 2 ms grace; DYOM typing: NUM keys type digits, sticky SHIFT, KB on NUM/FN, KETIK DYOM tap, Done types)
-        versionCode 53
-        versionName '1.0.3'
+        // v1.0.4: versionCode 54 (installs over 53: model stores bounded with headroom + strict IDE lines; RenderWare
+        // stream checks for material lists, BinMesh and triangles, a rebuild that never indexes NOMATERIAL; CREATE_CAR
+        // needs a loaded model; render queue lifecycle with RQ_FAILED; TXD/parent dependency rules, priority resync,
+        // non-consuming channel peek, [stream] telemetry; standalone-TXD vs .img-folder TXD rule; sniper borders from
+        // the scope's own layout; Toggle Scope Sniper)
+        // v1.1.0: versionCode 55 "Next Generation" (installs over 54: DYOM broken-model recovery, 00FE guards, bike
+        // jump on L1, AUTO preset + paced streaming catch-up, unified unlimited floating shortcuts and two keyboard
+        // modes, Game Library, Plugin Manager + CLEO+/NewOpcodes-compatible commands + CLEO dependency scanner,
+        // ZIP/RAR/7Z installer, mod profiles + conflicts, Save Manager + Crash Recovery + Safe Mode, Performance
+        // Monitor, MoonLoader render/touch/UI, experimental native plugin API + PoC; HOME unchanged)
+        // v56: unified input, CLEO, flight streaming, mobile HUD, radar, adapters and graphics parity.
+        // v57: vehicle fill light and adjustable projection width.
+        // v58: frame-consistent OFF and lightweight contact shadows on LOW.
+        // v59: spatial scaling, intro playback, radar, CLEO actions and recovery.
+        // v61: contextual HUD, CLEO world tools, mouse capture, adaptive sharpening and radar rims.
+        // v62: Lua GC on Android, MoonLoader and native plugin compatibility.
+        // EOL 63: traffic occupant safety and Advanced Aiming compatibility.
+        // EOL 64: explicit PC ASI transfer.
+        // EOL 65: optional offline AI Native ASI Porter (ARM64 llama.cpp, Hugging Face downloader,
+        //         single-source capability DB, 4 generic profile families).
+        // EOL 66: retire snow adapter, align HUD strokes and repair plant materials.
+        // EOL 69: RZL Trainer compatibility (0AD8 long write, PC bridge CWeaponInfo/timer/player abilities/control method,
+        //         CMessages bounded INT_MIN formatting, CLEO HUD queue bounds & relog cleanup).
+        // EOL 70: Generic missing-material TXD fallback, delayed material recovery, grass null-raster guard & [material-tex] diagnostics.
+        // EOL 73: Final stability & compatibility update (transactional saves, 16KB ELF alignment, API 24 file util,
+        //         render pause generation handshake, CHandObject/rphanim bounds, non-blocking AI service cancel/unload,
+        //         compacting texture catalog + 4KB targeted fallback, GPU/FSR FBO & OOM hardening).
+        // EOL 74: Final advanced stability hotfix (deferred Flush/Finish render queue barrier completion on pause yield,
+        //         unified PC save load/write/metadata validation & rollback reporting, wired runtime targeted texture
+        //         fallback + archive header/fstat completeness, isolated AI client/service/native job identity &
+        //         idle-resident AI release wait before PLAY).
+        // EOL 75: save recovery, TXD scan parity, AI release confirmation.
+        // EOL 76: contextual controls, lowrider diagonals and protected save recovery.
+        // EOL 77: adaptive default HUD and shortcut spacing.
+        versionCode 77
+        versionName 'EOL'
 
         ndk {
             // Phase 7E: one universal APK, 64-bit and 32-bit ARM ("Aplikasi tidak kompatibel" on 32-bit phones)
@@ -66,7 +103,9 @@ android {
             cmake {
                 cFlags '-O2'
                 cppFlags '-O2'
-                arguments '-DANDROID_STL=c++_static'
+                // v1.1.0 (55) P01: the version for port.log's [session] line (main.c, session_fingerprint.h)
+                arguments '-DANDROID_STL=c++_static', "-DGTAIND_VERSION_NAME=${versionName}",
+                        "-DGTAIND_VERSION_CODE=${versionCode}"
             }
         }
     }
@@ -116,4 +155,15 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+
+    packaging {
+        jniLibs {
+            // Keep native libraries uncompressed and 16 KB ZIP-aligned for Android 15+ 16 KB page devices
+            useLegacyPackaging = false
+        }
+    }
+}
+
+dependencies {
+    implementation files('../third_party/iced/iced-x86-1.21.0.jar')
 }

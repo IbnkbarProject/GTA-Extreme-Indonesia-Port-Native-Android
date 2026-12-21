@@ -37,6 +37,10 @@ final class GtaDialog {
     private boolean answered;
 
     GtaDialog(Context context, String title) {
+        this(context, title, false);
+    }
+
+    GtaDialog(Context context, String title, boolean overlay) {
         this.context = context;
         this.density = context.getResources().getDisplayMetrics().density;
         dialog = new Dialog(context);
@@ -45,7 +49,7 @@ final class GtaDialog {
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable panel = new GradientDrawable();
-        panel.setColor(0xF0000000);  // the menu's black, a little more solid over the game
+        panel.setColor(overlay ? 0xA610141A : 0xF0000000);  // the menu's black, a little more solid over the game
         panel.setCornerRadius(dp(3));
         panel.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
         root.setBackground(panel);
@@ -80,7 +84,7 @@ final class GtaDialog {
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            window.setDimAmount(0.35f);
+            window.setDimAmount(overlay ? 0f : 0.35f);
         }
         dialog.setOnDismissListener(d -> {
             if (onDismiss != null)

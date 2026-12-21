@@ -1,0 +1,8 @@
+# EOL 68: standalone MoonLoader and Mod Loader scripts with identical names use their own VM and paths
+pack modloader/Pack/moonloader/same.lua
+reset
+frames 12
+expect_log standalone OK
+expect_log pack OK
+expect_note modloader/Pack/moonloader/same.lua running
+expect_nolog leaked

@@ -37,6 +37,8 @@ extern unsigned portRateQueueFlushes, portRateQueueFinishes;
 extern unsigned long long portRateCdWait, portRateCdBytes;
 extern unsigned portRateCdReads;
 unsigned long long PortNanoseconds();
+// v1.1.0 (56) P11: the calling thread's CPU time (a preempted thread's wait is not in it); MoonLoader's script budget
+unsigned long long PortThreadNanoseconds();
 
 // ---- the hang watchdog (hang_watchdog.cpp, #4843; docs/linux-port.md, "If the game hangs") ----
 
@@ -166,6 +168,8 @@ bool PortPadGetState(int pad, PortPadState *state);
 void PortWindowSwap(bool vsync);
 // The renderer's GL ES 2.0 context on the window (24-bit depth, 8-bit stencil): false for the headless layer
 bool PortWindowCreateGLContext();
+// v1.1.0 (56) P11B: which context the window has: 1 the first, more after one was made again, 0 none
+unsigned PortWindowGLContextGeneration(void);
 // makes it current on the calling thread (RWMBR's render queue draws on its own), or no context there
 void PortWindowGLMakeCurrent(bool current);
 // Whether the GL context is bound to the window on the calling thread (the render

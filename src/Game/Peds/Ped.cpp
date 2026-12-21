@@ -53,6 +53,9 @@
 #include "../Effects/fxUtils.h"
 #include "../Core/localisation.h"
 #include "../Renderer/Shadows.h"
+#if defined(PLATFORM_LINUX)
+extern "C" int PortShadowQuality();
+#endif
 #include "../Renderer/weather.h"
 #include "../Renderer/zonecull.h"
 #include "../Core/Game.h"
@@ -3563,7 +3566,12 @@ void CPed::PreRenderAfterTest()
         }
     }
 
+#if defined(PLATFORM_LINUX)
+    const int pedShadowQuality = PortShadowQuality();
+    if (pedShadowQuality != 0 && m_nFlags.bIsVisible && CTimeCycle::GetShadowStrength() != 0)
+#else
     if (m_nFlags.bIsVisible && CTimeCycle::GetShadowStrength() != 0)
+#endif
     {
         bool8 enteringCar = false;
         bool8 leavingCar = false;
@@ -3594,6 +3602,11 @@ void CPed::PreRenderAfterTest()
             g_fx.GetFxQuality() == FX_QUALITY_VERY_HIGH ||
             (g_fx.GetFxQuality() == FX_QUALITY_HIGH && GetPedType() == PEDTYPE_PLAYER1);
         bool8 realTimeShadowFailed = false;
+#if defined(PLATFORM_LINUX)
+        // Even on the first HIGH -> LOW frame the old pointer can still be attached until Update.
+        if (pedShadowQuality == 1)
+            shouldUseRealTimeShadow = false;
+#endif
 
         if (shouldUseRealTimeShadow)
         {

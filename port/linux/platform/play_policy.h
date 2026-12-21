@@ -136,6 +136,11 @@ inline bool PortCutsceneActive(bool playing, bool frontendMenu, bool realCutscen
 //   set 09BD too and are left out. The gym scripts (GYMBENC, GYMBIKE, GYMDUMB, GYMTREA) never set 09BD and have no
 //   other sure sign, so they keep the usual set
 #define PORT_STATE_PS_MINIGAME 32768
+// v1.0.4 (v54): Toggle Scope Sniper (SniperScopeToggle.java): the sniper rifle in hand, on foot, the player playing
+// (not wasted, busted or restarting); and the camera in the sniper's scope mode, which only times how long the scope
+// may be gone while the rifle is still in hand (a reload, a camera change)
+#define PORT_STATE_SNIPER_EQUIPPED 65536
+#define PORT_STATE_SNIPER_SCOPE 131072
 
 inline bool PortPsMinigameScriptName(const char *name)
 {
@@ -178,7 +183,7 @@ inline bool PortPsMinigameActive(bool playing, bool frontendMenu, bool cutscene,
 
 inline int PortDpadStickTargetFor(bool miniGameFlag, bool beatTrack, bool inVehicle)
 {
-    if (beatTrack && inVehicle)
+    if ((beatTrack || miniGameFlag) && inVehicle)
         return PORT_DPAD_STICK_RIGHT;
     if (miniGameFlag || beatTrack)
         return PORT_DPAD_STICK_LEFT;

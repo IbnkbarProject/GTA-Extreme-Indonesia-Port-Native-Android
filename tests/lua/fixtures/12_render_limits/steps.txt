@@ -1,0 +1,11 @@
+# REG-173: 256 commands per script per frame, 8 fonts per script, bad sizes and handles refused, no use of another script's font
+reset
+frames 3
+expect_log fonts 8
+expect_log badsize nil
+expect_log badhandle false
+expect_log invalid font handle
+expect_draw_count rect 256
+frames 6
+expect_log foreign false
+expect_nolog foreign font used

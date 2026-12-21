@@ -1,0 +1,13 @@
+# REG-175: a toggle flips on press; hiding a held button releases it and it cannot be pressed while hidden
+reset
+frames 2
+press LAMPU
+release LAMPU
+frames 1
+expect_log toggle true
+expect_toggle LAMPU 1
+press HIDE
+frames 2
+expect_held 0
+expect_log hide released
+expect_buttons 1

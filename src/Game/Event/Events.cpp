@@ -60,6 +60,9 @@
 #include "../Vehicles/Vehicle.h"
 // PED_LOCAL_DIR_*, for the hit directions
 #include "../Task/TaskBasic.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/adapter_services.h"  // v1.1.0 (56) P10: PortAdapterDamage
+#endif
 
 CInformFriendsEvent CInformFriendsEventQueue::ms_informFriendsEvents[MAX_QUEUE_SIZE];
 
@@ -1113,6 +1116,13 @@ void CPedDamageResponseCalculator::ComputeDamageResponse(CPed *pVictim, CPedDama
     if (m_pInflictor && (m_pInflictor == FindPlayerPed() || m_pInflictor == FindPlayerVehicle()) &&
         m_pInflictor != pVictim && damageResponse.m_fHealthLost + damageResponse.m_fArmourLost > HAVOC_MIN_DAMAGE)
         CWorld::Players[CWorld::PlayerInFocus].HavocCaused++;
+#if defined(PLATFORM_LINUX)
+    // v1.1.0 (56) P10: the cacmods adapter's Damage Informer (one check while off): what the player dealt
+    if (m_pInflictor && (m_pInflictor == FindPlayerPed() || m_pInflictor == FindPlayerVehicle()) &&
+        m_pInflictor != pVictim)
+        PortAdapterDamage(damageResponse.m_fHealthLost + damageResponse.m_fArmourLost, pVictim->m_nHealth,
+                          damageResponse.m_bKilled);
+#endif
     if (pVictim == FindPlayerPed())
         FindPlayerPed()->AnnoyPlayerPed(false);
     if (pVictim->IsPlayer() && m_pInflictor && m_pInflictor->GetIsTypePed())

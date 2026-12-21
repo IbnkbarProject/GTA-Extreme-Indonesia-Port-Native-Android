@@ -35,6 +35,12 @@
 #include <string>
 #include <vector>
 
+#include "render_lifecycle.h"
+// v1.0.4 (v54): the render queue's lifecycle (rq/RenderQueue.cpp) and the activity's pause flag (glue/rwmbr_os.cpp):
+// a main thread waiting on a queue parked for a pause is the lifecycle, not a hang
+extern "C" int PortRenderLifecycleState(void);
+extern "C" int IsAndroidPaused;
+
 namespace {
 
 // ---- what each thread waits on (PortWaitNote) ----
@@ -480,6 +486,7 @@ void *WatchdogMain(void *)
     const int MAX_AUTOMATIC = 3;  // reports a run makes on its own; SIGQUIT and SIGUSR1 always make one
     int automatic = 0;
     bool stalled = false;
+    bool lifecyclePause = false;
     unsigned long long stallStart = 0;
     for (;;) {
         struct timespec until;
@@ -499,16 +506,26 @@ void *WatchdogMain(void *)
         if (!stalled && now - beat >= hangNs) {
             stalled = true;
             stallStart = beat;
-            if (automatic < MAX_AUTOMATIC) {
+            int queue = PortRenderLifecycleState();
+            bool paused = __atomic_load_n(&IsAndroidPaused, __ATOMIC_SEQ_CST) != 0;
+            if (PortRqStallIsLifecyclePause(queue, paused)) {
+                // v1.0.4 (v54): no report for an intentional pause; one line says what the main thread waits for
+                lifecyclePause = true;
+                fprintf(stderr, "hang watchdog: lifecycle pause (intentional), main waiting for the render queue "
+                        "(%s, activity %s) for %.1f s\n", PortRqStateName(queue), paused ? "paused" : "resumed",
+                        (now - beat) / 1e9);
+            } else if (automatic < MAX_AUTOMATIC) {
                 automatic++;
-                char why[128];
-                snprintf(why, sizeof(why), "the main thread has made no progress for %.1f s", (now - beat) / 1e9);
+                char why[160];
+                snprintf(why, sizeof(why), "the main thread has made no progress for %.1f s (render queue %s)",
+                         (now - beat) / 1e9, PortRqStateName(queue));
                 Report(why);
             }
         } else if (stalled && beat != stallStart) {
             stalled = false;
-            fprintf(stderr, "hang watchdog: the main thread went on after %.1f s (a long stall, not a hang)\n",
-                    (beat - stallStart) / 1e9);
+            fprintf(stderr, "hang watchdog: the main thread went on after %.1f s (%s)\n", (beat - stallStart) / 1e9,
+                    lifecyclePause ? "after a lifecycle pause" : "a long stall, not a hang");
+            lifecyclePause = false;
         }
     }
     return NULL;

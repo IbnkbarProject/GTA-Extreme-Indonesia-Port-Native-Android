@@ -1,0 +1,21 @@
+# REG-176: DYOM typing and the overlay's reasons (HUD editor, sniper scope, cutscene, menus) hide every button and release what was held
+reset
+frames 2
+press GAS
+frames 1
+expect_held 1
+dyom 1
+frames 1
+expect_held 0
+expect_buttons 0
+expect_log released by suspend
+dyom 0
+frames 1
+expect_buttons 1
+press GAS
+frames 1
+suspend 4
+expect_held 0
+expect_buttons 0
+suspend 0
+expect_buttons 1

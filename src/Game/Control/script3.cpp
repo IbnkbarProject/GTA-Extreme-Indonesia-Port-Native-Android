@@ -12,6 +12,13 @@ extern "C" void PortMissionNotePassed(void);  // port/linux/platform/mission_too
 class CRunningScript;
 // LOAD_SPECIAL_CHARACTER's slot and name, for the [skin] log (port/linux/platform/cleo.cpp)
 extern "C" void PortScriptNoteSpecialChar(CRunningScript *script, int slot, int model, const char *name);
+// v1.1.0 (55) P01a: DYOM's broken actor models (port/linux/platform/dyom_recovery.cpp)
+int PortDyomRequestModel(CRunningScript *script, int model);
+bool PortDyomHasModelLoaded(CRunningScript *script, int model);
+bool PortDyomReleaseModel(CRunningScript *script, int model);
+int PortDyomModelForCreate(CRunningScript *script, int model);
+void PortDyomModelCreated(CRunningScript *script, int original, int effective);
+void PortDyomRecoveryReset();
 #endif
 
 #include "darkel.h"
@@ -520,6 +527,8 @@ Int8 CRunningScript::ProcessCommands500To599(Int32 CurrCommand)
         }
 #if defined(PLATFORM_LINUX)
         if (ModelIndex < 0 || ModelIndex >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(ModelIndex)) { return 0; }
+        // v1.1.0 (55) P01a: a DYOM actor's model that can never load is asked for as a working civilian of its kind
+        ModelIndex = PortDyomRequestModel(this, ModelIndex);
 #endif
         CStreaming::RequestModel(ModelIndex, STRFLAG_MISSION_REQUIRED | STRFLAG_FORCE_LOAD);
         CTheScripts::ScriptResourceManager.AddToResourceManager(ModelIndex, SCRIPT_RESOURCE_MODEL, this);
@@ -537,12 +546,18 @@ Int8 CRunningScript::ProcessCommands500To599(Int32 CurrCommand)
         }
 #if defined(PLATFORM_LINUX)
         if (ModelIndex < 0 || ModelIndex >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(ModelIndex)) { UpdateCompareFlag(FALSE); return 0; }
-#endif
+        // v1.1.0 (55) P01a: the game's answer, or, for a replaced DYOM model, its replacement's (in memory with its
+        // clump: never a TRUE for a model that is not there)
+        LatestCmpFlagResult = PortDyomHasModelLoaded(this, ModelIndex) ? TRUE : FALSE;
+        UpdateCompareFlag(LatestCmpFlagResult);
+        return 0;
+#else
         LatestCmpFlagResult = FALSE;
         if (CStreaming::HasModelLoaded(ModelIndex))
             LatestCmpFlagResult = TRUE;
         UpdateCompareFlag(LatestCmpFlagResult);
         return 0;
+#endif
     case COMMAND_MARK_MODEL_AS_NO_LONGER_NEEDED:
         CollectParameters(1);
         ModelIndex = ScriptParams[0];
@@ -556,6 +571,8 @@ Int8 CRunningScript::ProcessCommands500To599(Int32 CurrCommand)
         }
 #if defined(PLATFORM_LINUX)
         if (ModelIndex < 0 || ModelIndex >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(ModelIndex)) { return 0; }
+        // v1.1.0 (55) P01a: a replaced DYOM model releases its replacement, counted per script
+        if (PortDyomReleaseModel(this, ModelIndex)) { return 0; }
 #endif
         if (CTheScripts::ScriptResourceManager.RemoveFromResourceManager(ModelIndex, SCRIPT_RESOURCE_MODEL, this))
             CStreaming::SetMissionDoesntRequireModel(ModelIndex);

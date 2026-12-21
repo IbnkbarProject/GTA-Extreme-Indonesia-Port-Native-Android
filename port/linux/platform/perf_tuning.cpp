@@ -1,5 +1,7 @@
 // perf_tuning.cpp: the launcher's GRAPHICS performance knobs (Phase 7D). See perf_tuning.h.
 #include "perf_tuning.h"
+#include "adaptive_quality.h"
+#include "aerial_policy.h"  // v1.1.0 (56) P05
 
 #include <ctype.h>
 #include <stdio.h>
@@ -8,6 +10,7 @@
 #include <time.h>
 
 extern "C" int PortShadowQuality();  // shadow_quality.cpp
+static adaptive_quality::Controller &Adaptive();  // v1.1.0 (55) P02: below
 
 namespace perf {
 
@@ -325,6 +328,7 @@ void PortPerfGrassBudget(float *distance, float *density, int *count)
     *distance = high ? 1.00f : potato ? 0.65f : 0.85f;
     *density = high ? 0.70f : potato ? 0.40f : 0.55f;
     *count = !s.plants ? 0 : high ? 1350 : potato ? 420 : 850;
+    *density *= adaptive_quality::GrassDensityScale(Adaptive().Level());
 #else
     *distance = high ? 0.85f : 0.65f;
     *density = high ? 0.75f : 0.50f;
@@ -384,7 +388,36 @@ bool PortPerfCopyFreeColourFilter()
 }
 bool PortPerfPlants() { return perf::Current().plants; }
 bool PortPerfReflections() { return perf::Current().reflections; }
-float PortPerfDrawDistScale() { return perf::Current().drawDistPercent / 100.0f; }
+// v1.1.0 (55) P02: EXPERIMENTAL adaptive quality (adaptive_quality.h), OFF unless launcher.conf adaptive_quality=1
+static adaptive_quality::Controller &Adaptive()
+{
+    static adaptive_quality::Controller controller;
+    static bool read = false;
+    if (!read) {
+        read = true;
+        const char *v = getenv("GTASA_PORT_ADAPTIVE");
+        controller.Reset(v && !strcmp(v, "1"));
+    }
+    return controller;
+}
+
+void PortPerfAdaptiveSample(double sampleMs, unsigned frames, bool suppressed)
+{
+    adaptive_quality::Controller &c = Adaptive();
+    if (!c.Sample(sampleMs, frames, suppressed))
+        return;
+    int level = c.Level();
+    fprintf(stderr, "[perf] adaptive quality (experimental): level %d, draw distance x%.2f, grass density x%.2f "
+                    "(change %u)\n",
+            level, adaptive_quality::DrawDistScale(level), adaptive_quality::GrassDensityScale(level), c.Changes());
+}
+
+int PortPerfAdaptiveLevel() { return Adaptive().Level(); }
+
+float PortPerfDrawDistScale()
+{
+    return perf::Current().drawDistPercent / 100.0f * adaptive_quality::DrawDistScale(Adaptive().Level());
+}
 
 // v1.0.0 (v43): Lalu Lintas, live. The launcher's value (Current()) is where it starts; the in-game PENGATURAN LAUNCHER
 // (JNI, the UI thread) changes it and leaves a pending change, which the game's thread takes (osw_linux.cpp) and puts
@@ -517,6 +550,7 @@ void PortPerfLogOnce()
             s.postFx ? "in the post-fx" : s.colorFilter ? "copy-free" : "off",
             PortPerfMovingFogCount(), PortPerfPostFogLoops(), PortPerfCloudCount(), distance, density, count,
             shadowNames[shadows < 0 ? 0 : shadows > 2 ? 2 : shadows], PortPerfMsaaAllowed() ? "allowed" : "off");
+    fprintf(stderr, "[perf] adaptive quality (experimental): %s\n", Adaptive().Enabled() ? "on" : "off");
 }
 
 
@@ -601,6 +635,81 @@ int PortPerfTakeFrameSplit(double *logicMs, double *renderMs, double *swapMs)
     splitSum[0] = splitSum[1] = splitSum[2] = 0.0;
     splitFrames = 0;
     return frames;
+}
+
+
+// ---- v1.1.0 (56) P05: in the sky (aerial_policy.h) ----
+static aerial_policy::Policy gAerial;
+static int gAerialTrace = -1;  // launcher.conf aerial_trace=1 (main.c: GTASA_PORT_AERIAL_TRACE)
+static unsigned gAerialLines;
+static double gAerialLastReport;
+static const unsigned kAerialMaxLines = 600;  // a session
+static const double kAerialReportMs = 2000.0;
+
+static void AerialLog(const char *line)
+{
+    if (gAerialLines >= kAerialMaxLines)
+        return;
+    if (++gAerialLines == kAerialMaxLines)
+        fprintf(stderr, "[aerial] %s (trace limit reached: no more this session)\n", line);
+    else
+        fprintf(stderr, "[aerial] %s\n", line);
+}
+
+static void AerialCounts(char *buf, size_t size, long long used, long long available)
+{
+    snprintf(buf, size, "near %u ahead %u touch %u far %u budget %u memory %u ground %u; streaming %lld/%lld MB",
+             gAerial.Count(aerial_policy::NEAR), gAerial.Count(aerial_policy::AHEAD),
+             gAerial.Count(aerial_policy::TOUCH), gAerial.Count(aerial_policy::FAR_AWAY),
+             gAerial.Count(aerial_policy::NO_BUDGET), gAerial.Count(aerial_policy::MEMORY),
+             gAerial.Count(aerial_policy::GROUND), used >> 20, available >> 20);
+}
+
+void PortAerialFrame(bool pcInTheSky, float camX, float camY, float velX, float velY, long long memoryUsed,
+                     long long memoryAvailable)
+{
+    if (gAerialTrace < 0) {
+        const char *v = getenv("GTASA_PORT_AERIAL_TRACE");
+        gAerialTrace = v && !strcmp(v, "1") ? 1 : 0;
+        if (gAerialTrace)
+            AerialLog("trace on (launcher.conf aerial_trace=1): sky enter/leave and a 2 s summary while up there");
+    }
+    aerial_policy::Frame f;
+    f.pcInTheSky = pcInTheSky;
+    f.camX = camX;
+    f.camY = camY;
+    f.velX = velX;
+    f.velY = velY;
+    f.memoryUsed = memoryUsed;
+    f.memoryAvailable = memoryAvailable;
+    double now = NowMs();
+    f.nowMs = (unsigned long long)now;
+    bool changed = gAerial.Begin(f);
+    if (!gAerialTrace)
+        return;
+    char counts[200], line[320];
+    if (changed) {
+        AerialCounts(counts, sizeof(counts), memoryUsed, memoryAvailable);
+        snprintf(line, sizeof(line), "%s at (%.0f, %.0f), speed %.0f m/s; since last: %s",
+                 gAerial.Active() ? "in the sky" : "left the sky", camX, camY,
+                 aerial_policy::Policy::Sqrt(velX * velX + velY * velY), counts);
+        AerialLog(line);
+        gAerial.ClearCounts();
+        gAerialLastReport = now;
+    } else if (gAerial.Active() && now - gAerialLastReport >= kAerialReportMs) {
+        AerialCounts(counts, sizeof(counts), memoryUsed, memoryAvailable);
+        snprintf(line, sizeof(line), "2 s: %s", counts);
+        AerialLog(line);
+        gAerial.ClearCounts();
+        gAerialLastReport = now;
+    }
+}
+
+bool PortAerialActive() { return gAerial.Active(); }
+
+bool PortAerialMayRequest(float x, float y, bool loaded)
+{
+    return aerial_policy::Requests(gAerial.Decide(x, y, loaded));
 }
 
 }

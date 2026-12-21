@@ -82,7 +82,7 @@ final class LogPayload {
     /** The message under the file: the device, the version, and the player's own words (at most MAX_CAPTION). */
     static String caption(String complaint, String model, String android, String versionName, int versionCode) {
         StringBuilder out = new StringBuilder();
-        out.append("GTA IND v").append(versionName).append(" (").append(versionCode).append(") · ")
+        out.append("EOL".equals(versionName) ? "GTA IND " : "GTA IND v").append(versionName).append(" (").append(versionCode).append(") · ")
                 .append(model == null ? "?" : model).append(" · Android ").append(android == null ? "?" : android);
         String words = complaint == null ? "" : complaint.trim();
         if (!words.isEmpty())

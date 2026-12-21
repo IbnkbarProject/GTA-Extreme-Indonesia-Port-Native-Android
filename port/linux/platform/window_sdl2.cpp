@@ -17,6 +17,7 @@
 #include "cleo_input.h"
 #include "video_mode.h"
 #include "play_policy.h"
+#include "render_lifecycle.h"
 extern "C" void PortMenuMouseMoved(void);  // osw_linux.cpp, Phase 7G: a real mouse drives the menus again
 
 #include <SDL.h>
@@ -31,6 +32,7 @@ extern "C" void PortMenuMouseMoved(void);  // osw_linux.cpp, Phase 7G: a real mo
 #endif
 #include <pthread.h>
 
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -60,6 +62,7 @@ bool metalWindow;
 SDL_MetalView metalView;
 #endif
 SDL_GLContext context;
+unsigned contextGeneration;  // v1.1.0 (56) P11B: contexts made so far (PortWindowGLContextGeneration)
 bool windowFullScreen;
 int wheelSinceRead;
 int gameWidth, gameHeight;  // the video mode's, which the renderer scales to the window
@@ -877,8 +880,10 @@ bool TryGLPath(const char *title, int width, int height, bool fullScreen, const 
         why = std::string("SDL_GL_CreateContext: ") + SDL_GetError();
     } else if (SDL_GL_MakeCurrent(window, context) != 0) {
         why = std::string("SDL_GL_MakeCurrent: ") + SDL_GetError();
-    } else if (CheckGLContext(depthStencil, why))
+    } else if (CheckGLContext(depthStencil, why)) {
+        contextGeneration++;  // v1.1.0 (56) P11B: PortWindowGLContextGeneration
         return true;
+    }
     if (context)
         SDL_GL_DeleteContext(context);
     context = NULL;
@@ -1149,7 +1154,7 @@ bool PortWindowPollEvent(PortEvent *event)
             event->x = sdl.motion.x;
             event->y = sdl.motion.y;
 #if defined(__ANDROID__)
-            // Phase 7G: a real mouse (not SDL's copy of a finger) gives the menus their PC arrow back
+            // Notify real mouse motion. Android retains the OS cursor policy.
             if (sdl.motion.which != SDL_TOUCH_MOUSEID && (sdl.motion.xrel || sdl.motion.yrel))
                 PortMenuMouseMoved();
 #endif
@@ -1216,12 +1221,21 @@ void PortWindowWarpMouse(int x, int y)
 #endif
 }
 
-void PortWindowShowCursor(bool show) { SDL_ShowCursor(show ? SDL_ENABLE : SDL_DISABLE); }
+void PortWindowShowCursor(bool show)
+{
+#if defined(__ANDROID__)
+    (void)show;  // GameActivity owns icons and capture on the focused Surface.
+#else
+    SDL_ShowCursor(show ? SDL_ENABLE : SDL_DISABLE);
+#endif
+}
 
 void PortWindowSetRelativeMouse(bool relative)
 {
+#if !defined(__ANDROID__)
     if (SDL_SetRelativeMouseMode(relative ? SDL_TRUE : SDL_FALSE) != 0)
         fprintf(stderr, "SDL_SetRelativeMouseMode: %s\n", SDL_GetError());
+#endif
     // what moved before the switch isn't the game's to read
     SDL_GetRelativeMouseState(NULL, NULL);
     if (getenv("GTASA_PORT_TRACE"))
@@ -1232,6 +1246,13 @@ extern "C" int PortMenuTouchButton(void);  // osw_linux.cpp
 
 extern int PortCameraMethod();
 static int externalX, externalY, externalWheel, externalButtons;
+static int swimLookX, swimLookY;
+
+extern "C" void PortSwimLook(int dx, int dy)
+{
+    __atomic_fetch_add(&swimLookX, dx, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&swimLookY, dy, __ATOMIC_RELAXED);
+}
 static int sensitivity = 100, inversion;
 extern "C" void PortPhysicalLook(int percent, int flags)
 {
@@ -1256,10 +1277,25 @@ extern "C" void PortExternalMouseButton(int mask)
         if (changed & SDL_BUTTON(i)) PortCleoMouseButton(i, (mask & SDL_BUTTON(i)) != 0);
 }
 
+extern "C" void PortReleaseExternalMouse(void)
+{
+    PortExternalMouseButton(0);
+    __atomic_store_n(&swimLookX, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&swimLookY, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&externalX, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&externalY, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&externalWheel, 0, __ATOMIC_RELAXED);
+}
+
 void PortWindowGetMouseState(PortMouseState *state)
 {
     Uint32 buttons = SDL_GetRelativeMouseState(&state->dx, &state->dy);
     buttons |= __atomic_load_n(&externalButtons, __ATOMIC_RELAXED);
+#ifdef __ANDROID__
+    const unsigned touchButtons = PortCleoTakeMouseButtons();
+    if (touchButtons & 1u) buttons |= SDL_BUTTON_LMASK;
+    if (touchButtons & 2u) buttons |= SDL_BUTTON_RMASK;
+#endif
     state->dx += __atomic_exchange_n(&externalX, 0, __ATOMIC_RELAXED);
     state->dy += __atomic_exchange_n(&externalY, 0, __ATOMIC_RELAXED);
     state->wheel = wheelSinceRead + __atomic_exchange_n(&externalWheel, 0, __ATOMIC_RELAXED);
@@ -1269,6 +1305,13 @@ void PortWindowGetMouseState(PortMouseState *state)
     float dt = previous ? (now - previous) * 1e-9f : 1.f / 60;
     previous = now;
     int method = PortCameraMethod();
+    const int swipeX = __atomic_exchange_n(&swimLookX, 0, __ATOMIC_RELAXED);
+    const int swipeY = __atomic_exchange_n(&swimLookY, 0, __ATOMIC_RELAXED);
+    if (method == 0)
+    {
+        state->dx += swipeX;
+        state->dy += swipeY;
+    }
     for (size_t i = 0; i < pads.size(); ++i) {
         Pad &p = pads[i];
         if (!PortPadUseMouse(method < 0, method, p.joystick != touchPad) ||
@@ -1502,6 +1545,36 @@ bool PortWindowIsShiftDown(bool right)
     return keys[right ? SDL_SCANCODE_RSHIFT : SDL_SCANCODE_LSHIFT] != 0;
 }
 
+// v1.0.4 (v54): a failed swap's reason (render_lifecycle.h), until the render queue's thread takes it
+static int swapFailure;
+
+#if defined(__ANDROID__)
+// v1.0.4 (v54): EGL's error and current surface, looked up in the libEGL SDL has loaded (as diagnostics.cpp loads
+// EGL: no link to it)
+typedef int (*EglGetErrorFn)(void);
+typedef void *(*EglGetCurrentSurfaceFn)(int);
+static EglGetErrorFn EglGetError()
+{
+    static EglGetErrorFn fn;
+    static bool looked;
+    if (!looked) {
+        looked = true;
+        *(void **)&fn = dlsym(RTLD_DEFAULT, "eglGetError");
+    }
+    return fn;
+}
+static EglGetCurrentSurfaceFn EglGetCurrentSurface()
+{
+    static EglGetCurrentSurfaceFn fn;
+    static bool looked;
+    if (!looked) {
+        looked = true;
+        *(void **)&fn = dlsym(RTLD_DEFAULT, "eglGetCurrentSurface");
+    }
+    return fn;
+}
+#endif
+
 void PortWindowSwap(bool vsync)
 {
     if (!context)
@@ -1538,8 +1611,47 @@ void PortWindowSwap(bool vsync)
         return;
     }
     PortWaitNote("the swap (SDL_GL_SwapWindow)");
+#if defined(__ANDROID__)
+    // v1.0.4 (v54): SDL_GL_SwapWindow returns nothing (SDL_video.h): a failed swap is the error SDL's EGL layer sets
+    // (cleared first, so only the swap's own counts) and eglGetError's code, which the render queue's thread takes
+    // (PortWindowTakeSwapFailure) to rebind rather than draw into a lost surface (render_lifecycle.h)
+    SDL_ClearError();
     SDL_GL_SwapWindow(window);
+    {
+        int eglError = PORT_EGL_SUCCESS;
+        if (EglGetErrorFn getError = EglGetError())
+            eglError = getError();
+        int why = PortRqClassifySwap(SDL_GetError(), eglError);
+        if (why) {
+            __atomic_store_n(&swapFailure, why, __ATOMIC_SEQ_CST);
+            static int said;
+            if (said < 8) {
+                said++;
+                fprintf(stderr, "renderer: the swap failed (%s: %s, EGL 0x%x)\n", PortRqReasonName(why),
+                        SDL_GetError(), (unsigned)eglError);
+            }
+        }
+    }
+#else
+    SDL_GL_SwapWindow(window);
+#endif
     PortWaitNote(NULL);
+}
+
+// v1.0.4 (v54): the render queue's (rq/RenderQueue.cpp)
+extern "C" int PortWindowTakeSwapFailure(void)
+{
+    return __atomic_exchange_n(&swapFailure, 0, __ATOMIC_SEQ_CST);
+}
+
+// v1.0.4 (v54): the render queue failed: the game's loop gets a quit (PORT_EVENT_QUIT), its normal way out
+extern "C" void PortWindowRequestQuit(const char *why)
+{
+    fprintf(stderr, "renderer: quitting: %s\n", why ? why : "?");
+    SDL_Event quit;
+    memset(&quit, 0, sizeof(quit));
+    quit.type = SDL_QUIT;
+    SDL_PushEvent(&quit);
 }
 
 bool PortWindowCreateGLContext()
@@ -1552,8 +1664,16 @@ bool PortWindowCreateGLContext()
             fprintf(stderr, "SDL_GL_CreateContext: %s\n", SDL_GetError());
             return false;
         }
+        contextGeneration++;
     }
     return true;
+}
+
+// v1.1.0 (56) P11B: which GL context the window has (1 the first, 0 none yet): what the renderer made in another one
+// (the gamma ramp's objects, rwmbr_gl.cpp) is made again
+unsigned PortWindowGLContextGeneration(void)
+{
+    return context ? contextGeneration : 0;
 }
 
 bool PortWindowGLContextCurrent(void)
@@ -1573,12 +1693,21 @@ bool PortWindowGLSurfaceReady(void)
     SDL_VERSION(&info.version);
     if (!SDL_GetWindowWMInfo(window, &info))
         return false;
+    // v1.0.4 (v54): and this thread's context draws into a surface (eglGetCurrentSurface): a surfaceless bind made
+    // while the window had none is no way to draw
+    if (info.subsystem == SDL_SYSWM_ANDROID && info.info.android.surface != NULL &&
+        PortWindowGLContextCurrent()) {
+        if (EglGetCurrentSurfaceFn current = EglGetCurrentSurface())
+            return current(0x3059 /* EGL_DRAW */) != NULL;
+    }
     return info.subsystem == SDL_SYSWM_ANDROID && info.info.android.surface != NULL;
 }
 #endif
 
 void PortWindowGLMakeCurrent(bool current)
 {
+    if (!window)
+        return;
     if (SDL_GL_MakeCurrent(window, current ? context : NULL) != 0)
         fprintf(stderr, "SDL_GL_MakeCurrent: %s\n", SDL_GetError());
 }

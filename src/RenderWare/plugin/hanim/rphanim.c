@@ -641,6 +641,10 @@ RwInt32 RpHAnimFrameGetID(RwFrame *frame)
 
 RwInt32 RpHAnimIDGetIndex(RpHAnimHierarchy *hierarchy, RwInt32 ID)
 {
+#if defined(PLATFORM_LINUX)
+    if (!hierarchy || !hierarchy->pNodeInfo || hierarchy->numNodes <= 0)
+        return -1;
+#endif
     RwInt32 result = -1;
     RwInt32 i;
     RpHAnimNodeInfo *pNodeInfo = hierarchy->pNodeInfo;

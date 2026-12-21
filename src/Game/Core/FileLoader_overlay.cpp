@@ -1,5 +1,9 @@
 #if defined(PLATFORM_LINUX)
 extern "C" void PortLimitsApplyStreamingMemory(void);
+// v1.0.4 (v54): the IDE lines' checks before PC's sscanf (model_store_policy.h)
+#include "../../../port/linux/platform/model_store_policy.h"
+#include "../../../port/linux/platform/material_tex_recovery.h"
+extern void PortApplyVegTxdParentFallbacks(void);
 #endif
 #include "FileLoader.h"
 #if defined(GTA_FIXES)
@@ -276,6 +280,11 @@ void CFileLoader::LoadObjectTypes(const char *pFilename)
 
     while ((pLine = LoadLine(id)) != NULL)
     {
+#if defined(PLATFORM_LINUX)
+        // v1.0.4 (v54): the file and line the model stores' diagnostics name
+        lineNum++;
+        CModelInfo::PortSetIdeLocation(strFilename, lineNum);
+#endif
         if (LINE_IS_EMPTY_OR_COMMENT(pLine))
             continue;
 
@@ -488,6 +497,19 @@ int32 CFileLoader::LoadObject(const char *pLine)
     float lodDist;
     uint32 flags;
 
+#if defined(PLATFORM_LINUX)
+    {
+        // v1.0.4 (v54): a line that fits the buffers and one of the two forms below, or none of it
+        const char *why;
+        if (!PortIdeCheckObjs(pLine, 0, (int)sizeof(name), NUM_MODEL_INFOS, &why))
+        {
+            CModelInfo::PortNoteMalformedIdeLine(why, pLine);
+            return -1;
+        }
+        lodDist = 0.0f;
+        flags = 0;
+    }
+#endif
     if (sscanf(pLine, "%d %s %s %f %d", &modelIndex, name, txdName, &lodDist, &flags) != 5 || lodDist < 4.0f)
     {
         int32 numberLod;
@@ -517,9 +539,16 @@ int32 CFileLoader::LoadObject(const char *pLine)
         pModelInfo = CModelInfo::AddDamageAtomicModel(modelIndex);
     else
         pModelInfo = CModelInfo::AddAtomicModel(modelIndex);
+#if defined(PLATFORM_LINUX)
+    if (!pModelInfo)
+        return -1;  // refused by the store (its diagnostic is logged)
+#endif
 
     pModelInfo->SetLodDistance(lodDist);
     pModelInfo->SetModelName(name);
+#if defined(PLATFORM_LINUX)
+    PortMaterialTexNoteModelName((int)modelIndex, name);
+#endif
     pModelInfo->SetTexDictionary(txdName);
     SetAtomicModelInfoFlags(pModelInfo, flags);
 
@@ -535,6 +564,19 @@ int32 CFileLoader::LoadTimeObject(const char *pLine)
     uint32 flags;
     int32 timeOn, timeOff;
 
+#if defined(PLATFORM_LINUX)
+    {
+        const char *why;
+        if (!PortIdeCheckObjs(pLine, 2, (int)sizeof(name), NUM_MODEL_INFOS, &why))
+        {
+            CModelInfo::PortNoteMalformedIdeLine(why, pLine);
+            return -1;
+        }
+        lodDist = 0.0f;
+        flags = 0;
+        timeOn = timeOff = 0;
+    }
+#endif
     if (sscanf(pLine, "%d %s %s %f %d %d %d", &modelIndex, name, txdName, &lodDist, &flags, &timeOn, &timeOff) != 7 ||
         lodDist < 4.0f)
     {
@@ -562,10 +604,17 @@ int32 CFileLoader::LoadTimeObject(const char *pLine)
     }
 
     CAtomicModelInfo *pModelInfo = CModelInfo::AddTimeModel(modelIndex);
+#if defined(PLATFORM_LINUX)
+    if (!pModelInfo)
+        return -1;
+#endif
     CTimeInfo *pTimeInfo = pModelInfo->GetTimeInfo();
 
     pModelInfo->SetLodDistance(lodDist);
     pModelInfo->SetModelName(name);
+#if defined(PLATFORM_LINUX)
+    PortMaterialTexNoteModelName((int)modelIndex, name);
+#endif
     pModelInfo->SetTexDictionary(txdName);
 
     pTimeInfo->SetTimes(timeOn, timeOff);
@@ -588,10 +637,38 @@ int32 CFileLoader::LoadWeaponObject(const char *pLine)
     int32 numLods;
     float lodDist;
 
+#if defined(PLATFORM_LINUX)
+    {
+        // v1.0.4 (v54): PC read this line unchecked: a missing field left the distance or the anim name as the stack
+        // had them, and a longer name ran past its buffer
+        static const PortIdeSpec spec[6] = {{PORT_IDE_INT, 0},
+                                            {PORT_IDE_STR, 21},
+                                            {PORT_IDE_STR, 21},
+                                            {PORT_IDE_STR, ANIM_BLOCK_NAME_LENGTH},
+                                            {PORT_IDE_INT, 0},
+                                            {PORT_IDE_FLOAT, 0}};
+        const char *why;
+        if (!PortIdeCheck(pLine, spec, 6, NUM_MODEL_INFOS, &why) ||
+            sscanf(pLine, "%d %s %s %s %d %f", &index, name, txdName, animFileName, &numLods, &lodDist) != 6)
+        {
+            CModelInfo::PortNoteMalformedIdeLine(PortIdeCheck(pLine, spec, 6, NUM_MODEL_INFOS, &why) ? "unreadable" : why,
+                                                 pLine);
+            return -1;
+        }
+    }
+#else
     sscanf(pLine, "%d %s %s %s %d %f", &index, name, txdName, animFileName, &numLods, &lodDist);
+#endif
 
     CWeaponModelInfo *pModelInfo = CModelInfo::AddWeaponModel(index);
+#if defined(PLATFORM_LINUX)
+    if (!pModelInfo)
+        return -1;
+#endif
     pModelInfo->SetModelName(name);
+#if defined(PLATFORM_LINUX)
+    PortMaterialTexNoteModelName((int)index, name);
+#endif
     pModelInfo->SetLodDistance(lodDist);
     pModelInfo->SetTexDictionary(txdName);
     pModelInfo->SetAnimFile(animFileName);
@@ -608,11 +685,29 @@ int32 CFileLoader::LoadClumpObject(const char *pLine)
     CClumpModelInfo *pModel;
     float lodDistance = 2000.0f;  // unused: libGTASA's DWARF (1367, its location list holds 2000.0f)
 
+#if defined(PLATFORM_LINUX)
+    {
+        static const PortIdeSpec spec[3] = {{PORT_IDE_INT, 0}, {PORT_IDE_STR, 24}, {PORT_IDE_STR, 24}};
+        const char *why;
+        if (!PortIdeCheck(pLine, spec, 3, NUM_MODEL_INFOS, &why))
+        {
+            CModelInfo::PortNoteMalformedIdeLine(why, pLine);
+            return -1;
+        }
+    }
+#endif
     if (sscanf(pLine, "%d %s %s", &id, name, txdname) != 3)
         return -1;
 
     pModel = CModelInfo::AddClumpModel(id);
+#if defined(PLATFORM_LINUX)
+    if (!pModel)
+        return -1;
+#endif
     pModel->SetModelName(name);
+#if defined(PLATFORM_LINUX)
+    PortMaterialTexNoteModelName((int)id, name);
+#endif
     pModel->SetTexDictionary(txdname);
     pModel->SetColModel(&CTempColModels::ms_colModelBBox, false);
     return id;
@@ -628,11 +723,34 @@ int32 CFileLoader::LoadAnimatedClumpObject(const char *pLine)
     float lodDistance = 2000.0f;
     int flags;
 
+#if defined(PLATFORM_LINUX)
+    {
+        static const PortIdeSpec spec[6] = {{PORT_IDE_INT, 0},
+                                            {PORT_IDE_STR, 24},
+                                            {PORT_IDE_STR, 24},
+                                            {PORT_IDE_STR, ANIM_BLOCK_NAME_LENGTH},
+                                            {PORT_IDE_FLOAT, 0},
+                                            {PORT_IDE_INT, 0}};
+        const char *why;
+        if (!PortIdeCheck(pLine, spec, 6, NUM_MODEL_INFOS, &why))
+        {
+            CModelInfo::PortNoteMalformedIdeLine(why, pLine);
+            return -1;
+        }
+    }
+#endif
     if (sscanf(pLine, "%d %s %s %s %f %d", &id, name, txdname, animFileName, &lodDistance, &flags) != 6)
         return -1;
 
     pModel = CModelInfo::AddClumpModel(id);
+#if defined(PLATFORM_LINUX)
+    if (!pModel)
+        return -1;
+#endif
     pModel->SetModelName(name);
+#if defined(PLATFORM_LINUX)
+    PortMaterialTexNoteModelName((int)id, name);
+#endif
     pModel->SetTexDictionary(txdname);
     pModel->SetLodDistance(lodDistance);
     pModel->SetAnimFile(animFileName);
@@ -1635,11 +1753,39 @@ int32 CFileLoader::LoadVehicleObject(const char *pLine)
     if (vehicleTxdSlot == -1)
         vehicleTxdSlot = CTxdStore::AddTxdSlot("vehicle");
 
+#if defined(PLATFORM_LINUX)
+    {
+        // v1.0.4 (v54): the fields up to the flags (what every vehicle line has), and those after it that are present:
+        // a longer name ran past its buffer, a missing number left the stack's value
+        static const PortIdeSpec spec[15] = {{PORT_IDE_INT, 0},    {PORT_IDE_STR, 24},   {PORT_IDE_STR, 24},
+                                             {PORT_IDE_STR, 8},    {PORT_IDE_STR, 16},   {PORT_IDE_STR, 32},
+                                             {PORT_IDE_STR, ANIM_BLOCK_NAME_LENGTH},     {PORT_IDE_STR, 16},
+                                             {PORT_IDE_INT, 0},    {PORT_IDE_INT, 0},    {PORT_IDE_HEX, 0},
+                                             {PORT_IDE_INT, 0},    {PORT_IDE_FLOAT, 0},  {PORT_IDE_FLOAT, 0},
+                                             {PORT_IDE_INT, 0}};
+        const char *why;
+        if (!PortIdeCheck(pLine, spec, 10, NUM_MODEL_INFOS, &why) || !PortIdeCheckOptional(pLine, spec, 10, 15, &why))
+        {
+            CModelInfo::PortNoteMalformedIdeLine(why, pLine);
+            return -1;
+        }
+        freq = 0;
+        flags = 0;
+        rules = 0;
+    }
+#endif
     sscanf(pLine, "%d %s %s %s %s %s %s %s %d %d %x %d %f %f %d", &vehicleId, name, txdName, typeString, handlingString,
            gameName, animFileName, rating, &freq, &flags, &rules, &wheelId, &wheelScale, &wheelScaleRear, &wheelClass);
 
     pModel = CModelInfo::AddVehicleModel(vehicleId);
+#if defined(PLATFORM_LINUX)
+    if (!pModel)
+        return -1;
+#endif
     pModel->SetModelName(name);
+#if defined(PLATFORM_LINUX)
+    PortMaterialTexNoteModelName((int)vehicleId, name);
+#endif
     pModel->SetTexDictionary(txdName);
     CTxdStore::SetParentTxdSlot(pModel->GetTexDictionary(), vehicleTxdSlot);
     pModel->SetAnimFile(animFileName);
@@ -1772,11 +1918,35 @@ int32 CFileLoader::LoadPedObject(const char *pLine)
     char firstVoice[60];
     char lastVoice[60];
 
+#if defined(PLATFORM_LINUX)
+    {
+        // v1.0.4 (v54): every field PC reads (it reads them all and uses them all), each within its buffer
+        static const PortIdeSpec spec[14] = {{PORT_IDE_INT, 0},  {PORT_IDE_STR, 24}, {PORT_IDE_STR, 24},
+                                             {PORT_IDE_STR, 24}, {PORT_IDE_STR, 24}, {PORT_IDE_STR, 24},
+                                             {PORT_IDE_HEX, 0},  {PORT_IDE_HEX, 0},
+                                             {PORT_IDE_STR, ANIM_BLOCK_NAME_LENGTH},
+                                             {PORT_IDE_INT, 0},  {PORT_IDE_INT, 0},  {PORT_IDE_STR, 20},
+                                             {PORT_IDE_STR, 60}, {PORT_IDE_STR, 60}};
+        const char *why;
+        if (!PortIdeCheck(pLine, spec, 14, NUM_MODEL_INFOS, &why))
+        {
+            CModelInfo::PortNoteMalformedIdeLine(why, pLine);
+            return -1;
+        }
+    }
+#endif
     sscanf(pLine, "%d %s %s %s %s %s %x %x %s %d %d %s %s %s", &id, name, txdname, pedtype, pedstats, animtype,
            &bDrivesCars, &Flags, animFileName, &radio1, &radio2, audioPedType, firstVoice, lastVoice);
 
     pModel = CModelInfo::AddPedModel(id);
+#if defined(PLATFORM_LINUX)
+    if (!pModel)
+        return -1;
+#endif
     pModel->SetModelName(name);
+#if defined(PLATFORM_LINUX)
+    PortMaterialTexNoteModelName((int)id, name);
+#endif
     pModel->SetTexDictionary(txdname);
     pModel->SetAnimFile(animFileName);
     pModel->SetColModel(&CTempColModels::ms_colModelPed1, false);
@@ -1853,6 +2023,19 @@ void CFileLoader::Load2dEffect(const char *pLine)
     CTxdStore::PushCurrentTxd();
     CTxdStore::SetCurrentTxd(CTxdStore::FindTxdSlot("particle"));
 
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): a 2dfx line for an id outside the table or with no model, or past the 2d effect store
+    if (id < 0 || id >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(id) ||
+        CModelInfo::Get2dEffectStore().GetItemsUsed() >= NUM_2DEFFECTS)
+    {
+        CModelInfo::PortNoteMalformedIdeLine(id < 0 || id >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(id)
+                                                 ? "a 2dfx line for no model"
+                                                 : "the 2d effect store is full",
+                                             pLine);
+        CTxdStore::PopCurrentTxd();
+        return;
+    }
+#endif
     CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(id);
 
     C2dEffect *pEffect = CModelInfo::Get2dEffectStore().GetNextItem();
@@ -2946,6 +3129,11 @@ void CStreaming::Init2()
 
     LoadCdDirectory();
 
+#if defined(PLATFORM_LINUX)
+    // Apply data-driven vegetation/map TXD parent fallbacks for cross-TXD materials missing in gta3.img.
+    // Preserves local materials first, stays cycle-free, and links parents so streaming owns both lifetimes.
+    PortApplyVegTxdParentFallbacks();
+#endif
     if (ms_streamingBufferSize & 1)
         ms_streamingBufferSize++;
 
@@ -3100,6 +3288,10 @@ void CFileLoader::LoadLevel(const char *pDatFilename)
                 LoadingScreenLoadingFile("Collision");
                 CColStore::LoadAllBoundingBoxes();
 
+#if defined(PLATFORM_LINUX)
+                // v1.0.4 (v54): the stores' use, once, and no id is defined again after this (model_store_policy.h)
+                CModelInfo::PortNoteAnimNamesConverted();
+#endif
                 for (int32 i = 0; i < NUM_MODEL_INFOS; i++)
                 {
                     CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(i);

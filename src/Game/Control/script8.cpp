@@ -10,6 +10,9 @@
 #if defined(GTA_PORT)
 extern "C" void PortMissionNotePassed(void);  // port/linux/platform/mission_tools.cpp
 #endif
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/script_hud_guard.h"
+#endif
 
 #include "Route.h"
 #include "../Event/Events.h"
@@ -1406,12 +1409,24 @@ Int8 CRunningScript::ProcessCommands1500To1599(Int32 CurrCommand)
         return 0;
     }
     case COMMAND_SET_TEXT_DROPSHADOW:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(5);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_DROPSHADOW"))
+            return 0;
+        tempRGBA = CRGBA(ScriptParams[1], ScriptParams[2], ScriptParams[3], ScriptParams[4]);
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextDropShadowColour = tempRGBA;
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextDropShadow =
+            ScriptParams[0];
+        return 0;
+#else
         CollectParameters(5);
         tempRGBA = CRGBA(ScriptParams[1], ScriptParams[2], ScriptParams[3], ScriptParams[4]);
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextDropShadowColour = tempRGBA;
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextDropShadow =
             ScriptParams[0];
         return 0;
+#endif
     case COMMAND_IS_PLAYBACK_GOING_ON_FOR_CAR:
         CollectParameters(1);
         pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);

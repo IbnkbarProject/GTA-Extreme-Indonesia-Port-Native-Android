@@ -95,7 +95,10 @@ bool PortPerfHeatHaze();              // Phase 7I
 bool PortPerfCopyFreeColourFilter();  // Phase 7I
 bool PortPerfPlants();
 bool PortPerfReflections();
-float PortPerfDrawDistScale();  // 0.30..1.0
+float PortPerfDrawDistScale();  // 0.30..1.0 (times the adaptive level's multiplier, 1.0 when it is off)
+// v1.1.0 (55) P02: the experimental adaptive quality's ~1 s frame samples (osw_linux.cpp) and its level (0: off/none)
+void PortPerfAdaptiveSample(double sampleMs, unsigned frames, bool suppressed);
+int PortPerfAdaptiveLevel();
 int PortPerfMaxCars(int wanted);
 int PortPerfMaxPeds(int wanted);
 // v1.0.0 (v43): Lalu Lintas live (the in-game PENGATURAN LAUNCHER, any thread): the caps above follow it at once, and the
@@ -132,4 +135,10 @@ int PortPerfCappedTextures();
 // the frame split: Main.cpp's Idle marks the stages, the [perf] line takes the averages since its last call
 void PortFrameMark(int stage);
 int PortPerfTakeFrameSplit(double *logicMs, double *renderMs, double *swapMs);
+// v1.1.0 (56) P05: the renderer's model requests in the sky (aerial_policy.h): once a frame after ms_bInTheSky is
+// set, then for each ENTITY_STREAM_MODEL while it is; launcher.conf aerial_trace=1 logs [aerial] lines (bounded)
+void PortAerialFrame(bool pcInTheSky, float camX, float camY, float velX, float velY, long long memoryUsed,
+                     long long memoryAvailable);
+bool PortAerialActive();
+bool PortAerialMayRequest(float x, float y, bool loaded);
 }

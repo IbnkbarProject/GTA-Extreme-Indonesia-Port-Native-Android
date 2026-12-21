@@ -1,0 +1,200 @@
+[
+ {
+  "id": "M56-P01-latch-unbounded-ms",
+  "covers": "REG-217",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        return nowMs >= pressMs_[vk] && nowMs - pressMs_[vk] <= kLatchMs;",
+  "replace": "        return nowMs >= pressMs_[vk];"
+ },
+ {
+  "id": "M56-P01-latch-unbounded-frames",
+  "covers": "REG-217",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        if ((unsigned)(frame_ - pressFrame_[vk]) > kLatchFrames)\n            return false;\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P01-latch-twice",
+  "covers": "REG-217",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        if (seen != gen_[vk] && LatchLive(vk, nowMs))\n        {\n            seen = gen_[vk];",
+  "replace": "        if (seen != gen_[vk] && LatchLive(vk, nowMs))\n        {"
+ },
+ {
+  "id": "M56-P01-latch-from-before-first-look",
+  "covers": "REG-217",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "            known |= bit;  // the first look: nothing from before it\n            seen = gen_[vk];\n            return down;",
+  "replace": "            known |= bit;\n            seen = 0;"
+ },
+ {
+  "id": "M56-P01-latch-not-frame-sticky",
+  "covers": "REG-217",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        if (slotFrame_[slot] == frame_ && (slotLatched_[slot][vk >> 3] & bit))\n            return true;\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P01-no-latch",
+  "covers": "REG-216,REG-217",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        if (seen != gen_[vk] && LatchLive(vk, nowMs))",
+  "replace": "        if (false && LatchLive(vk, nowMs))"
+ },
+ {
+  "id": "M56-P01-latch-for-game-scripts",
+  "covers": "REG-217",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        if (slot < 0 || slot >= kSlots || !ValidVk(vk))\n            return down;",
+  "replace": "        if (!ValidVk(vk))\n            return down;\n        if (slot < 0 || slot >= kSlots)\n            slot = 0;"
+ },
+ {
+  "id": "M56-P01-release-keeps-pending",
+  "covers": "REG-218",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "            pulse_[i] = port_key_pulse::Pulse();\n            pending_[i] = false;\n        }\n        memset(slotLatched_, 0, sizeof(slotLatched_));",
+  "replace": "            pulse_[i] = port_key_pulse::Pulse();\n        }\n        memset(slotLatched_, 0, sizeof(slotLatched_));"
+ },
+ {
+  "id": "M56-P01-forget-keeps-seen",
+  "covers": "REG-218",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        memset(slotKnown_[slot], 0, sizeof(slotKnown_[slot]));\n        memset(slotSeen_[slot], 0, sizeof(slotSeen_[slot]));\n        memset(slotLatched_[slot], 0, sizeof(slotLatched_[slot]));\n        memset(sites_[slot], 0, sizeof(sites_[slot]));",
+  "replace": "        memset(slotLatched_[slot], 0, sizeof(slotLatched_[slot]));\n        memset(sites_[slot], 0, sizeof(sites_[slot]));"
+ },
+ {
+  "id": "M56-P01-owner-release-keeps-pending",
+  "covers": "REG-218",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "                held_[vk] &= (unsigned char)~(1u << owner);\n                pending_[vk] = false;",
+  "replace": "                held_[vk] &= (unsigned char)~(1u << owner);"
+ },
+ {
+  "id": "M56-P01-shared-held-flag",
+  "covers": "REG-215",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        if (down)\n            held_[vk] |= (unsigned char)(1u << owner);\n        else\n            held_[vk] &= (unsigned char)~(1u << owner);",
+  "replace": "        held_[vk] = down ? 1 : 0;"
+ },
+ {
+  "id": "M56-P01-latch-in-blink",
+  "covers": "REG-219",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        if (pulse_[vk].blink > 0)\n            return false;\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P01-tap-no-press",
+  "covers": "REG-216",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        // every tap is a press, a second quick one too (its up frame comes first: key_pulse.h's blink)\n        NotePress(vk, nowMs);",
+  "replace": ""
+ },
+ {
+  "id": "M56-P01-no-neutral-press",
+  "covers": "REG-217",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        int neutral = NeutralOf(vk);\n        if (neutral)\n            Stamp(neutral, nowMs);\n    }",
+  "replace": "    }"
+ },
+ {
+  "id": "M56-P01-edge-not-noted",
+  "covers": "REG-217",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "        if (!before && Down(vk))\n            NotePress(vk, nowMs);",
+  "replace": "        (void)before;\n        (void)nowMs;"
+ },
+ {
+  "id": "M56-P01-f13-missing",
+  "covers": "REG-214",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "    if (code >= 104 && code <= 115)\n        return 0x7C + (code - 104);  // F13..F24\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P01-numpad0-wrong",
+  "covers": "REG-214",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "    case 98: return 0x60;  // numpad 0",
+  "replace": "    case 98: return '0';  // numpad 0"
+ },
+ {
+  "id": "M56-P01-pulse-min-frames",
+  "covers": "REG-216",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_pulse.h",
+  "find": "const int kMinFrames = 5;",
+  "replace": "const int kMinFrames = 2;"
+ },
+ {
+  "id": "M56-P01-pulse-max-frames",
+  "covers": "REG-216",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_pulse.h",
+  "find": "const int kMaxFrames = 8;",
+  "replace": "const int kMaxFrames = 30;"
+ },
+ {
+  "id": "M56-P01-typed-gap",
+  "covers": "REG-220",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/key_state.h",
+  "find": "const int TYPE_GAP_FRAMES = 3;",
+  "replace": "const int TYPE_GAP_FRAMES = 1;"
+ },
+ {
+  "id": "M56-P01-cleo-no-forget",
+  "covers": "REG-221",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "    PortCleoForgetScript((int)(thread - gThreads));  // v1.1.0 (56) P01: no press is latched for a script gone\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P01-cleo-plain-read",
+  "covers": "REG-221",
+  "kind": "cpp",
+  "suite": "key_state",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "        bool down = ctx.thread ? PortCleoIsVirtualKeyDownAt((int)(ctx.thread - gThreads), vk, site) != 0\n                               : PortCleoIsVirtualKeyDown(vk) != 0;",
+  "replace": "        bool down = PortCleoIsVirtualKeyDown(vk) != 0;"
+ }
+]

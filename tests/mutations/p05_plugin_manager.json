@@ -1,0 +1,227 @@
+[
+ {
+  "id": "M05-sha-padding-wrap",
+  "covers": "REG-121",
+  "kind": "cpp",
+  "suite": "plugin_policy",
+  "file": "port/linux/platform/sha256.h",
+  "find": "        while (used_ != 56)",
+  "replace": "        while (used_ < 56)"
+ },
+ {
+  "id": "M05-policy-any-header",
+  "covers": "REG-122",
+  "kind": "cpp",
+  "suite": "plugin_policy",
+  "file": "port/linux/platform/plugin_policy.h",
+  "find": "            if (line != \"gtaind-plugins 1\")\n                return p;\n            p.valid = true;",
+  "replace": "            p.valid = true;"
+ },
+ {
+  "id": "M05-policy-invalid-loads",
+  "covers": "REG-122",
+  "kind": "cpp",
+  "suite": "plugin_policy",
+  "file": "port/linux/platform/plugin_policy.h",
+  "find": "    if (!p.valid)\n        return INVALID_POLICY;",
+  "replace": "    if (!p.valid)\n        return LOAD;"
+ },
+ {
+  "id": "M05-policy-hash-ignored",
+  "covers": "REG-122",
+  "kind": "cpp",
+  "suite": "plugin_policy",
+  "file": "port/linux/platform/plugin_policy.h",
+  "find": "        if (p.approved[i].sha == sha)\n            return LOAD;",
+  "replace": "        return LOAD;"
+ },
+ {
+  "id": "M05-policy-disable-ignored",
+  "covers": "REG-122",
+  "kind": "cpp",
+  "suite": "plugin_policy",
+  "file": "port/linux/platform/plugin_policy.h",
+  "find": "        if (p.disabled[i] == path)\n            return DISABLED;",
+  "replace": "        (void)i;"
+ },
+ {
+  "id": "M05-policy-safe-mode-ignored",
+  "covers": "REG-122",
+  "kind": "cpp",
+  "suite": "plugin_policy",
+  "file": "port/linux/platform/plugin_policy.h",
+  "find": "    if (p.safeMode)\n        return SAFE_MODE;\n    if (!p.present)",
+  "replace": "    if (!p.present)"
+ },
+ {
+  "id": "M05-policy-dotdot",
+  "covers": "REG-122",
+  "kind": "cpp",
+  "suite": "plugin_policy",
+  "file": "port/linux/platform/plugin_policy.h",
+  "find": "        if (part == \"..\")\n            return \"\";",
+  "replace": "        if (part == \"..\") {\n            part.clear();\n            continue;\n        }"
+ },
+ {
+  "id": "M05-status-no-escape",
+  "covers": "REG-123",
+  "kind": "cpp",
+  "suite": "plugin_policy",
+  "file": "port/linux/platform/runtime_status.h",
+  "find": "        if (c == '\"' || c == '\\\\') {\n            out += '\\\\';\n            out += (char)c;\n        } else if",
+  "replace": "        if"
+ },
+ {
+  "id": "M05-status-unbounded",
+  "covers": "REG-123",
+  "kind": "cpp",
+  "suite": "plugin_policy",
+  "file": "port/linux/platform/runtime_status.h",
+  "find": "        if (entries_.size() >= kMaxEntries) {\n            dropped_++;\n            return;\n        }\n",
+  "replace": ""
+ },
+ {
+  "id": "M05-asi-no-policy",
+  "covers": "REG-122",
+  "kind": "cpp",
+  "suite": "plugin_wiring",
+  "file": "port/linux/platform/asi_loader.cpp",
+  "find": "    if (!PortPluginAllowed(\"asi\", path))\n        return false;\n",
+  "replace": ""
+ },
+ {
+  "id": "M05-asi-policy-after-dlopen",
+  "covers": "REG-122",
+  "kind": "cpp",
+  "suite": "plugin_wiring",
+  "file": "port/linux/platform/asi_loader.cpp",
+  "find": "    if (!PortPluginAllowed(\"asi\", path))\n        return false;\n    void *handle = dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL);",
+  "replace": "    void *handle = dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL);\n    if (!PortPluginAllowed(\"asi\", path))\n        return false;"
+ },
+ {
+  "id": "M05-cleo-no-policy",
+  "covers": "REG-122",
+  "kind": "cpp",
+  "suite": "plugin_wiring",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "    if (!PortPluginAllowed(\"cleo\", path))\n        return;\n",
+  "replace": ""
+ },
+ {
+  "id": "M05-lua-no-policy",
+  "covers": "REG-122",
+  "kind": "cpp",
+  "suite": "plugin_wiring",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "        if (!PortPluginAllowed(\"lua\", path)) continue;\n",
+  "replace": ""
+ },
+ {
+  "id": "M05-flush-sync-write",
+  "covers": "REG-123",
+  "kind": "cpp",
+  "suite": "plugin_wiring",
+  "file": "port/linux/platform/plugin_runtime.cpp",
+  "find": "    pthread_cond_signal(&gWake);",
+  "replace": "    FILE *direct = fopen((gRoot + \"/.gtaind/runtime_status.json\").c_str(), \"wb\");\n    if (direct)\n        fclose(direct);\n    pthread_cond_signal(&gWake);"
+ },
+ {
+  "id": "M05-cleo-thread-unchecked",
+  "covers": "REG-123",
+  "kind": "cpp",
+  "suite": "plugin_wiring",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "        if (ctx.thread) {\n            // v1.1.0 (55) P05",
+  "replace": "        {\n            // v1.1.0 (55) P05"
+ },
+ {
+  "id": "M05-j-hash-ignored",
+  "covers": "REG-122",
+  "kind": "java",
+  "suite": "PluginManager",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PluginPolicyFile.java",
+  "find": "        return hashes.contains(sha) ? Decision.LOAD : Decision.CHANGED;",
+  "replace": "        return Decision.LOAD;"
+ },
+ {
+  "id": "M05-j-invalid-loads",
+  "covers": "REG-122",
+  "kind": "java",
+  "suite": "PluginManager",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PluginPolicyFile.java",
+  "find": "        if (!valid)\n            return Decision.INVALID_POLICY;",
+  "replace": "        if (!valid)\n            return Decision.LOAD;"
+ },
+ {
+  "id": "M05-j-locale-lower",
+  "covers": "REG-122",
+  "kind": "java",
+  "suite": "PluginManager",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PluginPolicyFile.java",
+  "find": "            parts.add(asciiLower(part));",
+  "replace": "            parts.add(part.toLowerCase(java.util.Locale.ROOT));"
+ },
+ {
+  "id": "M05-j-first-approves-all",
+  "covers": "REG-125",
+  "kind": "java",
+  "suite": "PluginManager",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PluginScanner.java",
+  "find": "            String sha = it.runnable() ? sha256(it.file) : null;",
+  "replace": "            String sha = sha256(it.file);"
+ },
+ {
+  "id": "M05-j-any-session",
+  "covers": "REG-123",
+  "kind": "java",
+  "suite": "PluginManager",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/RuntimeStatus.java",
+  "find": "            Freshness f = !session.isEmpty() && session.equals(expectedSession) ? Freshness.CURRENT",
+  "replace": "            Freshness f = !session.isEmpty() ? Freshness.CURRENT"
+ },
+ {
+  "id": "M05-j-disabled-pack-scanned",
+  "covers": "REG-124",
+  "kind": "java",
+  "suite": "PluginManager",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PluginScanner.java",
+  "find": "                if (!GameFolder.isModEnabled(root, mod))\n                    continue;\n",
+  "replace": ""
+ },
+ {
+  "id": "M05-j-pe-short-head",
+  "covers": "REG-124",
+  "kind": "java",
+  "suite": "PluginManager",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PluginScanner.java",
+  "find": "    static final int PE_HEAD = 1024;",
+  "replace": "    static final int PE_HEAD = 64;"
+ },
+ {
+  "id": "M05-j-root-dll",
+  "covers": "REG-124",
+  "kind": "java",
+  "suite": "PluginManager",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/PluginScanner.java",
+  "find": "(lower.endsWith(\".dll\") && !prefix.isEmpty())",
+  "replace": "lower.endsWith(\".dll\")"
+ },
+ {
+  "id": "M05-j-play-skips-check",
+  "covers": "REG-125",
+  "kind": "java",
+  "suite": "PluginManager",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        checkPluginsThenLaunch(dir, active);\n    }",
+  "replace": "        launchNow(dir, active);\n    }"
+ },
+ {
+  "id": "M05-j-pending-launches",
+  "covers": "REG-125",
+  "kind": "java",
+  "suite": "PluginManager",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "                else if (waiting.isEmpty())\n                    launchNow(dir, active);",
+  "replace": "                else if (true)\n                    launchNow(dir, active);"
+ }
+]

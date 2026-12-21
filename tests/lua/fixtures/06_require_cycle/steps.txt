@@ -1,0 +1,6 @@
+# REG-171: a require cycle is an error (not a half-loaded module), and ends the script
+reset
+frames 2
+expect_log cyclic require: ca
+expect_nolog not reached
+expect_note cyc.lua failed cyclic require

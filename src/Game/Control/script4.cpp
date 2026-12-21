@@ -15,6 +15,7 @@
 // cellphone's ring is mission audio 23000, loaded 7 times by GTA IND v7.1's main.scm)
 extern "C" void PortNoteMissionAudioLoad(int slot, int sound);
 extern "C" void PortNoteMissionAudioPlay(int slot);
+#include "../../../port/linux/platform/script_hud_guard.h"
 #endif
 #include "../Buildings/Building.h"
 #include "../Collision/ColModel.h"
@@ -466,6 +467,24 @@ Int8 CRunningScript::ProcessCommands800To899(Int32 CurrCommand)
         UpdateCompareFlag(LatestCmpFlagResult);
         return 0;
     case COMMAND_DISPLAY_TEXT:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(2);
+        ReadTextLabelFromScript(TextLabel, SCRIPT_TEXT_LABEL_LENGTH);
+        pString = TheText.Get(TextLabel);
+        if (!script_hud_guard::CanAppendTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame, NUM_INTRO_TEXT_LINES,
+                                                 ScriptName, "DISPLAY_TEXT"))
+            return 0;
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextAtX =
+            *(float *)&ScriptParams[0];
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextAtY =
+            *(float *)&ScriptParams[1];
+        strncpy(CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextLabel, TextLabel,
+                8);
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].NumberToInsert1 = -1;
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].NumberToInsert2 = -1;
+        CTheScripts::NumberOfIntroTextLinesThisFrame++;
+        return 0;
+#else
         CollectParameters(2);
         ReadTextLabelFromScript(TextLabel, SCRIPT_TEXT_LABEL_LENGTH);
         pString = TheText.Get(TextLabel);
@@ -479,60 +498,160 @@ Int8 CRunningScript::ProcessCommands800To899(Int32 CurrCommand)
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].NumberToInsert2 = -1;
         CTheScripts::NumberOfIntroTextLinesThisFrame++;
         return 0;
+#endif
     case COMMAND_SET_TEXT_SCALE:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(2);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_SCALE"))
+            return 0;
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextXScale =
+            *(float *)&ScriptParams[0];
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextYScale =
+            *(float *)&ScriptParams[1];
+        return 0;
+#else
         CollectParameters(2);
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextXScale =
             *(float *)&ScriptParams[0];
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextYScale =
             *(float *)&ScriptParams[1];
         return 0;
+#endif
     case COMMAND_SET_TEXT_COLOUR:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(4);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_COLOUR"))
+            return 0;
+        tempRGBA = CRGBA(ScriptParams[0], ScriptParams[1], ScriptParams[2], ScriptParams[3]);
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextColor = tempRGBA;
+        return 0;
+#else
         CollectParameters(4);
         tempRGBA = CRGBA(ScriptParams[0], ScriptParams[1], ScriptParams[2], ScriptParams[3]);
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextColor = tempRGBA;
         return 0;
+#endif
     case COMMAND_SET_TEXT_JUSTIFY:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(1);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_JUSTIFY"))
+            return 0;
+        if (ScriptParams[0])
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextJustify = true;
+        else
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextJustify = false;
+        return 0;
+#else
         CollectParameters(1);
         if (ScriptParams[0])
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextJustify = true;
         else
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextJustify = false;
         return 0;
+#endif
     case COMMAND_SET_TEXT_CENTRE:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(1);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_CENTRE"))
+            return 0;
+        if (ScriptParams[0])
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextCentre = true;
+        else
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextCentre = false;
+        return 0;
+#else
         CollectParameters(1);
         if (ScriptParams[0])
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextCentre = true;
         else
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextCentre = false;
         return 0;
+#endif
     case COMMAND_SET_TEXT_WRAPX:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(1);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_WRAPX"))
+            return 0;
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextWrapX =
+            *(float *)&ScriptParams[0];
+        return 0;
+#else
         CollectParameters(1);
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextWrapX =
             *(float *)&ScriptParams[0];
         return 0;
+#endif
     case COMMAND_SET_TEXT_CENTRE_SIZE:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(1);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_CENTRE_SIZE"))
+            return 0;
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextCentreSize =
+            *(float *)&ScriptParams[0];
+        return 0;
+#else
         CollectParameters(1);
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextCentreSize =
             *(float *)&ScriptParams[0];
         return 0;
+#endif
     case COMMAND_SET_TEXT_BACKGROUND:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(1);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_BACKGROUND"))
+            return 0;
+        if (ScriptParams[0])
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextBackgrnd = true;
+        else
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextBackgrnd = false;
+        return 0;
+#else
         CollectParameters(1);
         if (ScriptParams[0])
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextBackgrnd = true;
         else
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextBackgrnd = false;
         return 0;
+#endif
     case COMMAND_SET_TEXT_PROPORTIONAL:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(1);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_PROPORTIONAL"))
+            return 0;
+        if (ScriptParams[0])
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextProportional = true;
+        else
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextProportional = false;
+        return 0;
+#else
         CollectParameters(1);
         if (ScriptParams[0])
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextProportional = true;
         else
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextProportional = false;
         return 0;
+#endif
     case COMMAND_SET_TEXT_FONT:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(1);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_FONT"))
+            return 0;
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextFontStyle = ScriptParams[0];
+        return 0;
+#else
         CollectParameters(1);
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextFontStyle = ScriptParams[0];
         return 0;
+#endif
     case COMMAND_ROTATE_OBJECT:
         CollectParameters(4);
         pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
@@ -1305,6 +1424,59 @@ Int8 CRunningScript::ProcessCommands900To999(Int32 CurrCommand)
         pObj->SetMoveSpeed(CurrentObjectSpeed);
         return 0;
     case COMMAND_DRAW_SPRITE:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(9);
+        if (!script_hud_guard::CanAppendRectangle(CTheScripts::NumberOfIntroRectanglesThisFrame,
+                                                  NUM_INTRO_RECTANGLES, ScriptName, "DRAW_SPRITE"))
+            return 0;
+        CentreX = *(float *)&ScriptParams[1];
+        CentreY = *(float *)&ScriptParams[2];
+        Width = *(float *)&ScriptParams[3] * 0.5f;
+        Height = *(float *)&ScriptParams[4] * 0.5f;
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].eWindowType =
+            WINDOW_SPRITE_NO_ROTATION;
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptSpriteIndex =
+            ScriptParams[0] - 1;
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMinX =
+            ((CentreX - Width) * (RsGlobal.screenWidth * (1.0f / DEFAULT_HUD_WIDTH)));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMinY =
+            (CentreY - Height) * (RsGlobal.screenHeight * (1.0f / DEFAULT_HUD_HEIGHT));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMaxX =
+            ((CentreX + Width) * (RsGlobal.screenWidth * (1.0f / DEFAULT_HUD_WIDTH)));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMaxY =
+            (CentreY + Height) * (RsGlobal.screenHeight * (1.0f / DEFAULT_HUD_HEIGHT));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectRotation = 0.0f;
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectColour =
+            CRGBA(ScriptParams[5], ScriptParams[6], ScriptParams[7], ScriptParams[8]);
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].pTitle[0] = '\0';
+        CTheScripts::NumberOfIntroRectanglesThisFrame++;
+        return 0;
+    case COMMAND_DRAW_RECT:
+        CollectParameters(8);
+        if (!script_hud_guard::CanAppendRectangle(CTheScripts::NumberOfIntroRectanglesThisFrame,
+                                                  NUM_INTRO_RECTANGLES, ScriptName, "DRAW_RECT"))
+            return 0;
+        CentreX = *(float *)&ScriptParams[0];
+        CentreY = *(float *)&ScriptParams[1];
+        Width = *(float *)&ScriptParams[2] * 0.5f;
+        Height = *(float *)&ScriptParams[3] * 0.5f;
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].eWindowType = WINDOW_SOLID_COLOUR;
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptSpriteIndex = -1;
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMinX =
+            ((CentreX - Width) * (RsGlobal.screenWidth * (1.0f / DEFAULT_HUD_WIDTH)));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMinY =
+            (CentreY - Height) * (RsGlobal.screenHeight * (1.0f / DEFAULT_HUD_HEIGHT));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMaxX =
+            ((CentreX + Width) * (RsGlobal.screenWidth * (1.0f / DEFAULT_HUD_WIDTH)));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMaxY =
+            (CentreY + Height) * (RsGlobal.screenHeight * (1.0f / DEFAULT_HUD_HEIGHT));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectRotation = 0.0f;
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectColour =
+            CRGBA(ScriptParams[4], ScriptParams[5], ScriptParams[6], ScriptParams[7]);
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].pTitle[0] = '\0';
+        CTheScripts::NumberOfIntroRectanglesThisFrame++;
+        return 0;
+#else
         CollectParameters(9);
         CentreX = *(float *)&ScriptParams[1];
         CentreY = *(float *)&ScriptParams[2];
@@ -1350,6 +1522,7 @@ Int8 CRunningScript::ProcessCommands900To999(Int32 CurrCommand)
         CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].pTitle[0] = '\0';
         CTheScripts::NumberOfIntroRectanglesThisFrame++;
         return 0;
+#endif
     case COMMAND_LOAD_SPRITE:
         CollectParameters(1);
         ReadTextLabelFromScript(FileName, 15);
@@ -1958,28 +2131,64 @@ Int8 CRunningScript::ProcessCommands900To999(Int32 CurrCommand)
     case COMMAND_FORCE_RANDOM_PED_TYPE:
         return 0;
     case COMMAND_SET_TEXT_DRAW_BEFORE_FADE:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(1);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_DRAW_BEFORE_FADE"))
+            return 0;
+        if (ScriptParams[0])
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextBeforeFade = true;
+        else
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextBeforeFade = false;
+        return 0;
+#else
         CollectParameters(1);
         if (ScriptParams[0])
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextBeforeFade = true;
         else
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextBeforeFade = false;
         return 0;
+#endif
     case COMMAND_GET_COLLECTABLE1S_COLLECTED:
         return 0;
     case COMMAND_SET_SPRITES_DRAW_BEFORE_FADE:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(1);
+        if (!script_hud_guard::CanAppendRectangle(CTheScripts::NumberOfIntroRectanglesThisFrame,
+                                                  NUM_INTRO_RECTANGLES, ScriptName, "SET_SPRITES_DRAW_BEFORE_FADE"))
+            return 0;
+        if (ScriptParams[0])
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectBeforeFade = true;
+        else
+            CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectBeforeFade = false;
+        return 0;
+#else
         CollectParameters(1);
         if (ScriptParams[0])
             CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectBeforeFade = true;
         else
             CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectBeforeFade = false;
         return 0;
+#endif
     case COMMAND_SET_TEXT_RIGHT_JUSTIFY:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(1);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_RIGHT_JUSTIFY"))
+            return 0;
+        if (ScriptParams[0])
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextRightJustify = true;
+        else
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextRightJustify = false;
+        return 0;
+#else
         CollectParameters(1);
         if (ScriptParams[0])
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextRightJustify = true;
         else
             CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextRightJustify = false;
         return 0;
+#endif
     case COMMAND_PRINT_HELP:
         ReadTextLabelFromScript(TextLabel, SCRIPT_TEXT_LABEL_LENGTH);
         pString = TheText.Get(TextLabel);

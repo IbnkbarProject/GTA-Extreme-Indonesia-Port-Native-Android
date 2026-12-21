@@ -1,0 +1,155 @@
+[
+ {
+  "id": "M56-P05-no-hysteresis",
+  "covers": "REG-246",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "            active_ = f.nowMs >= skySince_ && f.nowMs - skySince_ >= kEnterMs;",
+  "replace": "            active_ = true;"
+ },
+ {
+  "id": "M56-P05-sky-sticks",
+  "covers": "REG-246",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "            skySince_ = 0;\n            active_ = false;",
+  "replace": "            skySince_ = 0;"
+ },
+ {
+  "id": "M56-P05-budget-unbounded",
+  "covers": "REG-246",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "        if (budget_ <= 0)\n            return NO_BUDGET;",
+  "replace": ""
+ },
+ {
+  "id": "M56-P05-budget-not-reset",
+  "covers": "REG-246",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "        budget_ = kBudgetPerFrame;\n        pressure_",
+  "replace": "        pressure_"
+ },
+ {
+  "id": "M56-P05-touch-costs",
+  "covers": "REG-246",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "        if (a == NEAR || a == AHEAD)\n            budget_--;",
+  "replace": "        if (a == NEAR || a == AHEAD || a == TOUCH)\n            budget_--;"
+ },
+ {
+  "id": "M56-P05-far-requested",
+  "covers": "REG-246",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "        if (!near && !ahead)\n            return FAR_AWAY;",
+  "replace": "        if (!near && !ahead)\n            return NEAR;"
+ },
+ {
+  "id": "M56-P05-ground-blocked",
+  "covers": "REG-246",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "        if (!active_)\n            return GROUND;",
+  "replace": "        if (!active_)\n            return FAR_AWAY;"
+ },
+ {
+  "id": "M56-P05-no-look-ahead",
+  "covers": "REG-247",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "        aheadX_ = f.camX + dx;",
+  "replace": "        aheadX_ = f.camX;"
+ },
+ {
+  "id": "M56-P05-look-ahead-uncapped",
+  "covers": "REG-247",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "        if (len2 > kMaxLookAhead * kMaxLookAhead)",
+  "replace": "        if (false)"
+ },
+ {
+  "id": "M56-P05-memory-ignored",
+  "covers": "REG-247",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "        if (pressure_)\n            return MEMORY;",
+  "replace": ""
+ },
+ {
+  "id": "M56-P05-memory-unknown-pressure",
+  "covers": "REG-247",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "        pressure_ = f.memoryAvailable > 0 && ",
+  "replace": "        pressure_ = "
+ },
+ {
+  "id": "M56-P05-touch-under-pressure",
+  "covers": "REG-247",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/aerial_policy.h",
+  "find": "        if (loaded)\n            return TOUCH;\n        if (pressure_)",
+  "replace": "        if (pressure_)\n            return MEMORY;\n        if (loaded)\n            return TOUCH;\n        if (pressure_)"
+ },
+ {
+  "id": "M56-P05-renderer-pc-sky",
+  "covers": "REG-249",
+  "kind": "cppsrc",
+  "suite": "aerial_policy",
+  "file": "src/Game/Core/Renderer.cpp",
+  "find": "                    if (!CStreaming::IsStreamingDisabled() && pEntity->GetIsOnScreen() && ms_bInTheSky &&\n                        PortAerialActive())",
+  "replace": "                    if (false)"
+ },
+ {
+  "id": "M56-P05-renderer-priority-in-sky",
+  "covers": "REG-249",
+  "kind": "cppsrc",
+  "suite": "aerial_policy",
+  "file": "src/Game/Core/Renderer.cpp",
+  "find": "                            CStreaming::RequestModel(pEntity->GetModelIndex(), 0);\n                        break;\n                    }",
+  "replace": "                            CStreaming::RequestModel(pEntity->GetModelIndex(), 0);\n                        m_loadingPriority = true;\n                        break;\n                    }"
+ },
+ {
+  "id": "M56-P05-renderer-frame-missing",
+  "covers": "REG-249",
+  "kind": "cppsrc",
+  "suite": "aerial_policy",
+  "file": "src/Game/Core/Renderer.cpp",
+  "find": "        PortAerialFrame(ms_bInTheSky, skyCamera.x, skyCamera.y, skySpeed.x, skySpeed.y, CStreaming::PortMemoryUsed(),\n                        (long long)CStreaming::ms_memoryAvailable);",
+  "replace": ""
+ },
+ {
+  "id": "M56-P05-trace-default-on",
+  "covers": "REG-249",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/perf_tuning.cpp",
+  "find": "        gAerialTrace = v && !strcmp(v, \"1\") ? 1 : 0;",
+  "replace": "        gAerialTrace = 1;"
+ },
+ {
+  "id": "M56-P05-trace-unbounded",
+  "covers": "REG-249",
+  "kind": "cpp",
+  "suite": "aerial_policy",
+  "file": "port/linux/platform/perf_tuning.cpp",
+  "find": "    if (gAerialLines >= kAerialMaxLines)\n        return;",
+  "replace": ""
+ }
+]

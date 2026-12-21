@@ -1,0 +1,146 @@
+[
+  {
+    "id": "M74-rq-flush-reset-on-yield",
+    "covers": "RQ74-01",
+    "kind": "cpp",
+    "file": "port/linux/platform/render_lifecycle.h",
+    "find": "    if (!PortRqMayCompleteBarrier(st, atLimitFn(), paused, kill, failed))\n    {\n        if (kill || failed || st == PORT_RQ_PROC_ABORTED_KILL || st == PORT_RQ_PROC_FAILED)\n            return PORT_RQ_BARRIER_ABORTED;\n        return PORT_RQ_BARRIER_DEFERRED;\n    }\n    setSafeFn();",
+    "replace": "    if (false)\n    {\n        if (kill || failed || st == PORT_RQ_PROC_ABORTED_KILL || st == PORT_RQ_PROC_FAILED)\n            return PORT_RQ_BARRIER_ABORTED;\n        return PORT_RQ_BARRIER_DEFERRED;\n    }\n    setSafeFn();",
+    "suite": "render_queue_completion"
+  },
+  {
+    "id": "M74-rq-finish-ack-on-yield",
+    "covers": "RQ74-02",
+    "kind": "cpp",
+    "file": "port/linux/platform/render_lifecycle.h",
+    "find": "    if (!PortRqMayCompleteBarrier(st, atLimitFn(), paused, kill, failed))\n    {\n        if (kill || failed || st == PORT_RQ_PROC_ABORTED_KILL || st == PORT_RQ_PROC_FAILED)\n            return PORT_RQ_BARRIER_ABORTED;\n        return PORT_RQ_BARRIER_DEFERRED;\n    }\n    clearFlagFn();\n    postSemFn();",
+    "replace": "    if (false)\n    {\n        if (kill || failed || st == PORT_RQ_PROC_ABORTED_KILL || st == PORT_RQ_PROC_FAILED)\n            return PORT_RQ_BARRIER_ABORTED;\n        return PORT_RQ_BARRIER_DEFERRED;\n    }\n    clearFlagFn();\n    postSemFn();",
+    "suite": "render_queue_completion"
+  },
+  {
+    "id": "M74-rq-ignore-context-gen",
+    "covers": "RQ74-04",
+    "kind": "cpp",
+    "file": "port/linux/platform/render_lifecycle.h",
+    "find": "    return newContextGen == prevContextGen;",
+    "replace": "    return true;",
+    "suite": "render_queue_completion"
+  },
+  {
+    "id": "M74-rq-may-complete-on-pause",
+    "covers": "RQ74-01",
+    "kind": "cpp",
+    "file": "port/linux/platform/render_lifecycle.h",
+    "find": "    if (status != PORT_RQ_PROC_DRAINED && status != PORT_RQ_PROC_NO_WORK)\n        return false;",
+    "replace": "    if (status == PORT_RQ_PROC_FAILED)\n        return false;",
+    "suite": "render_queue_completion"
+  },
+  {
+    "id": "M74-save-stream-skip-size",
+    "covers": "SAVE74-01",
+    "kind": "cpp",
+    "file": "port/linux/platform/save_transaction.h",
+    "find": "        m_failed = (expectedFileSize != (uint32_t)kPcSaveFileSize);",
+    "replace": "        m_failed = false;",
+    "suite": "save_load_validation"
+  },
+  {
+    "id": "M74-save-stream-skip-block-tag",
+    "covers": "SAVE74-02",
+    "kind": "cpp",
+    "file": "port/linux/platform/save_transaction.h",
+    "find": "                    if (m_header[0] != 'B' || m_header[1] != 'L' || m_header[2] != 'O' || m_header[3] != 'C' ||\n                        m_header[4] != 'K')\n                    {\n                        m_failed = true;\n                        return false;\n                    }",
+    "replace": "                    if (false)\n                    {\n                        m_failed = true;\n                        return false;\n                    }",
+    "suite": "save_load_validation"
+  },
+  {
+    "id": "M74-save-stream-skip-checksum",
+    "covers": "SAVE74-02",
+    "kind": "cpp",
+    "file": "port/linux/platform/save_transaction.h",
+    "find": "        return m_sum == stored;",
+    "replace": "        return true;",
+    "suite": "save_load_validation"
+  },
+  {
+    "id": "M74-save-allow-erofs-benign",
+    "covers": "SAVE74-05",
+    "kind": "cpp",
+    "file": "port/linux/platform/save_transaction.h",
+    "find": "    return err == EINVAL || err == ENOSYS || err == EOPNOTSUPP;",
+    "replace": "    return err == EINVAL || err == EROFS || err == EBADF || err == ENOSYS || err == EOPNOTSUPP;",
+    "suite": "save_load_validation"
+  },
+  {
+    "id": "M74-save-invalid-month-allowed",
+    "covers": "SAVE74-04",
+    "kind": "cpp",
+    "file": "port/linux/platform/save_transaction.h",
+    "find": "    return month >= 1u && month <= 12u;",
+    "replace": "    return month <= 13u;",
+    "suite": "save_load_validation"
+  },
+  {
+    "id": "M74-save-hide-rollback-failure",
+    "covers": "SAVE74-05",
+    "kind": "cpp",
+    "file": "port/linux/platform/save_transaction.h",
+    "find": "        return kReplaceFailedRollbackFailedBackupKept;\n    }\n\n    if (!ops.verifySave(targetPath))",
+    "replace": "        return kReplaceFailedOriginalIntact;\n    }\n\n    if (!ops.verifySave(targetPath))",
+    "suite": "save_load_validation"
+  },
+  {
+    "id": "M74-tex-header-fail-complete",
+    "covers": "TEX74-01",
+    "kind": "cpp",
+    "file": "port/linux/platform/texture_catalog.h",
+    "find": "        if (overflow || incomplete) return;\n        if (r.size < 8 || !r.Read(0, header, 8)) { incomplete = true; return; }",
+    "replace": "        if (overflow || incomplete) return;\n        if (r.size < 8 || !r.Read(0, header, 8)) return;",
+    "suite": "texture_recovery_pipeline"
+  },
+  {
+    "id": "M74-tex-targeted-header-fail-complete",
+    "covers": "TEX74-01",
+    "kind": "cpp",
+    "file": "port/linux/platform/texture_catalog.h",
+    "find": "        if (incomplete || count == 0) return;\n        if (r.size < 8 || !r.Read(0, header, 8)) { incomplete = true; return; }",
+    "replace": "        if (incomplete || count == 0) return;\n        if (r.size < 8 || !r.Read(0, header, 8)) return;",
+    "suite": "texture_recovery_pipeline"
+  },
+  {
+    "id": "M74-tex-coord-skip-targeted-fallback",
+    "covers": "TEX74-03",
+    "kind": "cpp",
+    "file": "port/linux/platform/texture_catalog.h",
+    "find": "            m_mode = kModeTargetedReady;\n            return m_queueCount == 0;",
+    "replace": "            m_mode = kModeDisabled;\n            return true;",
+    "suite": "texture_recovery_pipeline"
+  },
+  {
+    "id": "M74-ai-cancel-wrong-client-job",
+    "covers": "AI74-01",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiAiLifecycle.java",
+    "find": "            if (active != null && active.matchesClient(clientSessionId, clientJobId)) {",
+    "replace": "            if (active != null) {",
+    "suite": "AsiAiJobIntegrationTest"
+  },
+  {
+    "id": "M74-ai-skip-idle-release-wait",
+    "covers": "AIREL74-01",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiAiLifecycle.java",
+    "find": "            if (aiNeedsRelease)\n                return Action.WAIT_IDLE_AI_RELEASE;",
+    "replace": "            if (aiNeedsRelease)\n                return Action.LAUNCH_NOW;",
+    "suite": "AsiAiReleaseIntegrationTest"
+  },
+  {
+    "id": "M74-ai-ignore-destroyed-gate",
+    "covers": "AIREL74-02",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiAiLifecycle.java",
+    "find": "            if (destroyed || pluginCheckRunning || releasePending)\n                return Action.IGNORE_IN_FLIGHT;",
+    "replace": "            if (pluginCheckRunning || releasePending)\n                return Action.IGNORE_IN_FLIGHT;",
+    "suite": "AsiAiReleaseIntegrationTest"
+  }
+]

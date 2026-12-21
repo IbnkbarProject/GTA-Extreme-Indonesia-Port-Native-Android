@@ -1,0 +1,92 @@
+[
+  {
+    "id": "M65-hash-verification-removed",
+    "covers": "EOL65-DL-SHA",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiModelDownloader.java",
+    "find": "if (actualSha.isEmpty() || !actualSha.equalsIgnoreCase(spec.sha256)) {",
+    "replace": "if (false) {",
+    "suite": "AsiAiDownloaderTest"
+  },
+  {
+    "id": "M65-unknown-capability-allowed",
+    "covers": "EOL65-AI-VAL",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiProfileValidator.java",
+    "find": "if (entry == null) {\n                result.rejectedReasons.add(\"Capability tidak dikenal: \" + capId);\n                continue;\n            }",
+    "replace": "if (entry == null) {\n                result.accepted.add(new AsiProfileSpec.FeatureBinding(capId, \"HUD_FPS_DISPLAY\", \"E01\", \"x\", mapping, \"1\"));\n                continue;\n            }",
+    "suite": "AsiCompatibilityEngineTest"
+  },
+  {
+    "id": "M65-safe-mode-ignored-native",
+    "covers": "EOL65-SAFE-MODE",
+    "kind": "cpp",
+    "file": "port/linux/platform/asi_compat_engine.h",
+    "find": "if (safeMode || !loadPlugins || !text || !*text) {",
+    "replace": "if (!text || !*text) {",
+    "suite": "asi_compat_engine"
+  },
+  {
+    "id": "M65-resume-200-appends",
+    "covers": "EOL65-DL-200",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiModelDownloader.java",
+    "find": "existing = 0L;\n                    append = false;",
+    "replace": "append = existing > 0L;",
+    "suite": "AsiAiDownloaderTest"
+  },
+  {
+    "id": "M65-autoload-startup",
+    "covers": "EOL65-MM-GATE",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+    "find": "protected void onCreate(Bundle savedInstanceState) {\n        super.onCreate(savedInstanceState);",
+    "replace": "protected void onCreate(Bundle savedInstanceState) {\n        super.onCreate(savedInstanceState);\n        AsiAiNative.ensureLoaded();",
+    "suite": "AsiAiModelManagerTest"
+  },
+  {
+    "id": "M65-apply-without-approval",
+    "covers": "EOL65-CACHE",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiCompatibilityCache.java",
+    "find": "if (gameDir == null || spec == null || !spec.approved || spec.bindings.isEmpty()) {",
+    "replace": "if (gameDir == null || spec == null || spec.bindings.isEmpty()) {",
+    "suite": "AsiCompatibilityEngineTest"
+  },
+  {
+    "id": "M65-native-handler-removed",
+    "covers": "EOL65-NATIVE-HANDLER",
+    "kind": "cpp",
+    "file": "port/linux/platform/asi_compat_engine.h",
+    "find": "svc.DrawHudText(0.02f, rowY, 0xFFE8A234u, 18.0f, text);",
+    "replace": "(void)text;",
+    "suite": "asi_compat_engine"
+  },
+  {
+    "id": "M65-stale-cache-after-config-change",
+    "covers": "EOL65-CACHE",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiCompatibilityCache.java",
+    "find": "if (actualSha.isEmpty() || !actualSha.equalsIgnoreCase(e.getValue())) {\n                return false;\n            }",
+    "replace": "if (false) { return false; }",
+    "suite": "AsiCompatibilityEngineTest"
+  },
+  {
+    "id": "M65-model-kept-on-play",
+    "covers": "EOL65-MM-GATE",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+    "find": "asiAiClient.releaseBeforePlay(() -> checkPluginsThenLaunch(dir, active));",
+    "replace": "checkPluginsThenLaunch(dir, active);",
+    "suite": "AsiAiModelManagerTest"
+  },
+  {
+    "id": "M65-runtime-confirmed-without-proof",
+    "covers": "EOL65-CACHE",
+    "kind": "java",
+    "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AsiProfileSpec.java",
+    "find": "if (runtime != null && runtime.freshness == RuntimeStatus.Freshness.CURRENT) {",
+    "replace": "if (runtime != null) {",
+    "suite": "AsiCompatibilityEngineTest"
+  }
+]

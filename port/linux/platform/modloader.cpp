@@ -8,6 +8,7 @@
 #include "data_merge.h"
 #include "loose_data.h"
 #include "mod_formats.h"
+#include "modloader_policy.h"
 #include "platform.h"
 
 #include <ctype.h>
@@ -132,6 +133,7 @@ struct SfxOverride {
 };
 
 struct Mods {
+    std::vector<std::string> nativeCandidates, luaCandidates;
     std::map<std::string, std::string> byPath;   // "data/handling.cfg" -> mod file
     std::map<std::string, std::string> byBase;   // "handling.cfg" -> mod file
     std::map<std::string, std::string> models;   // "infernus.dff" -> mod file
@@ -227,24 +229,6 @@ void CollectFiles(const std::string &folder, std::vector<std::string> &files)
             files.push_back(path);
     }
     closedir(dir);
-}
-
-void Mix(unsigned long long &hash, const std::string &text)
-{
-    for (size_t i = 0; i < text.size(); i++) {
-        hash ^= (unsigned char)text[i];
-        hash *= 1099511628211ULL;
-    }
-    hash ^= (unsigned char)'\n';
-    hash *= 1099511628211ULL;
-}
-
-void Mix(unsigned long long &hash, unsigned long long value)
-{
-    for (int i = 0; i < 8; i++) {
-        hash ^= (value >> (i * 8)) & 0xff;
-        hash *= 1099511628211ULL;
-    }
 }
 
 // The game path a mod file replaces, or "": the path from the first component
@@ -741,9 +725,28 @@ bool ModFileBefore(const ModFile &a, const ModFile &b)
 
 }  // namespace
 
+const char *PortModLoaderPlugin(int index)
+{
+    const std::vector<std::string> &paths = TheMods().nativeCandidates;
+    return index >= 0 && (size_t)index < paths.size() ? paths[index].c_str() : NULL;
+}
+
+const char *PortModLoaderLua(int index)
+{
+    const std::vector<std::string> &paths = TheMods().luaCandidates;
+    return index >= 0 && (size_t)index < paths.size() ? paths[index].c_str() : NULL;
+}
+
+bool PortModLoaderLuaFileAllowed(const char *relativeInPack)
+{
+    return !TheSettings().FileIgnored(relativeInPack);
+}
+
 void PortModLoaderInitialise()
 {
     Mods &mods = TheMods();
+    mods.nativeCandidates.clear();
+    mods.luaCandidates.clear();
     mods.byPath.clear();
     mods.byBase.clear();
     mods.models.clear();
@@ -784,6 +787,18 @@ void PortModLoaderInitialise()
     CollectFiles(root, collected);
     std::vector<ModFile> files;
     std::set<std::string> ignoredNames, enabledNames;
+    bool spbuInstalled = false;
+    const bool spbuEnabled = settings.Enabled("spbu + sholat");
+    if (!spbuEnabled) {
+        for (size_t i=0; i<collected.size(); ++i) {
+            if (ModNameOf(collected[i].substr(root.size()+1)) == "spbu + sholat") {
+                spbuInstalled = true;
+                break;
+            }
+        }
+        if (spbuInstalled)
+            fprintf(stderr, "modloader: SPBU off, also excluding Important Files/Mushala di SPBU/\n");
+    }
     for (size_t i = 0; i < collected.size(); i++) {
         std::string rel = collected[i].substr(root.size() + 1);
         // PC modloader's own folders (.data, .profiles) and its ini
@@ -793,6 +808,8 @@ void PortModLoaderInitialise()
         if (RootNoteFile(rel))
             continue;
         std::string mod = ModNameOf(rel);
+        if (spbuInstalled && port_modloader_policy::HiddenSpbuCopy(LowerText(rel), spbuInstalled, spbuEnabled))
+            continue;
         if (!settings.Enabled(mod)) {
             ignoredNames.insert(mod);
             continue;
@@ -810,12 +827,19 @@ void PortModLoaderInitialise()
 
     for (std::set<std::string>::const_iterator it = enabledNames.begin(); it != enabledNames.end(); ++it)
         fprintf(stderr, "modloader: enabled: %s\n", it->c_str());
-    if (!ignoredNames.empty())
+    if (!ignoredNames.empty()) {
         fprintf(stderr, "modloader: modloader.ini (profile %s) disables %d mod%s\n", settings.profile.c_str(),
                 (int)ignoredNames.size(), ignoredNames.size() == 1 ? "" : "s");
+        // v1.1.0 (55) P01 FIX 2: by name, so a report says which mod is off (V2507's sein: "disables 1 mod")
+        int listed = 0;
+        for (std::set<std::string>::const_iterator it = ignoredNames.begin(); it != ignoredNames.end() && listed < 32;
+             ++it, ++listed)
+            fprintf(stderr, "modloader: disabled: %s\n", it->c_str());
+    }
 
-    unsigned long long signature = 1469598103934665603ULL;
-    Mix(signature, "gtasa-port-modloader-2");
+    // v1.0.4 (v54): the standalone TXD rule (modloader_policy.h): an image packed before it is made again once;
+    // v1.1.0 (55) P07: the signature itself is modloader_policy.h's PackSignature (host-tested, profile A->B->A)
+    std::map<std::string, port_modloader_policy::TxdCandidates> txdCandidates;
 
     int plugins = 0, skippedInImages = 0;
     std::set<std::string> nestedMods;
@@ -833,6 +857,25 @@ void PortModLoaderInitialise()
         std::string name = BaseName(files[i].path);
         std::string lower = Normalise(name);
 
+        if (lower.size() >= 4 && lower.compare(lower.size() - 4, 4, ".lua") == 0) {
+            // No automatic execution of lib/, resource/, backups or arbitrary nested scripts.
+            const size_t first = rel.find('/');
+            if (first != std::string::npos && lower[0] != '.' &&
+                (first == rel.rfind('/') || LowerText(rel.substr(first, rel.rfind('/') - first)) == "/moonloader"))
+                mods.luaCandidates.push_back(files[i].path);
+            continue;
+        }
+
+        if ((lower.size() >= 4 && lower.compare(lower.size()-4,4,".asi") == 0) ||
+            (lower.size() >= 3 && lower.compare(lower.size()-3,3,".so") == 0)) {
+            // Pack root or one folder underneath it, matching PluginScanner.
+            // Don't interpret binaries inside model archives as plugins.
+            if (!rootRel.empty() && rel.find('/') != std::string::npos &&
+                std::count(rel.begin(),rel.end(),'/') <= 2 && rel.find("/.") == std::string::npos &&
+                Normalise(rel).find(".img/") == std::string::npos)
+                mods.nativeCandidates.push_back(rootRel + "/" + rel);
+            continue;
+        }
         if (PluginFile(lower)) {
             plugins++;
             continue;
@@ -907,20 +950,37 @@ void PortModLoaderInitialise()
         // a mod's own layout isn't the game's: match the file name too, as PC
         // modloader does for the folders that don't mirror the game's
         mods.byBase[lower] = files[i].path;
-        if (Packable(lower, files[i].path))
+        bool packable = Packable(lower, files[i].path);
+        if (packable)
             mods.models[lower] = files[i].path;
+        port_modloader_policy::NoteTxdCandidate(txdCandidates, lower, files[i].path, gamePath,
+                                                InsideImageFolder(normal), packable);
+    }
+    {
+        // v1.0.4 (v54): a TXD of an .img folder and one of models/txd under one name: the first is streamed, the second
+        // is the file name match (modloader_policy.h)
+        std::map<std::string, std::string> settled;
+        port_modloader_policy::ApplyTxdConflicts(txdCandidates, mods.models, mods.byBase, &settled);
+        for (std::map<std::string, std::string>::const_iterator it = settled.begin(); it != settled.end(); ++it)
+            fprintf(stderr, "modloader: %s: the .img folder's file is the streamed TXD, models/txd's the dictionary "
+                    "loaded by its path (%s)\n", it->first.c_str(), it->second.c_str());
     }
 
     // the image is made again only when what goes into it changes
+    std::vector<port_modloader_policy::PackedFile> packed;
     for (std::map<std::string, std::string>::const_iterator it = mods.models.begin(); it != mods.models.end(); ++it) {
         struct stat info;
         if (stat(it->second.c_str(), &info) != 0)
             continue;
-        Mix(signature, it->first);
-        Mix(signature, it->second);
-        Mix(signature, (unsigned long long)info.st_size);
-        Mix(signature, (unsigned long long)info.st_mtime);
+        port_modloader_policy::PackedFile file;
+        file.name = it->first;
+        file.path = it->second;
+        file.size = (unsigned long long)info.st_size;
+        file.mtime = (unsigned long long)info.st_mtime;
+        packed.push_back(file);
     }
+    unsigned long long signature = port_modloader_policy::PackSignature(port_modloader_policy::kPackPolicyVersion,
+                                                                        packed);
 
     if (textFiles)
         fprintf(stderr, "modloader: %d text entries from %d .fxt files\n", textEntries, textFiles);

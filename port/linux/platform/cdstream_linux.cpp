@@ -9,6 +9,11 @@
 #include "platform.h"
 
 #include "modloader.h"
+#include "texture_catalog.h"
+#include "port_log.h"
+#if defined(__ANDROID__)
+#include <sys/resource.h>
+#endif
 
 #include "IOP/cdstream/CdStream.h"
 
@@ -39,6 +44,63 @@ struct Channel
 };
 
 int imageFiles[MAX_CDIMAGES];
+// EOL 74 P03: Two-phase background texture recovery coordinator (full index + bounded targeted fallback).
+// The descriptors are borrowed until StopCatalog joins the worker before any image closes.
+PortTextureRecoveryCoordinator catalogCoord;
+pthread_t catalogThread;
+int catalogFd[MAX_CDIMAGES], catalogCount;
+bool catalogRunning;
+unsigned catalogJobGen;
+int catalogDone, catalogStop;
+struct ImageReader {
+    int fd;
+    unsigned long long size;
+    bool Read(unsigned long long off, unsigned char *bytes, unsigned length) {
+        if (off>size || length>size-off || __atomic_load_n(&catalogStop,__ATOMIC_RELAXED)) return false;
+        while (length) {
+            ssize_t got=pread(fd,bytes,length,(off_t)off);
+            if (got<0 && errno==EINTR) continue;
+            if (got<=0) return false;
+            length-=(unsigned)got;
+            off+=got;
+            bytes+=got;
+        }
+        return true;
+    }
+};
+
+void *IndexTextureNames(void *) {
+#if defined(__ANDROID__)
+    setpriority(PRIO_PROCESS,0,10);
+#endif
+    for (int i=0;i<catalogCount && !__atomic_load_n(&catalogStop,__ATOMIC_RELAXED);++i) {
+        struct stat st;
+        if (fstat(catalogFd[i],&st) != 0 || st.st_size <= 0) {
+            catalogCoord.WorkerMarkIncomplete();
+            break;
+        }
+        ImageReader r={catalogFd[i],(unsigned long long)st.st_size};
+        catalogCoord.WorkerScanReader(r);
+    }
+    if (__atomic_load_n(&catalogStop,__ATOMIC_RELAXED))
+        catalogCoord.WorkerMarkIncomplete();
+    catalogCoord.WorkerFinish();
+    __atomic_store_n(&catalogDone,1,__ATOMIC_RELEASE);
+    return NULL;
+}
+
+void StopCatalog() {
+    if (catalogRunning) {
+        __atomic_store_n(&catalogStop,1,__ATOMIC_RELAXED);
+        pthread_join(catalogThread,NULL);
+        catalogRunning=false;
+    }
+    catalogCoord.Reset();
+    catalogDone=catalogStop=0;
+    catalogCount=0;
+    catalogJobGen=0;
+}
+
 int numChannels;
 Channel *channels;
 int lastPosnRead;
@@ -98,6 +160,71 @@ void *ReaderMain(void *)
 
 }  // namespace
 
+// Game thread only. Return false while a Phase 1 full scan or Phase 2 targeted batch is pending.
+bool PortTextureOwner(const char *texture, const char **owner) {
+    return catalogCoord.QueryOwner(texture, owner);
+}
+
+bool PortTextureIndexReady() {
+    bool notifyResolve = false;
+
+    if (catalogRunning) {
+        if (!__atomic_load_n(&catalogDone, __ATOMIC_ACQUIRE))
+            return false;
+        pthread_join(catalogThread, NULL);
+        catalogRunning = false;
+        const PortTextureRecoveryCoordinator::JobKind finishedKind = catalogCoord.ActiveJobKind();
+        const bool wasCancelled = (__atomic_load_n(&catalogStop, __ATOMIC_RELAXED) != 0);
+        notifyResolve = catalogCoord.OnWorkerFinished(catalogJobGen, wasCancelled);
+
+        if (!wasCancelled && finishedKind == PortTextureRecoveryCoordinator::kJobFull) {
+            if (!catalogCoord.FullCatalogComplete()) {
+                PortLogf("[material-tex] ",
+                         "auto index: incomplete/overflow (%u reads); activating targeted fallback (%d queued)",
+                         catalogCoord.FullCatalogReads(), catalogCoord.QueuedTargetCount());
+            } else {
+                PortLogf("[material-tex] ", "auto index: %u unique names from %d images (%u reads)",
+                         (unsigned)catalogCoord.FullCatalogSize(), catalogCount, catalogCoord.FullCatalogReads());
+            }
+        } else if (!wasCancelled && finishedKind == PortTextureRecoveryCoordinator::kJobTargeted) {
+            if (!catalogCoord.TargetedLastComplete()) {
+                PortLogf("[material-tex] ",
+                         "targeted fallback batch #%u incomplete (%d targets, %u reads); refusing partial owners",
+                         catalogCoord.TargetedBatchesCompleted(), catalogCoord.TargetedLastCount(),
+                         catalogCoord.TargetedLastReads());
+            } else {
+                PortLogf("[material-tex] ",
+                         "targeted fallback batch #%u complete (%d targets, %u reads, cache=%d)",
+                         catalogCoord.TargetedBatchesCompleted(), catalogCoord.TargetedLastCount(),
+                         catalogCoord.TargetedLastReads(), catalogCoord.CacheEntryCount());
+            }
+        }
+    }
+
+    if (!catalogRunning) {
+        int fdCount = 0;
+        for (int i = 0; i < MAX_CDIMAGES; ++i)
+            if (imageFiles[i] >= 0) catalogFd[fdCount++] = imageFiles[i];
+        if (fdCount > 0) {
+            unsigned nextGen = 0;
+            const PortTextureRecoveryCoordinator::JobKind nextJob = catalogCoord.PrepareNextJob(&nextGen);
+            if (nextJob != PortTextureRecoveryCoordinator::kJobNone) {
+                catalogCount = fdCount;
+                catalogJobGen = nextGen;
+                catalogStop = catalogDone = 0;
+                catalogRunning = (pthread_create(&catalogThread, NULL, IndexTextureNames, NULL) == 0);
+                if (!catalogRunning) {
+                    catalogCoord.OnWorkerStartFailed();
+                    PortLogf("[material-tex] ", "auto index: thread creation failed; using explicit fallbacks");
+                    notifyResolve = true;
+                }
+            }
+        }
+    }
+
+    return notifyResolve;
+}
+
 int32 GetGTA3ImgSize()
 {
     struct stat info;
@@ -125,6 +252,7 @@ void CdStreamInit(int count)
 
 void CdStreamShutdown()
 {
+    StopCatalog();
     if (readerRunning) {
         pthread_mutex_lock(&lock);
         readerStopping = true;
@@ -155,6 +283,10 @@ int CdStreamOpen(const char *pFilename, bool)
     imageFiles[i] = open(path.c_str(), O_RDONLY);
     if (imageFiles[i] < 0)
         return 0;
+    if (catalogRunning || catalogCoord.CurrentMode() != PortTextureRecoveryCoordinator::kModeIdle) {
+        StopCatalog();
+        catalogCoord.RequestFullScan();
+    }
     strncpy(gCdImageNames[i], pFilename, sizeof(gCdImageNames[i]) - 1);
     gCdImageNames[i][sizeof(gCdImageNames[i]) - 1] = '\0';
     return i << CDSTREAM_IMAGE_SHIFT;
@@ -203,6 +335,22 @@ int CdStreamGetStatus(int cid)
     return status;
 }
 
+// v1.0.4 (v54): the same answer as CdStreamGetStatus, the error left in place for it (CdStream.h)
+int CdStreamPeekStatus(int cid)
+{
+    int status = 0;
+    pthread_mutex_lock(&lock);
+    Channel &channel = channels[cid];
+    if (channel.loading)
+        status = CDSTREAM_STATUS_READING;
+    else if (channel.size)
+        status = CDSTREAM_STATUS_QUEUED;
+    else if (channel.error)
+        status = channel.error;
+    pthread_mutex_unlock(&lock);
+    return status;
+}
+
 int CdStreamGetLastPosn() { return lastPosnRead; }
 
 int CdStreamSync(int cid)
@@ -225,6 +373,7 @@ int CdStreamSync(int cid)
 
 void CdStreamRemoveImages()
 {
+    StopCatalog();
     for (int i = 0; i < numChannels; i++)
         CdStreamSync(i);
     for (int i = 0; i < MAX_CDIMAGES; i++) {

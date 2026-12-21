@@ -1,0 +1,6 @@
+# REG-172: a v54 settings file beside the scripts is still read; the save goes to config/
+reset
+frames 2
+expect_log legacy 4
+expect_file moonloader/config/oldcfg.ini level=9
+expect_file moonloader/oldcfg.ini level=4

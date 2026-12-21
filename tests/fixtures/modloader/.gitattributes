@@ -1,0 +1,2 @@
+# byte-exact goldens (CRLF as PC modloader writes them)
+*.ini binary

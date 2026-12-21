@@ -1,0 +1,173 @@
+[
+ {
+  "id": "M04-no-bak",
+  "covers": "REG-116",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/AtomicText.java",
+  "find": "                if (!file.renameTo(backup))\n                    return false;",
+  "replace": "                if (!file.delete())\n                    return false;"
+ },
+ {
+  "id": "M04-no-backup-fallback",
+  "covers": "REG-116",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameInstallationRegistry.java",
+  "find": "        r = parse(AtomicText.read(AtomicText.backupOf(file)));",
+  "replace": "        r = null;"
+ },
+ {
+  "id": "M04-no-migration",
+  "covers": "REG-116",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameInstallationRegistry.java",
+  "find": "        if (legacyDir != null && !legacyDir.trim().isEmpty()) {",
+  "replace": "        if (false) {"
+ },
+ {
+  "id": "M04-no-canonical",
+  "covers": "REG-116",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameInstallationRegistry.java",
+  "find": "            return f.getCanonicalPath();",
+  "replace": "            return f.getPath();"
+ },
+ {
+  "id": "M04-half-list",
+  "covers": "REG-116",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameInstallationRegistry.java",
+  "find": "                if (id.isEmpty() || path.isEmpty() || r.find(id) != null || r.installations.size() >= MAX_INSTALLATIONS)\n                    return null;",
+  "replace": "                if (id.isEmpty() || path.isEmpty() || r.find(id) != null || r.installations.size() >= MAX_INSTALLATIONS)\n                    continue;"
+ },
+ {
+  "id": "M04-id-reuse",
+  "covers": "REG-116",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameInstallationRegistry.java",
+  "find": "        } while (id == null || id.isEmpty() || find(id) != null);",
+  "replace": "        } while (id == null || id.isEmpty());"
+ },
+ {
+  "id": "M04-relocate-steal",
+  "covers": "REG-119",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameInstallationRegistry.java",
+  "find": "        if (other != null && other != in)\n            return false;",
+  "replace": "        if (other != null && other != in)\n            installations.remove(other);"
+ },
+ {
+  "id": "M04-playtime-uncapped",
+  "covers": "REG-116",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameInstallationRegistry.java",
+  "find": "            in.playTimeMs += Math.min(ms, 12L * 3600 * 1000);",
+  "replace": "            in.playTimeMs += ms;"
+ },
+ {
+  "id": "M04-status-exe-required",
+  "covers": "REG-118",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/InstallationStatus.java",
+  "find": "    static final String[] REQUIRED = {\"models/gta3.img\", \"data/gta.dat\"};",
+  "replace": "    static final String[] REQUIRED = {\"models/gta3.img\", \"data/gta.dat\", \"gta_sa.exe\"};"
+ },
+ {
+  "id": "M04-status-no-permission",
+  "covers": "REG-118",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/InstallationStatus.java",
+  "find": "        if (!readable || list == null)",
+  "replace": "        if (list == null)"
+ },
+ {
+  "id": "M04-launch-relative-ok",
+  "covers": "REG-117",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/LaunchConfiguration.java",
+  "find": "dir.isEmpty()\n                    || !(dir.startsWith(\"/\") || new File(dir).isAbsolute()))",
+  "replace": "dir.isEmpty())"
+ },
+ {
+  "id": "M04-launch-file-first",
+  "covers": "REG-117",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/LaunchConfiguration.java",
+  "find": "        LaunchConfiguration c = parse(extra);\n        return c != null ? c : parse(AtomicText.read(file));",
+  "replace": "        LaunchConfiguration c = parse(AtomicText.read(file));\n        return c != null ? c : parse(extra);"
+ },
+ {
+  "id": "M04-game-keydir",
+  "covers": "REG-117",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/LaunchConfiguration.java",
+  "find": "        return c != null ? c.gameDir : legacyDir;",
+  "replace": "        return legacyDir;"
+ },
+ {
+  "id": "M04-hud-raw-keydir",
+  "covers": "REG-117",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudBackup.java",
+  "find": "        return HudBackupStore.fileIn(new File(LaunchConfiguration.gameDirOr(\n                prefs.getString(LauncherSettings.KEY_DIR, LauncherSettings.DEFAULT_DIR))));",
+  "replace": "        return HudBackupStore.fileIn(new File(\n                prefs.getString(LauncherSettings.KEY_DIR, LauncherSettings.DEFAULT_DIR)));"
+ },
+ {
+  "id": "M04-silent-fallback",
+  "covers": "REG-119",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        if (!dir.isDirectory()) {\n            showMissingFolder(library != null ? library.active() : null);\n            return;\n        }",
+  "replace": "        if (!dir.isDirectory()) {\n            File found = findGameFolder();\n            if (found != null)\n                dir = found;\n        }"
+ },
+ {
+  "id": "M04-autodetect-always",
+  "covers": "REG-119",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        if (firstRun && autoDetectGameFolder()) {",
+  "replace": "        if (autoDetectGameFolder()) {"
+ },
+ {
+  "id": "M04-remove-deletes",
+  "covers": "REG-119",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "                    library.remove(in.id);\n",
+  "replace": "                    library.remove(in.id);\n                    new File(in.path).delete();\n"
+ },
+ {
+  "id": "M04-json-no-depth-limit",
+  "covers": "REG-120",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/MiniJson.java",
+  "find": "        if (depth > MAX_DEPTH)\n            throw new IllegalArgumentException(\"too deep\");",
+  "replace": ""
+ },
+ {
+  "id": "M04-json-control-chars",
+  "covers": "REG-120",
+  "kind": "java",
+  "suite": "GameLibrary",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/MiniJson.java",
+  "find": "            if (c < 0x20)\n                throw new IllegalArgumentException(\"control character in a string\");\n",
+  "replace": ""
+ }
+]

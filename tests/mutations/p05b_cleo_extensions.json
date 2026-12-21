@@ -1,0 +1,200 @@
+[
+ {
+  "id": "M05b-param-count",
+  "covers": "REG-129",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "    int v = c.io.Int(), lo = c.io.Int(), hi = c.io.Int();\n    c.io.ResultInt(",
+  "replace": "    int v = c.io.Int(), lo = c.io.Int(), hi = lo;\n    c.io.ResultInt("
+ },
+ {
+  "id": "M05b-output-missing",
+  "covers": "REG-129",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "    c.io.ResultFloat(ok ? v.brake : 0.0f);\n",
+  "replace": ""
+ },
+ {
+  "id": "M05b-walker-not-flag",
+  "covers": "REG-126",
+  "kind": "cpp",
+  "suite": "cleo_script_walker",
+  "file": "port/linux/platform/cleo_script_walker.h",
+  "find": "    out.id = raw & 0x7FFF;  // the NOT flag",
+  "replace": "    out.id = raw;"
+ },
+ {
+  "id": "M05b-condition-always-true",
+  "covers": "REG-129",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "    c.io.Condition(c.engine.Vehicle(c.io.Int(), v) && v.ownedByPlayer);",
+  "replace": "    c.engine.Vehicle(c.io.Int(), v);\n    c.io.Condition(true);"
+ },
+ {
+  "id": "M05b-unsupported-succeeds",
+  "covers": "REG-130",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "            *why = rows[i].status == AMBIGUOUS ? \"ambiguous_shared_id\" : rows[i].note;\n            return kUnsupported;",
+  "replace": "            *why = rows[i].status == AMBIGUOUS ? \"ambiguous_shared_id\" : rows[i].note;\n            return kDone;"
+ },
+ {
+  "id": "M05b-handle-unchecked",
+  "covers": "REG-131",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "    if (light >= 0 && light < kCarLights && c.engine.Vehicle(handle, v) && v.hasDamageManager)\n        c.engine.SetLightDamaged",
+  "replace": "    if (light >= 0 && light < kCarLights)\n        c.engine.SetLightDamaged"
+ },
+ {
+  "id": "M05b-light-index",
+  "covers": "REG-131",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_logic.h",
+  "find": "const int kCarLights = 4; ",
+  "replace": "const int kCarLights = 5; "
+ },
+ {
+  "id": "M05b-label-truncated",
+  "covers": "REG-126",
+  "kind": "cpp",
+  "suite": "cleo_script_walker",
+  "file": "port/linux/platform/cleo_script_walker.h",
+  "find": " |\n                                        ((unsigned)code[at + 3] << 16) | ((unsigned)code[at + 4] << 24));",
+  "replace": "));"
+ },
+ {
+  "id": "M05b-cleanup-removed",
+  "covers": "REG-134",
+  "kind": "cpp",
+  "suite": "cleo_ext_wiring",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "    gExtLists.ReleaseOwner(thread);       // v1.1.0 (55) P05b: and its CLEO+ lists\n",
+  "replace": ""
+ },
+ {
+  "id": "M05b-registered-twice",
+  "covers": "REG-128",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_status.def",
+  "find": "CLEO_EXT_ROW(0x0E20, EXT_CLEOPLUS, NATIVE, ANY, H_0E20, \"always false: no SA-MP on Android\")",
+  "replace": "CLEO_EXT_ROW(0x0E20, EXT_CLEOPLUS, NATIVE, ANY, H_0E20, \"always false: no SA-MP on Android\")\nCLEO_EXT_ROW(0x0E20, EXT_CLEOPLUS, NATIVE, ANY, H_0E20, \"always false: no SA-MP on Android\")"
+ },
+ {
+  "id": "M05b-false-registry-claim",
+  "covers": "REG-128",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_status.def",
+  "find": "CLEO_EXT_ROW(0x0E03, EXT_CLEOPLUS, UNSUPPORTED,",
+  "replace": "CLEO_EXT_ROW(0x0E03, EXT_CLEOPLUS, NATIVE,"
+ },
+ {
+  "id": "M05b-walker-linear-scan",
+  "covers": "REG-126",
+  "kind": "cpp",
+  "suite": "cleo_script_walker",
+  "file": "port/linux/platform/cleo_script_walker.h",
+  "find": "    return id == 0x0002 || id == 0x004E",
+  "replace": "    return false && id == 0x0002 || id == 0x004E"
+ },
+ {
+  "id": "M05b-walker-skips-unknown",
+  "covers": "REG-126",
+  "kind": "cpp",
+  "suite": "cleo_script_walker",
+  "file": "port/linux/platform/cleo_script_walker.h",
+  "find": "    if (!defs)\n    {\n        *why = \"unknown_opcode\";\n        return false;\n    }",
+  "replace": "    if (!defs)\n    {\n        out.length = 2;\n        return true;\n    }"
+ },
+ {
+  "id": "M05b-stale-cache",
+  "covers": "REG-133",
+  "kind": "java",
+  "suite": "CleoDependencyScan",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoDependencyScanner.java",
+  "find": "                + \"\\u0000\" + file.length() + \"\\u0000\" + file.lastModified() + \"\\u0000\" + sha;",
+  "replace": "                ;"
+ },
+ {
+  "id": "M05b-external-fake-owner",
+  "covers": "REG-130",
+  "kind": "cpp",
+  "suite": "cleo_ext_wiring",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "gExtLists, (const void *)ctx.thread};",
+  "replace": "gExtLists, (const void *)ctx.state};"
+ },
+ {
+  "id": "M05b-incomplete-compatible",
+  "covers": "REG-132",
+  "kind": "java",
+  "suite": "CleoDependencyScan",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/CleoDependencyScanner.java",
+  "find": "        if (!w.complete)\n            return new Report(w, Verdict.ANALYSIS_INCOMPLETE);\n        int vanilla",
+  "replace": "        int vanilla"
+ },
+ {
+  "id": "M05b-0A9D-intercepted",
+  "covers": "REG-127",
+  "kind": "cpp",
+  "suite": "cleo_ext_wiring",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "    PcBridgeSetSite(ctx.name, CommandSite(script));\n    switch (opcode)\n    {",
+  "replace": "    PcBridgeSetSite(ctx.name, CommandSite(script));\n    if (opcode == 0x0A9D)\n    {\n        const char *w0 = \"\";\n        ScriptExtIo io0(script);\n        cleo_ext::Call c0 = {io0, PortCleoExtEngine(), gExtLists, NULL};\n        cleo_ext::Dispatch(opcode, c0, &w0);\n        return false;\n    }\n    switch (opcode)\n    {"
+ },
+ {
+  "id": "M05b-external-parked-wholesale",
+  "covers": "REG-127",
+  "kind": "cpp",
+  "suite": "cleo_ext_wiring",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "        if (!external->parked)\n        {\n            if (SkipPointerCommand(external, script, command))",
+  "replace": "        if (command >= 0x0A8C)\n            external->parked = true;\n        if (!external->parked)\n        {\n            if (SkipPointerCommand(external, script, command))"
+ },
+ {
+  "id": "M05b-0A9D-operands-changed",
+  "covers": "REG-127",
+  "kind": "cpp",
+  "suite": "cleo_ext_wiring",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "        Int32 size = ParamInt(script);\n        void *buffer;",
+  "replace": "        Int32 size = 400;\n        void *buffer;"
+ },
+ {
+  "id": "M05b-0A9D-table-operands",
+  "covers": "REG-127",
+  "kind": "cpp",
+  "suite": "cleo_script_walker",
+  "file": "port/linux/platform/cleo_opcode_table.inc",
+  "find": "CLEO_OP(0x0A9D, EXT_CLEO, 3,",
+  "replace": "CLEO_OP(0x0A9D, EXT_CLEO, 2,"
+ },
+ {
+  "id": "M05b-needs-thread-unchecked",
+  "covers": "REG-130",
+  "kind": "cpp",
+  "suite": "cleo_ext",
+  "file": "port/linux/platform/cleo_ext_handlers.cpp",
+  "find": "    if (rows[0].context == NEEDS_THREAD && !call.owner)",
+  "replace": "    if (false && rows[0].context == NEEDS_THREAD && !call.owner)"
+ },
+ {
+  "id": "M05b-extension-first",
+  "covers": "REG-130",
+  "kind": "cpp",
+  "suite": "cleo_ext_wiring",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "    PcBridgeSetSite(ctx.name, CommandSite(script));\n    switch (opcode)\n    {",
+  "replace": "    PcBridgeSetSite(ctx.name, CommandSite(script));\n    {\n        const char *w0 = \"\";\n        ScriptExtIo io0(script);\n        cleo_ext::Call c0 = {io0, PortCleoExtEngine(), gExtLists, (const void *)ctx.thread};\n        if (cleo_ext::Dispatch(opcode, c0, &w0) == cleo_ext::kDone)\n            return true;\n    }\n    switch (opcode)\n    {"
+ }
+]

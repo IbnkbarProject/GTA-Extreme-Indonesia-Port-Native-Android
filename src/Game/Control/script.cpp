@@ -4,6 +4,9 @@
 #include "../Peds/copped.h"
 #include "../Core/Camera.h"
 #include "script.h"
+#if defined(PLATFORM_LINUX)
+extern "C" Int32 *PortCleoArray(CRunningScript *, UInt32, Int32, UInt8);
+#endif
 #include "commands.h"
 #if defined(GTA_PORT)
 // port/linux/platform/cleo.cpp: the experimental CLEO .cs scripts, which own
@@ -14,6 +17,11 @@ extern "C" int PortCleoIsScript(CRunningScript *script);
 extern "C" void PortCleoReset();
 extern "C" void PortCleoScriptReset(CRunningScript *script);
 extern "C" void PortCleoTraceCommand(CRunningScript *script, int opcode);
+// v1.1.0 (55) P01a: DYOM's broken actor models (port/linux/platform/dyom_recovery.cpp)
+int PortDyomModelForCreate(CRunningScript *script, int model);
+void PortDyomModelCreated(CRunningScript *script, int original, int effective);
+void PortDyomRecoveryReset();
+static int gPortCreateCharOriginal = -1;  // CREATE_CHAR's model as the script gave it
 #endif
 #endif
 #include "../Animation/CutsceneMgr.h"
@@ -109,6 +117,8 @@ void EmptyScriptFunction2() // real name unknown: an empty function nothing call
 #include "../Core/ModelIds.h"
 #if defined(PLATFORM_LINUX)
 #include "../../../port/linux/platform/mpack_port.h"
+// v1.0.4 (v54): the memory watch's trims so far (osw_linux.cpp), for CREATE_CAR's diagnosis
+unsigned PortTrimGeneration();
 #endif
 
 // The numbers left bare in this file (#4452) are Android's literals too: the mission cleanup's defaults (fires spread
@@ -924,12 +934,20 @@ void CRunningScript::ReadTextLabelFromScript(Char *pStringToFill, UInt8 MaxStrin
         ReadArrayInformation(true, &ArrayBaseAddress, &ArrayIndex);
         if (ArgType == ARGLIST_LOCAL_TEXT_LABEL_ARRAY)
         {
+#if defined(PLATFORM_LINUX)
+            pLocalVariable = PortCleoArray(this, ArrayBaseAddress, ArrayIndex, 2);
+#else
             pLocalVariable = GetPointerToLocalArrayElement(ArrayBaseAddress, ArrayIndex, 2);
+#endif
             strncpy(pStringToFill, (Char *)pLocalVariable, SCRIPT_TEXT_LABEL_LENGTH);
         }
         else
         {
+#if defined(PLATFORM_LINUX)
+            pLocalVariable = PortCleoArray(this, ArrayBaseAddress, ArrayIndex, 4);
+#else
             pLocalVariable = GetPointerToLocalArrayElement(ArrayBaseAddress, ArrayIndex, 4);
+#endif
             if (MaxStringLength < SCRIPT_TEXT_LABEL16_LENGTH)
             {
                 strncpy(pStringToFill, (Char *)pLocalVariable, MaxStringLength);
@@ -1053,7 +1071,11 @@ void CRunningScript::CollectParameters(Int16 Number)
             break;
         case ARGLIST_LOCAL_ARRAY:
             ReadArrayInformation(true, &ArrayBaseAddress, &ArrayIndex);
+#if defined(PLATFORM_LINUX)
+            pLocalVariable = PortCleoArray(this, ArrayBaseAddress, ArrayIndex, 1);
+#else
             pLocalVariable = GetPointerToLocalArrayElement(ArrayBaseAddress, ArrayIndex, 1);
+#endif
             *pScriptParams = *pLocalVariable;
             break;
         }
@@ -1103,7 +1125,11 @@ Int32 CRunningScript::CollectNextParameterWithoutIncreasingPC()
         break;
     case ARGLIST_LOCAL_ARRAY:
         ReadArrayInformation(false, &ArrayBaseAddress, &ArrayIndex);
+#if defined(PLATFORM_LINUX)
+        pLocalVariable = PortCleoArray(this, ArrayBaseAddress, ArrayIndex, 1);
+#else
         pLocalVariable = GetPointerToLocalArrayElement(ArrayBaseAddress, ArrayIndex, 1);
+#endif
         ArgValue = *pLocalVariable;
         break;
     }
@@ -1147,7 +1173,11 @@ void CRunningScript::StoreParameters(Int16 Number)
             break;
         case ARGLIST_LOCAL_ARRAY:
             ReadArrayInformation(true, &ArrayBaseAddress, &ArrayIndex);
+#if defined(PLATFORM_LINUX)
+            pLocalVariable = PortCleoArray(this, ArrayBaseAddress, ArrayIndex, 1);
+#else
             pLocalVariable = GetPointerToLocalArrayElement(ArrayBaseAddress, ArrayIndex, 1);
+#endif
             *pLocalVariable = ScriptParams[C];
             break;
         }
@@ -1195,7 +1225,11 @@ void CRunningScript::ReadParametersForNewlyStartedScript(CRunningScript *pNewScr
             break;
         case ARGLIST_LOCAL_ARRAY:
             ReadArrayInformation(true, &ArrayBaseAddress, &ArrayIndex);
+#if defined(PLATFORM_LINUX)
+            pLocalVariable = PortCleoArray(this, ArrayBaseAddress, ArrayIndex, 1);
+#else
             pLocalVariable = GetPointerToLocalArrayElement(ArrayBaseAddress, ArrayIndex, 1);
+#endif
             *pLocals = *pLocalVariable;
             break;
         }
@@ -1293,15 +1327,27 @@ Int32 *CRunningScript::GetPointerToScriptVariable(UInt8 VariableScope)
         ReadArrayInformation(true, &ArrayBaseAddress, &ArrayIndex);
         if (ArgType == ARGLIST_LOCAL_TEXT_LABEL16_ARRAY)
         {
+#if defined(PLATFORM_LINUX)
+            pLocalVariable = PortCleoArray(this, ArrayBaseAddress, ArrayIndex, 4);
+#else
             pLocalVariable = GetPointerToLocalArrayElement(ArrayBaseAddress, ArrayIndex, 4);
+#endif
         }
         else if (ArgType == ARGLIST_LOCAL_TEXT_LABEL_ARRAY)
         {
+#if defined(PLATFORM_LINUX)
+            pLocalVariable = PortCleoArray(this, ArrayBaseAddress, ArrayIndex, 2);
+#else
             pLocalVariable = GetPointerToLocalArrayElement(ArrayBaseAddress, ArrayIndex, 2);
+#endif
         }
         else
         {
+#if defined(PLATFORM_LINUX)
+            pLocalVariable = PortCleoArray(this, ArrayBaseAddress, ArrayIndex, 1);
+#else
             pLocalVariable = GetPointerToLocalArrayElement(ArrayBaseAddress, ArrayIndex, 1);
+#endif
         }
         return pLocalVariable;
     }
@@ -2992,6 +3038,22 @@ Int8 CRunningScript::ProcessCommands100To199(Int32 CurrCommand)
     case COMMAND_CREATE_CHAR:
         CollectParameters(5);
 #if defined(PLATFORM_LINUX)
+    {
+        // v1.1.0 (55) P01a: a replaced DYOM actor's model is made from its replacement; and, as CREATE_CAR's v54 guard,
+        // never a ped from a model that is not in memory with its clump (its SetModelIndex would read no clump)
+        const Int32 OriginalModel = ScriptParams[1];
+        gPortCreateCharOriginal = OriginalModel;
+        ScriptParams[1] = PortDyomModelForCreate(this, ScriptParams[1]);
+        if (ScriptParams[1] >= 0 && ScriptParams[1] < NUM_MODEL_INFOS && CModelInfo::GetModelInfo(ScriptParams[1]) &&
+            CModelInfo::GetModelInfo(ScriptParams[1])->GetModelType() == MI_TYPE_PED &&
+            (!CStreaming::HasModelLoaded(ScriptParams[1]) || !CModelInfo::GetModelInfo(ScriptParams[1])->GetRwObject()))
+        {
+            fprintf(stderr, "[script] CREATE_CHAR failed for model %d: not loaded\n", (int)OriginalModel);
+            ScriptParams[0] = -1;
+            StoreParameters(1);
+            return 0;
+        }
+    }
         if (ScriptParams[1] < 0 || ScriptParams[1] >= NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(ScriptParams[1]) ||
             CModelInfo::GetModelInfo(ScriptParams[1])->GetModelType() != MI_TYPE_PED ||
             !CPools::GetPedPool().GetNoOfFreeSpaces())
@@ -3017,6 +3079,8 @@ Int8 CRunningScript::ProcessCommands100To199(Int32 CurrCommand)
             StoreParameters(1);
             return 0;
         }
+        if (gPortCreateCharOriginal != pPed->GetModelIndex())
+            PortDyomModelCreated(this, gPortCreateCharOriginal, pPed->GetModelIndex());
 #endif
         pPed->GetPedIntelligence()->AddTaskDefault(
             new CTaskSimpleStandStill(SCRIPT_STAND_STILL_FOREVER, true, false, 8.0f), false);
@@ -3125,6 +3189,29 @@ Int8 CRunningScript::ProcessCommands100To199(Int32 CurrCommand)
             !CPools::GetVehiclePool().GetNoOfFreeSpaces())
         {
             fprintf(stderr, "[script] CREATE_CAR failed for model %d\n", (int)ScriptParams[0]);
+            ScriptParams[0] = -1;
+            StoreParameters(1);
+            return 0;
+        }
+        // v1.0.4 (v54): CreateCarForScript builds the vehicle from the model's clump with no load of its own: a model
+        // not loaded (never requested, or gone between the script's HAS_MODEL_LOADED and this) built it from NULL
+        if (!CStreaming::HasModelLoaded(ScriptParams[0]) || !CModelInfo::GetModelInfo(ScriptParams[0])->GetRwObject())
+        {
+            static int32 notLoadedLines;
+            if (notLoadedLines < 16)
+            {
+                notLoadedLines++;
+                CBaseModelInfo *pModel = CModelInfo::GetModelInfo(ScriptParams[0]);
+                int32 txd = pModel->GetTexDictionary();
+                int32 txdStatus = txd >= 0 && txd < RESOURCE_ID_COL - RESOURCE_ID_TXD
+                                      ? (int32)CStreaming::ms_aInfoForModel[txd + RESOURCE_ID_TXD].GetStatus()
+                                      : -1;
+                fprintf(stderr, "[script] CREATE_CAR: model %d not loaded (status %d, flags 0x%x, clump %s, refs %d, "
+                        "txd %d status %d, trims %u): failed, the script sees -1\n",
+                        (int)ScriptParams[0], (int)CStreaming::ms_aInfoForModel[ScriptParams[0]].GetStatus(),
+                        (unsigned)CStreaming::GetModelFlags(ScriptParams[0]), pModel->GetRwObject() ? "yes" : "no",
+                        (int)pModel->GetNumRefs(), (int)txd, (int)txdStatus, PortTrimGeneration());
+            }
             ScriptParams[0] = -1;
             StoreParameters(1);
             return 0;
@@ -3330,6 +3417,8 @@ void CTheScripts::Init()
 
 #if defined(PLATFORM_LINUX)
     PortCleoReset();
+    // v1.1.0 (55) P01a: no replaced DYOM model carries over to a New Game, a Load or a mission pack's start
+    PortDyomRecoveryReset();
 #endif
 
     for (Counter = 0; Counter < SIZE_SCRIPT_SPACE; Counter++)

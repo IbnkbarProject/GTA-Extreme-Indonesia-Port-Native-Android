@@ -1,0 +1,209 @@
+[
+ {
+  "id": "M56-P08H-override-ignored",
+  "covers": "REG-265",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "        if (overrides != null && !overrides.isEmpty())\n            for (int a : ORDER) {",
+  "replace": "        if (false)\n            for (int a : ORDER) {"
+ },
+ {
+  "id": "M56-P08H-override-unchecked",
+  "covers": "REG-265",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "                if (fits(slot, taken, out, zones, w, h, insetLeft, insetRight)) {",
+  "replace": "                if (true) {"
+ },
+ {
+  "id": "M56-P08H-fits-left-half",
+  "covers": "REG-265",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "if (slot.x - slot.r < Math.max(w * 0.5f, insetLeft) + room",
+  "replace": "if (slot.x - slot.r < insetLeft + room"
+ },
+ {
+  "id": "M56-P08H-fits-inset-ignored",
+  "covers": "REG-265",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "slot.x + slot.r > w - insetRight - room",
+  "replace": "slot.x + slot.r > w - room"
+ },
+ {
+  "id": "M56-P08H-saved-range-unchecked",
+  "covers": "REG-265",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "                if (!(fx >= 0f && fx <= 1f && fy >= 0f && fy <= 1f && k >= 0.75f && k <= 1.5f))",
+  "replace": "                if (false)"
+ },
+ {
+  "id": "M56-P08H-withplace-doubles",
+  "covers": "REG-265",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": " || row.startsWith(slot + \",\")",
+  "replace": ""
+ },
+ {
+  "id": "M56-P08H-withplace-any-slot",
+  "covers": "REG-265",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "        if (factor > 0f && actionOf(slot) >= 0)",
+  "replace": "        if (factor > 0f)"
+ },
+ {
+  "id": "M56-P08H-saved-size-ignored",
+  "covers": "REG-265",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "                        r * saved[2]);",
+  "replace": "                        r);"
+ },
+ {
+  "id": "M56-P08H-sub-parachute-phase",
+  "covers": "REG-264",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "                                | InputContract.CAP_PARACHUTE_CANOPY, 0),",
+  "replace": "                                , 0),"
+ },
+ {
+  "id": "M56-P08H-sub-heli-parent",
+  "covers": "REG-264",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "new SubContext(\"HELI\", \"HELI\", HudLayoutManager.AIR, 0,",
+  "replace": "new SubContext(\"HELI\", \"HELI\", HudLayoutManager.VEHICLE, 0,"
+ },
+ {
+  "id": "M56-P08H-sub-cycle-category",
+  "covers": "REG-264",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/NativeControls.java",
+  "find": "new SubContext(\"CYCLE\", \"SEPEDA\", HudLayoutManager.BIKE, 0, drive, InputContract.CAT_BICYCLE),",
+  "replace": "new SubContext(\"CYCLE\", \"SEPEDA\", HudLayoutManager.BIKE, 0, drive, InputContract.CAT_CAR),"
+ },
+ {
+  "id": "M56-P08H-backup-native-dropped",
+  "covers": "REG-265",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudBackupStore.java",
+  "find": "                || key.startsWith(NativeControls.KEY_PREFIX)  // v1.1.0 (56) P08: contextual buttons' places\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P08H-migrate-no-backup",
+  "covers": "REG-266",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudBackupStore.java",
+  "find": "        if (!backup.exists() && !atomicWrite(backup, text.getBytes(StandardCharsets.UTF_8)))\n            return Migration.FAILED;\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P08H-migrate-overwrites-backup",
+  "covers": "REG-266",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudBackupStore.java",
+  "find": "        if (!backup.exists() && !atomicWrite(backup,",
+  "replace": "        if (!atomicWrite(backup,"
+ },
+ {
+  "id": "M56-P08H-migrate-downgrades",
+  "covers": "REG-266",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudBackupStore.java",
+  "find": "        if (schemaOf(text) >= SCHEMA)",
+  "replace": "        if (schemaOf(text) == SCHEMA)"
+ },
+ {
+  "id": "M56-P08H-write-drops-unknown",
+  "covers": "REG-266",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudBackupStore.java",
+  "find": "        byte[] bytes = format(values, others(text(file))).getBytes(StandardCharsets.UTF_8);",
+  "replace": "        byte[] bytes = format(values).getBytes(StandardCharsets.UTF_8);"
+ },
+ {
+  "id": "M56-P08H-migrate-drops-unknown",
+  "covers": "REG-266",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudBackupStore.java",
+  "find": "        byte[] bytes = format(parse(text), others(text)).getBytes(StandardCharsets.UTF_8);",
+  "replace": "        byte[] bytes = format(parse(text)).getBytes(StandardCharsets.UTF_8);"
+ },
+ {
+  "id": "M56-P08H-unknown-into-prefs",
+  "covers": "REG-266",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudBackupStore.java",
+  "find": "            String key = line.substring(0, eq).trim();\n            if (kept(key))",
+  "replace": "            String key = line.substring(0, eq).trim();\n            if (true)"
+ },
+ {
+  "id": "M56-P08H-sync-no-migrate",
+  "covers": "REG-266",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudBackupStore.java",
+  "find": "        migrate(file);  // v1.1.0 (56) P08: once, before anything reads it\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P08H-no-schema-line",
+  "covers": "REG-266",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudBackupStore.java",
+  "find": "        out.append(KEY_SCHEMA).append('=').append(SCHEMA).append('\\n');\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P08H-game-ignores-places",
+  "covers": "REG-264",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchControlsView.java",
+  "find": "null, prefs.getString(NativeControls.overrideKey(context), \"\"));",
+  "replace": "null, \"\");"
+ },
+ {
+  "id": "M56-P08H-editor-moves-pad",
+  "covers": "REG-264",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudEditorActivity.java",
+  "find": "for (Slot s : sub >= 0 ? extra : slots)",
+  "replace": "for (Slot s : slots)"
+ },
+ {
+  "id": "M56-P08H-editor-unchecked-drop",
+  "covers": "REG-264",
+  "kind": "java",
+  "suite": "HudMigrationTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudEditorActivity.java",
+  "find": "if (NativeControls.fits(selected,slots,extra,zones(androidHud,w,h),w,h,0,0)) {",
+  "replace": "if (true) {"
+ }
+]

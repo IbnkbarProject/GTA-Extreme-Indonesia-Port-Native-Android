@@ -107,6 +107,8 @@ void PcBridgeSetPool(int pool, const PcbPool *ops);
 void PcBridgeAddGlobal(const PcbGlobal *global);
 void PcBridgeAddNative(uint32_t address, bool method, uint32_t thisAddress, int count, PcbNative function,
                        const char *name);
+// v1.1.0 (56) P02: a __stdcall function (win32_virtual.h's): the script's pop is 0, as the function pops
+void PcBridgeAddStdcallNative(uint32_t address, int count, PcbNative function, const char *name);
 void PcBridgeMapScriptSpace(uint8_t *base, uint32_t size);
 
 // the script and the command offset that logged lines name
@@ -116,6 +118,8 @@ void PcBridgeSetSite(const char *script, uint32_t offset);
 
 // 0 when the size is 0 or over the caps
 uint32_t PcBridgeAlloc(uint32_t size, PcbOwner owner);
+// Resolve a CLEO local-array expression relative to a mapped 0AC7 locals base, inside this script's 0AC8 only.
+void *PcBridgeLocalArray(PcbOwner owner, const void *locals, uint32_t base, int32_t index, unsigned width);
 bool PcBridgeFree(uint32_t address);
 
 // ---- host memory -----------------------------------------------------------

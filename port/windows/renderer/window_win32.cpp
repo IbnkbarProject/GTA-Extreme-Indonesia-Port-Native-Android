@@ -451,6 +451,9 @@ void PortWindowGetDrawableSize(int *width, int *height)
 
 // ---- the GL context ----
 
+// v1.1.0 (56) P11B: one context for the window's life here (platform.h)
+unsigned PortWindowGLContextGeneration(void) { return context ? 1 : 0; }
+
 bool PortWindowCreateGLContext()
 {
     if (context)
@@ -533,6 +536,14 @@ void PortWindowSwap(bool vsync)
         swapInterval(interval);
     }
     swapBuffers(deviceContext);
+}
+
+// v1.0.4 (v54): the render queue's (rq/RenderQueue.cpp): no swap failure is read here; a quit is the window's close
+extern "C" int PortWindowTakeSwapFailure(void) { return 0; }
+extern "C" void PortWindowRequestQuit(const char *why)
+{
+    fprintf(stderr, "renderer: quitting: %s\n", why ? why : "?");
+    PostQuitMessage(0);
 }
 
 // ---- the cache folder (platform.h's PortCacheDirectory: the Vulkan renderer's pipeline cache) ----

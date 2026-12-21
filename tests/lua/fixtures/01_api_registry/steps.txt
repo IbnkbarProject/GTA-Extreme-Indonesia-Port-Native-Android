@@ -1,0 +1,12 @@
+# REG-169: every moon_api.def name is registered as it says (supported = a function, unsupported = stops with its reason)
+reset
+frames 2
+expect_log registry bad=0
+expect_log vk 65 A 116
+expect_log screen 1280x720 game 640 448 back 640 360
+expect_log samp falsefalsefalse cleo true
+expect_log mem 1234 nil
+expect_log mem2 99 module true
+expect_log dist 5.0 7.0
+expect_log wd true
+expect_note api.lua finished

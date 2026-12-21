@@ -1,0 +1,18 @@
+# REG-175: a gtaind button: shown in the snapshot, a press and a release are each seen once, the finger's place while held
+reset
+frames 2
+expect_buttons 1
+press NITRO 0.25 0.75
+frames 1
+expect_held 1
+expect_log held 0.25 0.75
+expect_log count 1 0
+move NITRO 0.5 0.5
+frames 1
+expect_log held 0.50 0.50
+release NITRO
+frames 2
+expect_held 0
+expect_log count 1 1
+frames 3
+expect_nolog count 2

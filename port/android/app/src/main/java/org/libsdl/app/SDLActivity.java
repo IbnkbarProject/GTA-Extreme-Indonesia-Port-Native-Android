@@ -1742,7 +1742,10 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     /**
      * This method is called by SDL using JNI.
      */
+    protected boolean ownsAndroidPointer() { return false; }
+
     public static boolean setCustomCursor(int cursorID) {
+        if (mSingleton != null && mSingleton.ownsAndroidPointer()) return true;
 
         if (Build.VERSION.SDK_INT >= 24 /* Android 7.0 (N) */) {
             try {
@@ -1760,6 +1763,8 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
      * This method is called by SDL using JNI.
      */
     public static boolean setSystemCursor(int cursorID) {
+        // Activity owns the pointer on the UI thread, including capture changes.
+        if (mSingleton != null && mSingleton.ownsAndroidPointer()) return true;
         int cursor_type = 0; //PointerIcon.TYPE_NULL;
         switch (cursorID) {
         case SDL_SYSTEM_CURSOR_ARROW:

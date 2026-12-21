@@ -75,6 +75,9 @@ final class ModControls {
         final String label;
         final int type;
         final int[] codes;   // virtual keys or pad buttons
+        boolean detectedAction; // positive switch in a complete walk or a documented binding
+        boolean candidate; // positive contextual keyboard read, purpose unknown
+        boolean documented;
         final String word;   // the cheat word
         String hint = "";    // the keys as the menu shows them: "Ctrl+C", "L1+L2", "kode BALAP"
         String source;       // v1.0.0: the script that reads it (lower case), or null when not known

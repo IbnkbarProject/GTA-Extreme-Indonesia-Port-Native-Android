@@ -20,6 +20,86 @@
 #include "../Renderer/Streaming.h"
 #include <string.h>
 #include "../Core/ModelIds.h"
+#if defined(PLATFORM_LINUX)
+#include "../Animation/AnimManagerData.h"
+#include "../RwStuff/handy.h"
+#include "../../../port/linux/platform/port_log.h"
+#include "../../../port/linux/platform/hand_rig_safety.h"
+#include <rphanim.h>
+
+// Some data packs put a full ped in a hand slot. Never attach its entire
+// skeleton to a forearm. A real hand also uses IDs 1..17, so check both legs.
+static bool PortHandIsBody(int model)
+{
+    if (!CStreaming::HasModelLoaded(model))
+        return false;
+    CBaseModelInfo *info = CModelInfo::GetModelInfo(model);
+    RpClump *clump = info && info->GetRwModelType() == rpCLUMP ? (RpClump *)info->GetRwObject() : NULL;
+    RpHAnimHierarchy *h = clump ? GetAnimHierarchyFromSkinClump(clump) : NULL;
+    if (!h && clump)
+        h = GetAnimHierarchyFromFrame(RpClumpGetFrame(clump));
+    if (!h || !h->pNodeInfo || RpHAnimIDGetIndex(h, BONETAG_L_THIGH) < 0 ||
+        RpHAnimIDGetIndex(h, BONETAG_R_THIGH) < 0 || RpHAnimIDGetIndex(h, BONETAG_HEAD) < 0)
+        return false;
+    static int lastReported = -1;
+    if (lastReported != model)
+    {
+        lastReported = model;
+        PortLogf("[hand-rig] ", "model=%d nodes=%d full ped in hand slot, using safe gesture", model, (int)h->numNodes);
+    }
+    return true;
+}
+
+static bool PortCanSpawnHandAccessory(CPed *pPed, int32 handModelId, bool bLeft)
+{
+    if (!pPed || !pPed->GetRwObject())
+        return false;
+    RpClump *pPedClump = (RpClump *)pPed->GetRwObject();
+    RpHAnimHierarchy *pPedHier = GetAnimHierarchyFromSkinClump(pPedClump);
+    RwMatrix *pPedMats = pPedHier ? RpHAnimHierarchyGetMatrixArray(pPedHier) : NULL;
+    const bool pedHierValid = gtaind_rig::IsValidHierarchyBasic(
+        true, pPedHier != NULL, pPedHier && pPedHier->pNodeInfo != NULL, pPedMats != NULL,
+        pPedHier ? (int)pPedHier->numNodes : 0);
+    const int boneIdx = pedHierValid
+                            ? (int)RpHAnimIDGetIndex(pPedHier, bLeft ? BONETAG_L_FOREARM : BONETAG_R_FOREARM)
+                            : -1;
+
+    const bool handLoaded = CStreaming::HasModelLoaded(handModelId);
+    CBaseModelInfo *pHandInfo = handLoaded ? CModelInfo::GetModelInfo(handModelId) : NULL;
+    RpClump *pHandClump =
+        (pHandInfo && pHandInfo->GetRwModelType() == rpCLUMP) ? (RpClump *)pHandInfo->GetRwObject() : NULL;
+    RpAtomic *pHandAtomic = pHandClump ? GetFirstAtomic(pHandClump) : NULL;
+    RpGeometry *pHandGeom = pHandAtomic ? RpAtomicGetGeometry(pHandAtomic) : NULL;
+    const int handNumMats = pHandGeom ? (int)RpGeometryGetNumMaterials(pHandGeom) : 0;
+
+    return gtaind_rig::CanAttachHandAccessory(true, pedHierValid, pPedHier ? (int)pPedHier->numNodes : 0, boneIdx,
+                                              handLoaded && pHandClump != NULL, pHandAtomic != NULL, pHandGeom != NULL,
+                                              handNumMats, PortHandIsBody(handModelId));
+}
+
+static CHandObject *PortSpawnSafeHand(CPed *pPed, int32 handModelId, bool bLeft, AssocGroupId handAnimGroup,
+                                      AnimationId animId)
+{
+    if (!PortCanSpawnHandAccessory(pPed, handModelId, bLeft))
+        return NULL;
+    CAnimBlendStaticAssociation *pBlendStaticAssoc = CAnimManager::GetAnimAssociation(handAnimGroup, animId);
+    CAnimBlendHierarchy *pBlendHier = pBlendStaticAssoc ? pBlendStaticAssoc->GetAnimHierarchy() : NULL;
+    if (!pBlendHier)
+        return NULL;
+    CHandObject *pHand = new CHandObject(handModelId, pPed, bLeft);
+    if (!pHand)
+        return NULL;
+    if (!pHand->GetRwObject())
+    {
+        delete pHand;
+        return NULL;
+    }
+    CWorld::Add(pHand);
+    CAnimManager::AddAnimation((RpClump *)pHand->GetRwObject(), pBlendHier, 0);
+    CObject::nNoTempObjects++;
+    return pHand;
+}
+#endif
 
 int32 CTaskComplexPlayHandSignalAnim::ms_animBlock = -1;
 
@@ -457,6 +537,54 @@ bool CTaskSimplePlayHandSignalAnim::MakeAbortable(CPed *pPed, const int iPriorit
 
 void CTaskSimplePlayHandSignalAnim::StartAnim(CPed *pPed)
 {
+#if defined(PLATFORM_LINUX)
+    if (!pPed || !pPed->m_pRwObject)
+    {
+        m_bIsFinished = true;
+        return;
+    }
+
+    AnimationId randBodyAnimId =
+        (AnimationId)(ANIM_HANDSIGNAL1 + CGeneral::GetRandomNumberInRange(0, NUM_HANDSIGNAL_ANIMS));
+
+    if (pPed->GetEntityThatThisPedIsHolding() || g_ikChainMan.IsArmPointing(0, pPed) ||
+        pPed->GetWeapon()->GetWeaponType() != WEAPONTYPE_UNARMED)
+    {
+        m_pAnim = CAnimManager::BlendAnimation((RpClump *)pPed->m_pRwObject, ANIM_HANDSIGNAL_PEDL, randBodyAnimId,
+                                               m_fBlendDelta);
+        if (!m_pAnim)
+        {
+            m_bIsFinished = true;
+            return;
+        }
+        m_pAnim->SetFinishCallback(CTaskSimpleAnim::FinishRunAnimCB, this);
+
+        if (m_animId != (AnimationId)-1)
+        {
+            const int32 leftModel = m_useFatHands ? MODEL_FHANDL : MODEL_SHANDL;
+            m_pLeftHand = PortSpawnSafeHand(pPed, leftModel, true, ANIM_HANDSIGNAL_LHAND, m_animId);
+        }
+    }
+    else
+    {
+        m_pAnim = CAnimManager::BlendAnimation((RpClump *)pPed->m_pRwObject, ANIM_HANDSIGNAL_PED, randBodyAnimId,
+                                               m_fBlendDelta);
+        if (!m_pAnim)
+        {
+            m_bIsFinished = true;
+            return;
+        }
+        m_pAnim->SetFinishCallback(CTaskSimpleAnim::FinishRunAnimCB, this);
+
+        if (m_animId != (AnimationId)-1)
+        {
+            const int32 leftModel = m_useFatHands ? MODEL_FHANDL : MODEL_SHANDL;
+            const int32 rightModel = m_useFatHands ? MODEL_FHANDR : MODEL_SHANDR;
+            m_pLeftHand = PortSpawnSafeHand(pPed, leftModel, true, ANIM_HANDSIGNAL_LHAND, m_animId);
+            m_pRightHand = PortSpawnSafeHand(pPed, rightModel, false, ANIM_HANDSIGNAL_RHAND, m_animId);
+        }
+    }
+#else
     AnimationId randBodyAnimId = (AnimationId)(ANIM_HANDSIGNAL1 + CGeneral::GetRandomNumberInRange(0, NUM_HANDSIGNAL_ANIMS));
 
     if (pPed->GetEntityThatThisPedIsHolding() || g_ikChainMan.IsArmPointing(0, pPed) ||
@@ -562,6 +690,7 @@ void CTaskSimplePlayHandSignalAnim::StartAnim(CPed *pPed)
             }
         }
     }
+#endif
 }
 
 CTaskComplexPlayHandSignalAnim::CTaskComplexPlayHandSignalAnim(const AnimationId animId, const float fBlendDelta)
@@ -705,6 +834,21 @@ CTask *CTaskComplexPlayHandSignalAnim::ControlSubTask(CPed *pPed)
 {
     CTask *pReturnTask = m_pSubTask;
 
+#if defined(PLATFORM_LINUX)
+    // Switch the pair together before creating either CHandObject. The prior
+    // frame may already have retained one side while the other was streaming.
+    if (m_useFatHands && (PortHandIsBody(MODEL_FHANDL) || PortHandIsBody(MODEL_FHANDR)))
+    {
+        if (m_referencedLeft)
+            CModelInfo::GetModelInfo(MODEL_FHANDL)->RemoveRef();
+        if (m_referencedRight)
+            CModelInfo::GetModelInfo(MODEL_FHANDR)->RemoveRef();
+        m_referencedLeft = m_referencedRight = false;
+        m_useFatHands = false;
+    }
+    if (!m_useFatHands && (PortHandIsBody(MODEL_SHANDL) || PortHandIsBody(MODEL_SHANDR)))
+        m_animId = (AnimationId)-1; // Retain the body animation without accessory meshes.
+#endif
     if (m_useFatHands)
     {
         if (CStreaming::HasModelLoaded(MODEL_FHANDL))

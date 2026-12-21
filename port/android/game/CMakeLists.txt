@@ -193,11 +193,22 @@ set(PLATFORM_SOURCES
     ${PORT_LINUX}/platform/diagnostics.cpp
     ${PORT_LINUX}/platform/hang_watchdog.cpp
     ${PORT_LINUX}/platform/modloader.cpp
+    ${PORT_LINUX}/platform/material_tex_recovery.cpp
+    ${PORT_LINUX}/platform/save_transaction.cpp
     ${PORT_LINUX}/platform/asi_loader.cpp
+    ${PORT_LINUX}/platform/asi_compat_engine.cpp
+    ${PORT_LINUX}/platform/plugin_runtime.cpp
+    ${PORT_LINUX}/platform/plugin_api.cpp
+    ${PORT_LINUX}/platform/adapter_services.cpp
+    ${PORT_LINUX}/platform/cacmods_native.cpp
     ${PORT_LINUX}/platform/cleo.cpp
+    ${PORT_LINUX}/platform/cleo_ext_handlers.cpp
+    ${PORT_LINUX}/platform/cleo_plus.cpp
+    ${PORT_LINUX}/platform/dyom_recovery.cpp
     ${PORT_LINUX}/platform/cleo_audio.cpp
     ${PORT_LINUX}/platform/cleo_fs.cpp
     ${PORT_LINUX}/platform/cleo_input.cpp
+    ${PORT_LINUX}/platform/native_input.cpp
     ${PORT_LINUX}/platform/cleo_path.cpp
     ${PORT_LINUX}/platform/pc_compat_bridge.cpp
     ${PORT_LINUX}/platform/pc_compat_game.cpp
@@ -211,7 +222,7 @@ set(PLATFORM_SOURCES
     ${PORT_LINUX}/platform/perf_tuning.cpp
     ${PORT_LINUX}/audio/dsound_openal.cpp
     ${REPO_ROOT}/port/android/platform/android_compat.c
-    ${PORT_LINUX}/stubs/movie_null.cpp
+    ${REPO_ROOT}/port/android/audio/movie_mpeg.cpp
     ${PLATFORM_GAME_SOURCES})
 
 set(LUA_DIR "${REPO_ROOT}/port/android/third_party/lua")
@@ -219,8 +230,14 @@ if(NOT EXISTS "${LUA_DIR}/lua.h")
     message(FATAL_ERROR "Run python port/android/tools/fetch_lua.py before configuring Android")
 endif()
 file(GLOB LUA_CORE "${LUA_DIR}/l*.c")
-list(REMOVE_ITEM LUA_CORE "${LUA_DIR}/lua.c" "${LUA_DIR}/luac.c")
-add_library(lua51 OBJECT ${LUA_CORE})
+list(REMOVE_ITEM LUA_CORE "${LUA_DIR}/lua.c" "${LUA_DIR}/luac.c" "${LUA_DIR}/lgc.c")
+set(LUA_GC_TOOL "${REPO_ROOT}/port/android/tools/lua_gc_source.py")
+set(LUA_GC "${CMAKE_CURRENT_BINARY_DIR}/lgc_port.c")
+add_custom_command(OUTPUT "${LUA_GC}"
+    COMMAND "${Python3_EXECUTABLE}" -I "${LUA_GC_TOOL}" "${LUA_DIR}/lgc.c" "${LUA_GC}"
+    DEPENDS "${LUA_DIR}/lgc.c" "${LUA_GC_TOOL}" VERBATIM)
+add_library(lua51 OBJECT ${LUA_CORE} "${LUA_GC}")
+target_include_directories(lua51 PRIVATE "${LUA_DIR}")
 set_target_properties(lua51 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(gtasa_platform OBJECT ${PLATFORM_SOURCES} ${PORT_LINUX}/platform/moonloader.cpp)
 target_include_directories(gtasa_platform PRIVATE ${LUA_DIR})
@@ -230,7 +247,7 @@ foreach(source ${PLATFORM_GAME_SOURCES})
     set_property(SOURCE ${source} APPEND PROPERTY COMPILE_OPTIONS ${GAME_CXX_OPTIONS})
 endforeach()
 # minimp3's headers are C99 and use newer C++'s std::vector
-set_property(SOURCE ${REPO_ROOT}/port/android/audio/usertracks_minimp3.cpp
+set_property(SOURCE ${REPO_ROOT}/port/android/audio/movie_mpeg.cpp ${REPO_ROOT}/port/android/audio/usertracks_minimp3.cpp
              APPEND PROPERTY COMPILE_OPTIONS -std=gnu++11)
 set_property(SOURCE ${PORT_LINUX}/platform/cleo_audio.cpp APPEND PROPERTY COMPILE_OPTIONS -std=gnu++11)
 target_include_directories(gtasa_platform PRIVATE ${REPO_ROOT}/port/android/third_party/minimp3)

@@ -91,6 +91,7 @@ public class TouchControlsView extends View implements Runnable {
         boolean alwaysKey;         // sends menuKey in play too (the pause button, a settings key)
         boolean repeat;            // the key steps again while it is held (a settings arrow)
         int action = ACT_NONE;
+        int nativeAct = -1;        // v1.1.0 (56) P07: a contextual action (InputContract.ACT_*), sent while held
         final int icon;            // TouchIcons's, 0 for a text label
         String label;
 
@@ -108,6 +109,8 @@ public class TouchControlsView extends View implements Runnable {
         int sentVk;            // a Windows virtual key for a script menu, 0 for none
         boolean holdBrief;     // a short tap is held MIN_PRESS_MS so a script's loop sees it
         int repeatToken;
+        boolean sniperToggled; // v1.0.4 (v54): SniperScopeToggle took this press (its release sends nothing)
+        boolean briefTap;      // v1.1.0 (55): a quick tap is always held MIN_PRESS_MS (the bicycle's jump)
 
         Control(String id, int padButton, int triggerAxis, int menuKey, int icon) {
             this.id = id;
@@ -117,9 +120,11 @@ public class TouchControlsView extends View implements Runnable {
             this.icon = icon;
         }
 
+        boolean eightWay;
         boolean sameBinding(Control o) {
             return id.equals(o.id) && padButton == o.padButton && triggerAxis == o.triggerAxis
-                    && menuKey == o.menuKey && action == o.action;
+                    && eightWay == o.eightWay
+                    && menuKey == o.menuKey && action == o.action && nativeAct == o.nativeAct;
         }
     }
 
@@ -148,6 +153,20 @@ public class TouchControlsView extends View implements Runnable {
 
     private boolean mouseDragging;
     private float mouseStartX, mouseStartY;
+
+    void cancelMenuMouse() {
+        mouseDragging = false;
+        nativeMenuPointer(MENU_CANCEL,0,0);
+    }
+
+    void showMouseHud() { setGamepadHidden(false); }
+
+    void mouseOverlayWheel(float lines) {
+        GtaMenu menu = openMenu();
+        if (menu == null) return;
+        menu.scroll = Math.max(0f, Math.min(menu.maxScroll, menu.scroll - lines * menu.rowHeight));
+        invalidate();
+    }
 
     void mouseMenu(float x, float y, boolean wasDown, boolean down) {
         getLocationInWindow(overlayOrigin);
@@ -192,6 +211,15 @@ public class TouchControlsView extends View implements Runnable {
     private ModToolbar toolbar;
     // v1.0.3: the floating keyboard shortcuts (FloatingShortcutOverlay), there with the toolbar
     private FloatingShortcutOverlay floating;
+    // v1.1.0 (55) P10: the Lua scripts' gtaind.* buttons (LuaTouchButtons); native holds their state
+    private final LuaTouchButtons luaButtons = new LuaTouchButtons(new LuaTouchButtons.Sink() {
+        @Override
+        public int event(int handle, int action, float x, float y) {
+            return GameActivity.luaTouch(handle, action, x, y);
+        }
+    });
+    private int luaSuspendSent = -1;
+    private boolean scopeShown;  // the game's sniper scope bit
     private ModToolbar.Host toolbarHost;
 
     // the CHEAT and CLEO menus (GtaMenu): while one is open it has every finger
@@ -248,6 +276,8 @@ public class TouchControlsView extends View implements Runnable {
     // still adds up to whole counts instead of being rounded away
     private float mouseRemX, mouseRemY;
     private int lookPointer = -1;
+    private float cueOriginX, cueOriginY;
+    private boolean poolActive() { return (nativeState.caps & InputContract.CAP_POOL) != 0; }
     private int rightAxisX, rightAxisY;
     private boolean lookTicking;
 
@@ -337,6 +367,131 @@ public class TouchControlsView extends View implements Runnable {
         cheatMenu = new GtaMenu(menuHost(), "CHEAT MENU", " — GTA IND");
         GtaMenu.fillCheats(cheatMenu, CHEATS);
         cheatMenu.place.load(prefs.getString(LauncherSettings.KEY_PLACE_CHEAT, null));
+        sniperToggle.setEnabled(prefs.getBoolean(LauncherSettings.KEY_TOGGLE_SNIPER_SCOPE, false));
+    }
+
+    // ---- v1.0.4 (v54): Toggle Scope Sniper ----------------------------------------------------------------------
+
+    /** The aim button's R1, the pad's and the scripts' together, as press() sends it. */
+    private final SniperScopeToggle sniperToggle = new SniperScopeToggle(new SniperScopeToggle.Sink() {
+        @Override
+        public void aim(boolean down) {
+            nativePadButton(PAD_RIGHT_SHOULDER, down);
+            // v1.1.0 (56) P06: its own source (pad_owner.h): the overlay's next ACTION_DOWN no longer lets it go
+            nativeScriptPadOwner(InputContract.OWNER_SNIPER, ModControls.R1, down);
+            invalidate();
+        }
+
+        @Override
+        public void reassertScript() {
+            nativeScriptPadOwner(InputContract.OWNER_SNIPER, ModControls.R1, true);
+        }
+    });
+
+    /** The pointer press() is pressing for (pointerDown sets it), -1 for none. */
+    private int pressPointer = -1;
+
+    private final Runnable sniperTick = new Runnable() {
+        @Override
+        public void run() {
+            long now = SystemClock.uptimeMillis();
+            if (sniperToggle.tick(now))
+                postDelayed(this, Math.max(1, sniperToggle.tickDelay(now)));
+            invalidate();
+        }
+    };
+
+    /** The launcher's Toggle Scope Sniper (LIVE from PENGATURAN LAUNCHER). Off while latched lets go at once. */
+    public void setSniperToggleEnabled(boolean on) {
+        sniperToggle.setEnabled(on);
+        invalidate();
+    }
+
+    boolean sniperScopeLatched() {
+        return sniperToggle.latched();
+    }
+
+    private boolean isAimButton(Control c) {
+        return c.padButton == PAD_RIGHT_SHOULDER && HudLayoutManager.R1.equals(c.id);
+    }
+
+    private void sniperState(int state) {
+        long now = SystemClock.uptimeMillis();
+        boolean wasLatched = sniperToggle.latched();
+        removeCallbacks(sniperTick);
+        if (sniperToggle.onState(state, now))
+            postDelayed(sniperTick, Math.max(1, sniperToggle.tickDelay(now)));
+        if (wasLatched != sniperToggle.latched())
+            invalidate();
+        scopeShown = (state & SniperScopeToggle.SNIPER_SCOPE_BIT) != 0;
+        syncLuaSuspend();
+    }
+
+    /**
+     * v1.1.0 (55) P10: why the Lua buttons are not shown now (LuaTouchButtons.SUSPEND_*): hidden controls, a cutscene,
+     * the game's menus or a CHEAT / CLEO menu, the sniper scope. Native releases every held button when one starts.
+     */
+    int luaSuspendMask() {
+        int mask = 0;
+        if (userHidden || gamepadHidden || !padEnabled || notInPlay)
+            mask |= LuaTouchButtons.SUSPEND_HIDDEN;
+        if (cutscene)
+            mask |= LuaTouchButtons.SUSPEND_CUTSCENE;
+        if (frontend || openMenu() != null)
+            mask |= LuaTouchButtons.SUSPEND_MENU;
+        if (scopeShown || sniperToggle.latched())
+            mask |= LuaTouchButtons.SUSPEND_SCOPE;
+        return mask;
+    }
+
+    /** sent only when it changed; a suspension lets go of this side's fingers too */
+    private void syncLuaSuspend() {
+        int mask = luaSuspendMask();
+        if (mask == luaSuspendSent)
+            return;
+        luaSuspendSent = mask;
+        if (mask != 0)
+            luaButtons.releaseAll();
+        GameActivity.luaTouchSuspend(mask);
+    }
+
+    /** GameActivity: native's buttons changed (moonloader.cpp's snapshot) */
+    void loadLuaButtons(String snapshot) {
+        luaButtons.load(snapshot);
+        invalidate();
+    }
+
+    boolean luaButtonsShown() {
+        return !luaButtons.empty() && luaSuspendMask() == 0;
+    }
+
+    private void drawLuaButtons(Canvas canvas) {
+        int w = getWidth(), h = getHeight();
+        final float oldSize = labelPaint.getTextSize();
+        final int oldLabel = labelPaint.getColor(), oldFill = fill.getColor(), oldBorder = border.getColor();
+        for (LuaTouchButtons.Button b : luaButtons.buttons()) {
+            if (b.area)
+                continue;  // a gtaind.ui window draws itself (moon_ui.lua); only its touch area is here
+            float l = b.x * w, t = b.y * h, r = (b.x + b.w) * w, btm = (b.y + b.h) * h;
+            int a = (int) (b.opacity * 255f);
+            fill.setColor(((a * 0x8C / 255) << 24) | (b.toggle && b.on ? 0x2E7D32 : 0x101418));
+            float radius = Math.min(r - l, btm - t) * 0.22f;
+            canvas.drawRoundRect(l, t, r, btm, radius, radius, fill);
+            border.setColor((a << 24) | (b.toggle && b.on ? 0x7FD68C : 0xFFFFFF));
+            canvas.drawRoundRect(l, t, r, btm, radius, radius, border);
+            String text = LuaTouchButtons.shownLabel(b);
+            if (!text.isEmpty()) {
+                labelPaint.setColor((a << 24) | 0xFFFFFF);
+                labelPaint.setTextSize(Math.min((btm - t) * 0.36f, (r - l) * 0.9f / Math.max(3, text.length()) * 1.6f));
+                canvas.drawText(text, (l + r) / 2f, (t + btm) / 2f - (labelPaint.descent() + labelPaint.ascent()) / 2f,
+                        labelPaint);
+            }
+        }
+        labelPaint.setTextSize(oldSize);
+        labelPaint.setColor(oldLabel);
+        fill.setColor(oldFill);
+        border.setColor(oldBorder);
+        restoreLabelPaint();
     }
 
     /**
@@ -388,14 +543,14 @@ public class TouchControlsView extends View implements Runnable {
         if (toolbar != null)
             toolbar.setScale(scale);
         if (floating != null)
-            floating.setScale(scale);
+            floating.style(prefs.getString("float_form","pill"), prefs.getInt("float_percent",100), scale);
         cheatMenu.setSize(getWidth(), getHeight(), scale);
         if (cleoMenu != null)
             cleoMenu.setSize(getWidth(), getHeight(), scale);
         rebuildControls();
     }
 
-    /** v1.0.0: the keyboard panel's mode (ModToolbar.KB_COMPACT or KB_QWERTY), live. */
+    /** v1.0.0: the keyboard panel's mode (v1.1.0: KB_QWERTY or KB_EXT, KeyboardModes), live. */
     void setKeyboardMode(String mode) {
         if (toolbar != null)
             toolbar.setKeyboardMode(mode);
@@ -442,13 +597,20 @@ public class TouchControlsView extends View implements Runnable {
             public void openSettings() {
                 closeMenus();
                 if (getContext() instanceof GameActivity)
-                    ((GameActivity) getContext()).showInGameSettings();
+                    ((GameActivity) getContext()).showInGameSettings(true);
             }
         };
     }
 
     private void runMenuItem(GtaMenu.Item item) {
         switch (item.kind) {
+            case GtaMenu.SKIN:
+            case GtaMenu.WEATHER:
+            case GtaMenu.TIME:
+                closeMenus();
+                if (getContext() instanceof GameActivity)
+                    ((GameActivity) getContext()).showWorldPicker(item.kind);
+                break;
             case GtaMenu.CHEAT:
                 // the menu stays: several cheats can go in a row, each row says AKTIF for a moment
                 nativeCheat(item.word);
@@ -476,6 +638,24 @@ public class TouchControlsView extends View implements Runnable {
             case GtaMenu.TYPE_CODE:
                 closeMenus();
                 showCheatCodeEntry();
+                break;
+            case GtaMenu.ADAPTER:
+                // v1.1.0 (56) P10: queued natively for the game thread; the menu stays for several taps
+                try {
+                    GameActivity.nativeAdapterCommand(Integer.parseInt(item.word));
+                    GtaMenu shown = openMenu();
+                    if (shown != null) {
+                        shown.flash(item, SystemClock.uptimeMillis());
+                        postDelayed(this::invalidate, 1900);
+                    }
+                } catch (UnsatisfiedLinkError | NumberFormatException ignored) {
+                }
+                break;
+            case GtaMenu.ADD_SHORTCUT:
+                // v1.1.0 (56) P03: the AUTO tab's [+]
+                closeMenus();
+                if (toolbarHost != null)
+                    toolbarHost.addShortcut(item.word, "");
                 break;
             case GtaMenu.TOGGLE:
                 // v1.0.0: the Madara jump (salto.cs), for this session only: off again at the next start
@@ -562,8 +742,8 @@ public class TouchControlsView extends View implements Runnable {
     void setToolbar(ModToolbar.Host host) {
         toolbarHost = host;
         toolbar = new ModToolbar(host, scale);
-        // v1.0.0: the last layout (RINGKAS or QWERTY) and place, clear of a notch
-        toolbar.setKeyboardMode(prefs.getString(LauncherSettings.KEY_KB_MODE, ModToolbar.KB_COMPACT));
+        // v1.0.0: the last layout and place, clear of a notch (v1.1.0: QWERTY or NUM/FN; a saved RINGKAS is QWERTY)
+        toolbar.setKeyboardMode(KeyboardModes.normalize(prefs.getString(LauncherSettings.KEY_KB_MODE, null)));
         toolbar.place.load(prefs.getString(LauncherSettings.KEY_PLACE_KEYBOARD, null));
         toolbar.setSafeInsets(safeInsets);
         toolbar.setDyomTyping(dyomTyping);
@@ -573,7 +753,9 @@ public class TouchControlsView extends View implements Runnable {
             @Override
             public void shortcutsChanged(List<FloatingShortcut> list) {
                 prefs.edit().putString(HudBackupStore.KEY_FLOATING, FloatingShortcut.encodeList(list)).apply();
-                HudBackup.saveSoon(getContext());
+                // v1.1.0 (55) P03: a backup that cannot be written (too large, storage) says so; the old one stays whole
+                HudBackup.saveSoon(getContext(), () -> showToast(
+                        "Cadangan HUD/shortcut (hud_layout.ini) gagal disimpan; cadangan lama tetap utuh"));
                 invalidate();
             }
 
@@ -582,10 +764,10 @@ public class TouchControlsView extends View implements Runnable {
                 showToast(text);
             }
         });
-        floating.setScale(scale);
+        floating.style(prefs.getString("float_form","pill"), prefs.getInt("float_percent",100), scale);
         floating.setSafeInsets(safeInsets);
         floating.setDyomTyping(dyomTyping);
-        floating.load(FloatingShortcut.decodeList(prefs.getString(HudBackupStore.KEY_FLOATING, "")));
+        loadFloating();
         floating.setSize(getWidth(), getHeight());
         // the dock's CLEO and keyboard buttons need it
         rebuildControls();
@@ -617,9 +799,17 @@ public class TouchControlsView extends View implements Runnable {
 
     /** A pad button by the scripts' number (ModControls), for the toolbar. */
     void scriptPad(int button, boolean down) {
+        scriptPad(InputContract.OWNER_OVERLAY, button, down);
+    }
+
+    /**
+     * v1.1.0 (56) P06: the same for a source of its own (InputContract.OWNER_*, pad_owner.h): the scripts' pad state
+     * holds the button for that source alone, so another source letting go leaves it held.
+     */
+    void scriptPad(int owner, int button, boolean down) {
         if ((button >= ModControls.L1 && button <= ModControls.DPAD_RIGHT) ||
                 (button >= ModControls.SQUARE && button <= ModControls.R3))
-            nativeScriptPad(button, down);
+            nativeScriptPadOwner(owner, button, down);
         switch (button) {
             case ModControls.L2:
                 setAxis(AXIS_TRIGGER_LEFT, down ? TRIGGER_PRESSED : TRIGGER_RELEASED);
@@ -807,6 +997,12 @@ public class TouchControlsView extends View implements Runnable {
      */
     private static native void nativeScriptPad(int button, boolean down);
 
+    /** v1.1.0 (56) P06: a source's pad button (pad_owner.h); button -1 lets the source go, owner -1 every source. */
+    private static native void nativeScriptPadOwner(int owner, int button, boolean down);
+
+    /** v1.1.0 (56) P06/P07: a contextual action held (native_actions.h); action -1 lets every one go. */
+    static native void nativeAction(int action, boolean down);
+
     /** A tap on the minimap: 0 to 1 across the screen, placed by the game. */
     private static native void nativeRadarTap(float x, float y);
 
@@ -829,6 +1025,7 @@ public class TouchControlsView extends View implements Runnable {
             toolbar.setSize(w, h);
         if (floating != null)
             floating.setSize(w, h);
+        luaButtons.setSize(w, h);
         cheatMenu.setSize(w, h, scale);
         if (cleoMenu != null)
             cleoMenu.setSize(w, h, scale);
@@ -848,6 +1045,7 @@ public class TouchControlsView extends View implements Runnable {
         if (mobile && dyomCam) return HudLayoutManager.DYOM_CAM;
         // v1.0.1: the PS controller for the Lowrider / dance beat and the button minigames, in both styles (Classic PS
         // Pad's L3 and R3 sit where LD_BEAT's ring is)
+        if (mobile && (nativeState.caps & InputContract.CAP_CRANE) != 0) return HudLayoutManager.FOOT;
         if (psMinigame) return HudLayoutManager.PS_MINIGAME;
         if (mobile && (scriptMenu || conversation)) return HudLayoutManager.DPAD;
         if (inAircraft)
@@ -870,6 +1068,11 @@ public class TouchControlsView extends View implements Runnable {
      * held through the change keeps its finger if the new set has it too; any other is let go.
      */
     void rebuildControls() {
+        if (rebuildBatch > 0) {
+            rebuildPending = true;
+            return;
+        }
+        rebuildCount++;
         int w = getWidth(), h = getHeight();
         // v1.0.0 (v41): out of DYOM_CAM, everything it held lets go (Circle, Square, the stick)
         boolean camNow = !frontend && !notInPlay && playContext() == HudLayoutManager.DYOM_CAM;
@@ -887,6 +1090,8 @@ public class TouchControlsView extends View implements Runnable {
                 addSlots(next, playContext(), w, h);
             }
         }
+        if (floating != null && w>0 && h>0 && !frontend && !notInPlay)
+            floating.reserveHud(next,hudAndroid,playContext(),stickHomeX,stickHomeY,stickShown()?stickRadius:0f);
         for (Control old : controls) {
             if (old.pointerId == -1 && !old.pressed)
                 continue;
@@ -908,6 +1113,7 @@ public class TouchControlsView extends View implements Runnable {
                 same.sentVk = old.sentVk;
                 same.holdBrief = old.holdBrief;
                 same.repeatToken = old.repeatToken;
+                same.sniperToggled = old.sniperToggled;
             } else {
                 release(old);
                 old.pointerId = -1;
@@ -976,10 +1182,28 @@ public class TouchControlsView extends View implements Runnable {
     }
 
     private void addSlots(List<Control> out, int context, int w, int h) {
-        List<HudLayoutManager.Slot> slots = HudLayoutManager.layout(context, w, h, scale, hudAndroid,
-                mobile, steeringButtons, prefs.getString(HudLayoutManager.key(mobile, context), ""));
+        boolean lowrider = context == HudLayoutManager.PS_MINIGAME && inVehicle && !poolActive();
+        List<HudLayoutManager.Slot> slots = lowrider
+                ? HudLayoutManager.lowrider(w,h,scale,hudAndroid,prefs.getString(HudLayoutManager.key(mobile,context),""))
+                : HudLayoutManager.layout(context, w, h, scale, hudAndroid,
+                mobile, steeringButtons, prefs.getString(HudLayoutManager.key(mobile, context),
+                        !mobile && HudLayoutManager.driving(context)
+                                ? prefs.getString(HudLayoutManager.key(false,HudLayoutManager.FOOT),"") : ""));
         // v1.0.0: clear of a notch (no change without one)
         HudLayoutManager.insetSlots(slots, w, safeInsets[0] * w, safeInsets[1] * w);
+        String overrides = context >= 0 && context < 4 ? prefs.getString(NativeControls.overrideKey(context), "") : "";
+        List<HudLayoutManager.Slot> placed = NativeControls.compose(nativeState, mobile, context, nearVehicle, slots,
+                HudLayoutManager.zones(hudAndroid, w, h), w, h, scale, safeInsets[0] * w, safeInsets[1] * w, overrides);
+        boolean pool = context == HudLayoutManager.PS_MINIGAME && poolActive();
+        if (pool) {
+            stickRadius = Math.min(w,h)*0.13f*scale;
+            stickHomeX = w*0.23f;
+            stickHomeY = h*0.68f;
+            if (stickPointer == -1) {
+                knobX = stickX = stickHomeX;
+                knobY = stickY = stickHomeY;
+            }
+        }
         for (HudLayoutManager.Slot slot : slots) {
             if (slot.id.equals(HudLayoutManager.STICK)) {
                 stickRadius = slot.r;
@@ -993,16 +1217,55 @@ public class TouchControlsView extends View implements Runnable {
                 }
                 continue;
             }
+            if (pool && (slot.id.equals(HudLayoutManager.DPAD_LEFT) || slot.id.equals(HudLayoutManager.DPAD_RIGHT)
+                    || slot.id.equals(HudLayoutManager.DPAD_UP) || slot.id.equals(HudLayoutManager.DPAD_DOWN)))
+                continue;
             if (!HudLayoutManager.shown(mobile, context, slot.id, nearVehicle, phoneActive, false))
                 continue;
-            Control c = bind(slot.id);
+            // v1.1.0 (55) FIX 5: GTA Mobile's bicycle jump presses L1 (HudLayoutManager.bikeJumpOnL1); its slot, place
+            // and look stay R1's
+            Control c = HudLayoutManager.bikeJumpOnL1(mobile, context, slot.id) ? bikeJump(slot.id) : bind(slot.id);
             if (c == null)
                 continue;
+            c.eightWay = lowrider && HudLayoutManager.dpadBits(slot.id) != 0;
             c.x = slot.x;
             c.y = slot.y;
             c.r = slot.r;
             out.add(c);
         }
+        if (!placed.isEmpty()) {
+            for (HudLayoutManager.Slot slot : placed) {
+                Control c = nativeControl(slot.id, NativeControls.actionOf(slot.id));
+                c.x = slot.x;
+                c.y = slot.y;
+                c.r = slot.r;
+                out.add(c);
+            }
+        }
+    }
+
+    /** v1.1.0 (56) P07: a contextual action's button: nothing pressed here, native resolves it (native_actions.h). */
+    static Control nativeControl(String id, int action) {
+        Control c = new Control(id, -1, -1, 0, 0);
+        c.nativeAct = action;
+        return c;
+    }
+
+    // v1.1.0 (56) P07: a press count per action, so a brief tap's delayed release never lets go of a later press
+    private final int[] nativeActTokens = new int[InputContract.ACT_COUNT];
+
+    /*
+     * v1.1.0 (55) FIX 5: the bicycle's jump: L1 (LeftShoulder1, which CBmx::ProcessBunnyHop reads), labelled as the
+     * R1 slot it sits in. The engine's own bunny hop stays: press crouches, holding charges m_fControlJump, release
+     * jumps (LaunchBunnyHopCB), with the wheels on the ground. A quick tap is held MIN_PRESS_MS so the game sees the
+     * press in one frame and the release in a later one. A different binding from every other context's control
+     * (sameBinding), so leaving the bicycle with it held lets L1 go (rebuildControls), as do ACTION_CANCEL, a pause and
+     * focus loss (releaseAll).
+     */
+    private static Control bikeJump(String id) {
+        Control c = labelled(padControl(id, PAD_LEFT_SHOULDER, 0), "R1");
+        c.briefTap = true;
+        return c;
     }
 
     private static Control padControl(String id, int button, int icon) {
@@ -1076,6 +1339,10 @@ public class TouchControlsView extends View implements Runnable {
             case HudLayoutManager.DYOM_CANCEL:
                 return labelled(padControl(id, PAD_Y, 0), HudLayoutManager.dyomLabel(id));
             // the D-pad
+            case HudLayoutManager.DPAD_UP_LEFT:
+            case HudLayoutManager.DPAD_UP_RIGHT:
+            case HudLayoutManager.DPAD_DOWN_LEFT:
+            case HudLayoutManager.DPAD_DOWN_RIGHT: return padControl(id,-1,TouchIcons.ARROW_UP);
             case HudLayoutManager.DPAD_UP: return padControl(id, PAD_DPAD_UP, TouchIcons.ARROW_UP);
             case HudLayoutManager.DPAD_DOWN: return padControl(id, PAD_DPAD_DOWN, TouchIcons.ARROW_DOWN);
             case HudLayoutManager.DPAD_LEFT: return padControl(id, PAD_DPAD_LEFT, TouchIcons.ARROW_LEFT);
@@ -1227,7 +1494,7 @@ public class TouchControlsView extends View implements Runnable {
     boolean stickShown() {
         return !frontend && !notInPlay && padEnabled && !gamepadHidden && !userHidden
                 && playContext() != HudLayoutManager.CUTSCENE
-                && playContext() != HudLayoutManager.PS_MINIGAME
+                && (playContext() != HudLayoutManager.PS_MINIGAME || poolActive())
                 && !HudLayoutManager.arrows(mobile, playContext(), steeringButtons);
     }
 
@@ -1237,7 +1504,7 @@ public class TouchControlsView extends View implements Runnable {
         long now = SystemClock.uptimeMillis();
         if (stickShown() || (fadingOut && !frontend && !notInPlay && !userHidden && padEnabled
                 && playContext() != HudLayoutManager.CUTSCENE
-                && playContext() != HudLayoutManager.PS_MINIGAME
+                && (playContext() != HudLayoutManager.PS_MINIGAME || poolActive())
                 && !HudLayoutManager.arrows(mobile, playContext(), steeringButtons)))
             drawStick(canvas);
         if (padEnabled && (!gamepadHidden || fadingOut) && (frontend ? inSettings : !notInPlay)) {
@@ -1258,6 +1525,9 @@ public class TouchControlsView extends View implements Runnable {
             floating.draw(canvas, fill, border, labelPaint);
             restoreLabelPaint();
         }
+        syncLuaSuspend();  // v1.1.0 (55) P10: the reasons change with the draws (menus, cutscenes, hidden pad)
+        if (luaButtonsShown())
+            drawLuaButtons(canvas);
         GtaMenu menu = openMenu();
         if (menu != null) {
             menu.draw(canvas, fill, labelPaint, now);
@@ -1293,16 +1563,18 @@ public class TouchControlsView extends View implements Runnable {
 
     /** A glass button: the disc (smaller and ringed while pressed, green-ringed while its panel is open), its icon. */
     private void drawControl(Canvas canvas, Control c) {
-        float r = c.r * TouchIcons.pressScale(c.pressed);
+        // v1.0.4 (v54): a latched sniper scope shows its aim button pressed
+        final boolean shownPressed = c.pressed || (sniperToggle.latched() && isAimButton(c));
+        float r = c.r * TouchIcons.pressScale(shownPressed);
         boolean active = c.action == ACT_KEYBOARD && toolbar != null && toolbar.keyboardOpen();
-        int ring = c.pressed ? 0xFFFFFFFF : active ? 0xFF7FD68C : 0;
+        int ring = shownPressed ? 0xFFFFFFFF : active ? 0xFF7FD68C : 0;
         boolean spriteDrawn = false;
         if (mobile && !frontend && playContext() != HudLayoutManager.DPAD
                 && playContext() != HudLayoutManager.PS_MINIGAME) {
             long now = SystemClock.uptimeMillis();
             float step = Math.max(1, Math.min(32, now - c.animationTime)) / 95f;
             c.animationTime = now;
-            c.pressure = c.pressed ? Math.min(1f, c.pressure+step) : Math.max(0f, c.pressure-step);
+            c.pressure = shownPressed ? Math.min(1f, c.pressure+step) : Math.max(0f, c.pressure-step);
             if (c.pressure > 0 && c.pressure < 1) postInvalidateOnAnimation();
             r = c.r * (1f - .1f * c.pressure);
             // Phase 7G: the GTA Mobile icons at TouchIconAtlas.spriteAlpha (at least 0.80), crisp at any opacity.
@@ -1321,13 +1593,15 @@ public class TouchControlsView extends View implements Runnable {
                 postInvalidateOnAnimation();
             }
             spriteDrawn = atlas.draw(canvas, HudLayoutManager.sprite(playContext(), c.id, hasFirearm),
-                    c.x, c.y, r, TouchIconAtlas.spriteAlpha(opacity), c.pressed ? 0xffffc65b : phoneRing);
+                    c.x, c.y, r, TouchIconAtlas.spriteAlpha(opacity), shownPressed ? 0xffffc65b : phoneRing);
         }
         if (!spriteDrawn) {
             TouchIcons.glass(canvas, fill, c.x, c.y, r, density, opacity, ring);
             int icon = iconFor(c);
             if (icon != 0) {
+                if (c.eightWay) { canvas.save(); canvas.rotate(HudLayoutManager.diagonalDegrees(c.id),c.x,c.y); }
                 TouchIcons.drawOutlined(canvas, symbolPaint, icon, c.x, c.y, r * 0.5f, density, opacity, 0xFFF5F7F8);
+                if (c.eightWay) canvas.restore();
             } else if (c.label != null) {
                 drawLabel(canvas, c.label, c.x, c.y, r);
             }
@@ -1380,12 +1654,61 @@ public class TouchControlsView extends View implements Runnable {
 
     /** The 0x8001 message: GameActivity hands its bits over as the game sent them (osw_linux.cpp). */
     public void setGameStateBits(int state) {
-        setGameState((state & 1) != 0, (state & 2) != 0, (state & 4) != 0, (state & 8) != 0, (state & 16) != 0,
-                (state & 32) != 0, (state & 64) != 0, (state & 128) != 0, (state & 256) != 0, (state & 512) != 0,
-                (state & 1024) != 0);
-        setContextBits((state & 2048) != 0, (state & 4096) != 0);
-        setDyomBits((state & 8192) != 0, (state & 16384) != 0);
-        setPsMinigame((state & PS_MINIGAME_BIT) != 0);
+        // v1.1.0 (56) P06: one rebuild for the whole change (up to v55 each setter below rebuilt on its own)
+        rebuildBatch++;
+        try {
+            setGameState((state & 1) != 0, (state & 2) != 0, (state & 4) != 0, (state & 8) != 0, (state & 16) != 0,
+                    (state & 32) != 0, (state & 64) != 0, (state & 128) != 0, (state & 256) != 0,
+                    (state & 512) != 0, (state & 1024) != 0);
+            setContextBits((state & 2048) != 0, (state & 4096) != 0);
+            setDyomBits((state & 8192) != 0, (state & 16384) != 0);
+            setPsMinigame((state & PS_MINIGAME_BIT) != 0);
+        } finally {
+            endRebuildBatch();
+        }
+        // v1.0.4 (v54): after the sets above, so a hard reset's UP follows any release they made
+        sniperState(state);
+    }
+
+    // ---- v1.1.0 (56) P06: the frame's native state ----------------------------------------------------------
+
+    /** The last applied snapshot: the legacy word and the capabilities of one frame (v56 correction 4). */
+    private InputContract.Snapshot nativeState = InputContract.Snapshot.legacyOnly(0);
+    /** Inside a state change: rebuildControls() waits for its end, once. */
+    private int rebuildBatch;
+    private boolean rebuildPending;
+    /** Rebuilds made (tests and the perf log: one per state change). */
+    private int rebuildCount;
+
+    /** GameActivity: a snapshot it read (0x8001 / 0x8006): legacy bits and capabilities applied together. */
+    public void setNativeState(InputContract.Snapshot s) {
+        if (s == null)
+            return;
+        InputContract.Snapshot before = nativeState;
+        if (((before.caps ^ s.caps) & InputContract.CAP_POOL) != 0) { releaseLook(); releaseStick(); }
+        nativeState = s;
+        boolean contextual = before.caps != s.caps || before.category != s.category || before.model != s.model;
+        // the legacy bits first (their one rebuild comes before the sniper toggle's reset, as in v54); the
+        // capabilities rebuild only when the legacy bits did not already
+        int count = rebuildCount;
+        setGameStateBits(s.legacy);
+        if (contextual && rebuildCount == count)
+            rebuildControls();
+    }
+
+    InputContract.Snapshot nativeState() {
+        return nativeState;
+    }
+
+    int rebuildCount() {
+        return rebuildCount;
+    }
+
+    private void endRebuildBatch() {
+        if (--rebuildBatch == 0 && rebuildPending) {
+            rebuildPending = false;
+            rebuildControls();
+        }
     }
 
     /** v1.0.1: osw_linux.cpp's PORT_STATE_PS_MINIGAME. */
@@ -1626,6 +1949,9 @@ public class TouchControlsView extends View implements Runnable {
             invalidate();
             return;
         }
+        // v1.1.0 (55) P10: then the Lua scripts' buttons (native says whether it took the press)
+        if (luaButtonsShown() && luaButtons.pointerDown(id, x, y))
+            return;
         // the toolbar's KEY panel is drawn on top, so it is asked first; a finger on it does nothing else
         if (!(mobile && cutsceneShown()) && !controlsHidden() && toolbar != null && toolbar.pointerDown(id, x, y))
             return;
@@ -1633,8 +1959,10 @@ public class TouchControlsView extends View implements Runnable {
         // a button under the finger (only the eye while the controls are hidden)
         Control hit = hitControl(x, y);
         if (hit != null) {
+            pressPointer = id;
             if (hit.pointerId == -1 && press(hit))
                 hit.pointerId = id;
+            pressPointer = -1;
             return;
         }
         if (controlsHidden())
@@ -1721,6 +2049,8 @@ public class TouchControlsView extends View implements Runnable {
                 changed |= menu.pointerMove(id, x, y);
             } else if (floating != null && floating.owns(id)) {
                 changed |= floating.pointerMove(id, x, y);
+            } else if (luaButtons.owns(id)) {
+                luaButtons.pointerMove(id, x, y);
             } else if (toolbar != null && toolbar.owns(id)) {
                 // v1.0.0: the keyboard panel's header drag; a finger on a key stays where it is
                 changed |= toolbar.pointerMove(id, x, y);
@@ -1759,6 +2089,10 @@ public class TouchControlsView extends View implements Runnable {
         if (floating != null && floating.owns(id)) {
             floating.pointerUp(id, event.getX(index), event.getY(index));
             invalidate();
+            return;
+        }
+        if (luaButtons.owns(id)) {
+            luaButtons.pointerUp(id);
             return;
         }
         if (toolbar != null && toolbar.owns(id)) {
@@ -1842,6 +2176,10 @@ public class TouchControlsView extends View implements Runnable {
                 }
             }
         }
+        for (int id : luaButtons.ownedPointers()) {
+            if (event.findPointerIndex(id) == -1)
+                luaButtons.pointerLost(id);
+        }
         if (stickPointer != -1 && event.findPointerIndex(stickPointer) == -1) {
             releaseStick(true);
             changed = true;
@@ -1904,8 +2242,20 @@ public class TouchControlsView extends View implements Runnable {
         setAxis(AXIS_RIGHT_Y, 0);
     }
 
+    private final HudLayoutManager.DpadOwners padOwners = new HudLayoutManager.DpadOwners();
+    private void rhythmPad(Control c, boolean down) {
+        int changed = padOwners.update(HudLayoutManager.dpadBits(c.id), down);
+        for (int i=0; i<4; i++) {
+            if ((changed & (1<<i)) == 0) continue;
+            boolean pressed = (padOwners.active & (1<<i)) != 0;
+            nativePadButton(PAD_DPAD_UP+i, pressed);
+            nativeScriptPad(scriptButtonOf(PAD_DPAD_UP+i), pressed);
+        }
+    }
+
     private boolean press(Control c) {
         c.pressed = true;
+        if (c.eightWay) { rhythmPad(c,true); return true; }
         c.downTime = SystemClock.uptimeMillis();
         c.sentKey = 0;
         c.sentPad = -1;
@@ -1914,8 +2264,19 @@ public class TouchControlsView extends View implements Runnable {
         c.sentVk = 0;
         c.holdBrief = false;
         c.repeatToken++;
+        if (c.nativeAct >= 0 && c.nativeAct < InputContract.ACT_COUNT) {
+            nativeActTokens[c.nativeAct]++;
+            nativeAction(c.nativeAct, true);
+            return true;
+        }
         switch (c.action) {
             case ACT_CHEATS:
+                // v1.1.0 (56) P10: the Cacmods tab when the adapter runs this session (asked once the game is up)
+                try {
+                    if (GameActivity.nativeAdapterActive())
+                        GtaMenu.addAdapterTab(cheatMenu);
+                } catch (UnsatisfiedLinkError ignored) {
+                }
                 openGtaMenu(cheatMenu);
                 return true;
             case ACT_CLEO:
@@ -1946,6 +2307,14 @@ public class TouchControlsView extends View implements Runnable {
             default:
                 break;
         }
+        c.sniperToggled = false;
+        // v1.0.4 (v54): Toggle Scope Sniper: with the rifle in hand on foot the aim button latches the scope (off,
+        // or anything else: v53's held aim below)
+        if (!frontend && isAimButton(c) && sniperToggle.onPress(pressPointer, c.downTime)) {
+            c.sniperToggled = true;
+            invalidate();
+            return true;
+        }
         if (HudLayoutManager.LEFT.equals(c.id) || HudLayoutManager.RIGHT.equals(c.id)) {
             setAxis(AXIS_LEFT_X, HudLayoutManager.LEFT.equals(c.id) ? -32767 : 32767);
             return true;
@@ -1973,6 +2342,8 @@ public class TouchControlsView extends View implements Runnable {
             // v1.0.3: Triangle (VEHICLE_ENTER_EXIT) is 00E1(0, 15) for the vending machine and Atur Waktu: a quick
             // tap is held MIN_PRESS_MS so the script's loop sees it
             if (c.padButton == PAD_Y)
+                c.holdBrief = true;
+            if (c.briefTap)
                 c.holdBrief = true;
         }
         if (c.sentPad != -1 && HudLayoutManager.DYOM_CANCEL.equals(c.id)) {
@@ -2033,25 +2404,30 @@ public class TouchControlsView extends View implements Runnable {
                 && !cutscene && openMenu() == null;
     }
 
-    /** v1.0.3: a new floating shortcut (GameActivity's dialog); false when there are 16 already. */
+    /** v1.0.3: a new floating shortcut (GameActivity's dialog). v1.1.0 (55): never refused (no cap). */
     boolean addFloatingShortcut(FloatingShortcut shortcut) {
         if (floating == null)
             return false;
-        boolean added = floating.add(shortcut);
+        floating.add(shortcut);
         invalidate();
-        return added;
-    }
-
-    boolean floatingFull() {
-        return floating != null && floating.full();
+        return true;
     }
 
     /** v1.0.3: the floating shortcuts as they are saved now (after the backup was restored into the prefs). */
     void reloadFloating() {
         if (floating != null) {
-            floating.load(FloatingShortcut.decodeList(prefs.getString(HudBackupStore.KEY_FLOATING, "")));
+            loadFloating();
             invalidate();
         }
+    }
+
+    /** v1.1.0 (55): every saved shortcut; a broken line is skipped and said, the others are kept. */
+    private void loadFloating() {
+        String saved = prefs.getString(HudBackupStore.KEY_FLOATING, "");
+        floating.load(FloatingShortcut.decodeList(saved));
+        int broken = FloatingShortcut.brokenLines(saved);
+        if (broken > 0)
+            showToast(broken + " shortcut melayang rusak dilewati; yang lain tetap dipakai");
     }
 
     /** v1.0.3: a physical gamepad's D-pad key (GameActivity.dispatchKeyEvent): the arrow for CLEO, or 0. */
@@ -2075,10 +2451,32 @@ public class TouchControlsView extends View implements Runnable {
         if (!c.pressed)
             return;
         c.pressed = false;
+        if (c.eightWay) { rhythmPad(c,false); return; }
         c.repeatToken++;
+        if (c.sniperToggled) {
+            // v1.0.4 (v54): the toggle's press: the finger is free again, the latch stays; nothing was sent to undo
+            c.sniperToggled = false;
+            sniperToggle.onRelease(c.pointerId);
+            return;
+        }
         if (HudLayoutManager.LEFT.equals(c.id) || HudLayoutManager.RIGHT.equals(c.id)) {
             Control other = controlById(HudLayoutManager.LEFT.equals(c.id) ? HudLayoutManager.RIGHT : HudLayoutManager.LEFT);
             setAxis(AXIS_LEFT_X, other != null && other.pressed ? (HudLayoutManager.LEFT.equals(other.id) ? -32767 : 32767) : 0);
+            return;
+        }
+        if (c.nativeAct >= 0 && c.nativeAct < InputContract.ACT_COUNT) {
+            // a brief tap stays held MIN_PRESS_MS so a game frame sees it (CPad::Update reads the held set once a
+            // frame); a later press of the same action keeps it held
+            final int act = c.nativeAct, token = nativeActTokens[act];
+            Runnable up = () -> {
+                if (nativeActTokens[act] == token)
+                    nativeAction(act, false);
+            };
+            long left = MIN_PRESS_MS - (SystemClock.uptimeMillis() - c.downTime);
+            if (left > 0)
+                postDelayed(up, left);
+            else
+                up.run();
             return;
         }
         if (c.action == ACT_DYOM_HEIGHT) {
@@ -2166,6 +2564,11 @@ public class TouchControlsView extends View implements Runnable {
         float dy = y - lookLastY;
         lookLastX = x;
         lookLastY = y;
+        if (poolActive()) {
+            float reach = Math.max(1f, Math.min(getWidth(), getHeight()) * 0.13f);
+            setAxis(AXIS_RIGHT_X, Math.round(32767f * Math.max(-1f, Math.min(1f, (x - cueOriginX) / reach))));
+            setAxis(AXIS_RIGHT_Y, Math.round(32767f * Math.max(-1f, Math.min(1f, (y - cueOriginY) / reach))));
+        }
         if (invertLookX)
             dx = -dx;
         if (invertLookY)
@@ -2175,6 +2578,8 @@ public class TouchControlsView extends View implements Runnable {
     }
 
     private void beginLook(float x, float y) {
+        cueOriginX = x;
+        cueOriginY = y;
         lookLastX = x;
         lookLastY = y;
         lookAccX = lookAccY = 0f;
@@ -2222,8 +2627,14 @@ public class TouchControlsView extends View implements Runnable {
         int iy = (int) dy;
         mouseRemX = dx - ix;
         mouseRemY = dy - iy;
-        if (ix != 0 || iy != 0)
-            SDLActivity.onNativeMouse(0, 2 /* ACTION_MOVE */, ix, iy, true);
+        if (ix != 0 || iy != 0) {
+            // Keep the second finger independent of SDL joystick motion. Submit once,
+            // without toggling the cursor or treating a swipe as a physical mouse.
+            if ((nativeState.caps & InputContract.CAP_SWIMMING) != 0 && !dyomCamOn && !poolActive())
+                GameActivity.nativeSwimLook(ix, iy);
+            else
+                SDLActivity.onNativeMouse(0, 2 /* ACTION_MOVE */, ix, iy, true);
+        }
     }
 
     private void setAxis(int axis, int value) {
@@ -2285,13 +2696,25 @@ public class TouchControlsView extends View implements Runnable {
 
     /** Releases everything: called when the game pauses, loses focus, or opens a menu. */
     public void releaseAll() {
+        // v1.0.4 (v54): a pause, a lost focus, the menus, hidden controls: the latched scope goes too, at once
+        removeCallbacks(sniperTick);
+        sniperToggle.hardReset("release all");
         endSkipTap();
         if (toolbar != null)
             toolbar.releaseAll();
         if (floating != null)
             floating.releaseAll();
+        if (toolbar != null) {
+            GameActivity.nativeSetVirtualKeyOwner(InputContract.OWNER_KEYBOARD, -1, false);
+            GameActivity.nativeSetVirtualKeyOwner(InputContract.OWNER_SHORTCUT, -1, false);
+        }
+        luaButtons.releaseAll();  // v1.1.0 (55) P10: one release each to native (ACTION_CANCEL comes here too)
         // a pause, a lost focus or the game's menu: an open CHEAT or CLEO menu goes with its keys
         closeMenus();
+        // v1.1.0 (56) P06: every source's pad buttons and every contextual action; releaseTouches then lets a still
+        // held keyboard key or latched scope assert itself again, as v55's single mask did
+        nativeScriptPadOwner(InputContract.OWNER_ALL, -1, false);
+        nativeAction(-1, false);
         releaseTouches();
     }
 
@@ -2394,7 +2817,11 @@ public class TouchControlsView extends View implements Runnable {
             if (id == tapPointer) {
                 tapPointer = -1;
                 if (time - tapDownTime < 350 && Math.hypot(x - tapDownX, y - tapDownY) <= tapSlop()) {
-                    if (normalized(y, 1) >= MAP_ROW_TOP)
+                    // On PC the small right hand legend hint reads "L". Make that row tappable.
+                    float nx = normalized(x, 0), ny = normalized(y, 1);
+                    if (nx >= 0.77f && ny >= 407f / 448f && ny <= 425f / 448f)
+                        nativeMapTap(nx, ny);
+                    else if (ny >= MAP_ROW_TOP)
                         menuPoint(MENU_CLICK, x, y);  // the map screen's own entries
                     else
                         nativeMapTap(normalized(x, 0), normalized(y, 1));
@@ -2444,6 +2871,8 @@ public class TouchControlsView extends View implements Runnable {
         setAxis(AXIS_TRIGGER_LEFT, TRIGGER_RELEASED);
         setAxis(AXIS_TRIGGER_RIGHT, TRIGGER_RELEASED);
         nativeScriptPad(-1, false);
+        // v1.0.4 (v54): a new gesture keeps a latched scope: the scripts' R1 again (the pad's R1 was never let go)
+        sniperToggle.reassert();
         if (toolbarHost != null)
             toolbarHost.reassertEnginePads();
         invalidate();

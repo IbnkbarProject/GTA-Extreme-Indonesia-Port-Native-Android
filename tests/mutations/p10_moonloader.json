@@ -1,0 +1,281 @@
+[
+ {
+  "id": "M10-error-keeps-script",
+  "covers": "REG-170",
+  "kind": "lua",
+  "suite": "03_error",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "                EndScript(j.owner, \"failed\", why);\n",
+  "replace": ""
+ },
+ {
+  "id": "M10-finished-not-ended",
+  "covers": "REG-170",
+  "kind": "lua",
+  "suite": "04_finished",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "        if (!owner->dead && !HasJobs(owner)) EndScript(owner, \"finished\", \"\");\n",
+  "replace": ""
+ },
+ {
+  "id": "M10-release-keeps-buttons",
+  "covers": "REG-176",
+  "kind": "lua",
+  "suite": "21_touch_owner",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "    gTouch.RemoveOwner(s->id);\n}",
+  "replace": "}"
+ },
+ {
+  "id": "M10-release-keeps-textures",
+  "covers": "REG-174",
+  "kind": "lua",
+  "suite": "16_texture_cleanup",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "    int n = gRender.ReleaseOwner(s->id, natives, moon_render::MAX_TEXTURES);",
+  "replace": "    int n = 0; (void)natives;"
+ },
+ {
+  "id": "M10-require-no-cycle-check",
+  "covers": "REG-171",
+  "kind": "lua",
+  "suite": "06_require_cycle",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "\" if loading[k] then error('cyclic require: '..k,2) end\\n\"",
+  "replace": "\"\""
+ },
+ {
+  "id": "M10-require-no-cache",
+  "covers": "REG-171",
+  "kind": "lua",
+  "suite": "05_require_lib",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "\" if loaded[k]~=nil then return loaded[k] end\\n\"",
+  "replace": "\"\""
+ },
+ {
+  "id": "M10-inicfg-no-backup",
+  "covers": "REG-172",
+  "kind": "lua",
+  "suite": "09_inicfg",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "        if (rename(path.c_str(), bak.c_str()) != 0) { remove(tmp.c_str()); return false; }",
+  "replace": "        remove(bak.c_str());"
+ },
+ {
+  "id": "M10-inicfg-damaged-trusted",
+  "covers": "REG-172",
+  "kind": "lua",
+  "suite": "09_inicfg",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "    if (ReadSmall(ini, text, 65536) && UsableIni(text)) { lua_pushlstring",
+  "replace": "    if (ReadSmall(ini, text, 65536)) { lua_pushlstring"
+ },
+ {
+  "id": "M10-budget-unbounded",
+  "covers": "REG-179",
+  "kind": "lua",
+  "suite": "25_budget",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "    if (PortThreadNanoseconds() - resumeCpu >= allowed) luaL_error(L, \"frame budget exceeded\");",
+  "replace": ""
+ },
+ {
+  "id": "M10-texture-any-folder",
+  "covers": "REG-174",
+  "kind": "lua",
+  "suite": "14_texture",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "    if (slash != std::string::npos && p.compare(0, slash + 1, \"resource/\") != 0) return std::string();",
+  "replace": ""
+ },
+ {
+  "id": "M10-texture-any-extension",
+  "covers": "REG-174",
+  "kind": "lua",
+  "suite": "14_texture",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "    if (p.size() < 5 || strcasecmp(p.c_str() + p.size() - 4, \".png\") != 0) return std::string();\n",
+  "replace": ""
+ },
+ {
+  "id": "M10-imgui-always-on",
+  "covers": "REG-178",
+  "kind": "lua",
+  "suite": "23_imgui_off",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "\"  if not imguiOn then error(",
+  "replace": "\"  if false then error("
+ },
+ {
+  "id": "M10-touch-stale-errors",
+  "covers": "REG-176",
+  "kind": "lua",
+  "suite": "20_touch_cancel",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "    bool query = IS(isButtonHeld)",
+  "replace": "    bool query = false && IS(isButtonHeld)"
+ },
+ {
+  "id": "M10-ui-watchdog-off",
+  "covers": "REG-177",
+  "kind": "lua",
+  "suite": "26_ui_idle",
+  "file": "port/linux/platform/moon_ui.lua",
+  "find": "if w.area and w.shown and t - w.last > 200 then",
+  "replace": "if false then"
+ },
+ {
+  "id": "M10-dyom-no-suspend",
+  "covers": "REG-176",
+  "kind": "lua",
+  "suite": "19_touch_suspend",
+  "file": "port/linux/platform/moonloader.cpp",
+  "find": "        gTouch.Suspend(gTouchMask | (dyomTyping ? SUSPEND_DYOM : 0));",
+  "replace": "        gTouch.Suspend(gTouchMask);"
+ },
+ {
+  "id": "M10-render-no-commit-clear",
+  "covers": "REG-185",
+  "kind": "cpp",
+  "suite": "moon_render",
+  "file": "port/linux/platform/moon_render.h",
+  "find": "        building_ ^= 1;\n        count_[building_] = 0;",
+  "replace": "        building_ ^= 1;"
+ },
+ {
+  "id": "M10-render-owner-cap",
+  "covers": "REG-185",
+  "kind": "cpp",
+  "suite": "moon_render",
+  "file": "port/linux/platform/moon_render.h",
+  "find": " || perOwner_[owner] >= MAX_COMMANDS_PER_OWNER",
+  "replace": ""
+ },
+ {
+  "id": "M10-render-font-any-owner",
+  "covers": "REG-186",
+  "kind": "cpp",
+  "suite": "moon_render",
+  "file": "port/linux/platform/moon_render.h",
+  "find": "        if (i < 0 || i >= MAX_FONTS || !fonts_[i].used || fonts_[i].owner != owner\n",
+  "replace": "        if (i < 0 || i >= MAX_FONTS || !fonts_[i].used\n"
+ },
+ {
+  "id": "M10-render-texture-budget",
+  "covers": "REG-186",
+  "kind": "cpp",
+  "suite": "moon_render",
+  "file": "port/linux/platform/moon_render.h",
+  "find": "        if (bytes > TEXTURE_BYTES_PER_OWNER - ownerBytes_[owner] || ownerBytes_[owner] > TEXTURE_BYTES_PER_OWNER\n            || ",
+  "replace": "        if ("
+ },
+ {
+  "id": "M10-render-release-keeps-fonts",
+  "covers": "REG-186",
+  "kind": "cpp",
+  "suite": "moon_render",
+  "file": "port/linux/platform/moon_render.h",
+  "find": "            if (fonts_[i].used && fonts_[i].owner == owner)\n                fonts_[i].used = false;",
+  "replace": "            (void)i;"
+ },
+ {
+  "id": "M10-touch-hide-keeps-held",
+  "covers": "REG-188",
+  "kind": "cpp",
+  "suite": "moon_touch",
+  "file": "port/linux/platform/moon_touch.h",
+  "find": "        if (!visible)\n            Lift(*b);\n",
+  "replace": ""
+ },
+ {
+  "id": "M10-touch-suspend-no-release",
+  "covers": "REG-188",
+  "kind": "cpp",
+  "suite": "moon_touch",
+  "file": "port/linux/platform/moon_touch.h",
+  "find": "        if (mask && !suspended_)\n            ReleaseAll();\n",
+  "replace": ""
+ },
+ {
+  "id": "M10-touch-double-press",
+  "covers": "REG-187",
+  "kind": "cpp",
+  "suite": "moon_touch",
+  "file": "port/linux/platform/moon_touch.h",
+  "find": "        if (!b || !b->visible || suspended_ || b->held)",
+  "replace": "        if (!b || !b->visible || suspended_)"
+ },
+ {
+  "id": "M10-touch-stale-generation",
+  "covers": "REG-188",
+  "kind": "cpp",
+  "suite": "moon_touch",
+  "file": "port/linux/platform/moon_touch.h",
+  "find": " || buttons_[i].generation != (((unsigned)handle >> 8) & 0xFFFFFF)",
+  "replace": ""
+ },
+ {
+  "id": "M10-java-release-twice",
+  "covers": "REG-184",
+  "kind": "java",
+  "suite": "LuaTouchButtons",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/LuaTouchButtons.java",
+  "find": "        Integer handle = owned.remove(id);\n        lastSent.remove(id);\n        if (handle != null)\n            sink.event(handle, 2, 0f, 0f);",
+  "replace": "        Integer handle = owned.get(id);\n        lastSent.remove(id);\n        if (handle != null)\n            sink.event(handle, 2, 0f, 0f);"
+ },
+ {
+  "id": "M10-java-claim-refused",
+  "covers": "REG-184",
+  "kind": "java",
+  "suite": "LuaTouchButtons",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/LuaTouchButtons.java",
+  "find": "        if (sink.event(b.handle, 0, at[0], at[1]) == 0)\n            return false;",
+  "replace": "        sink.event(b.handle, 0, at[0], at[1]);"
+ },
+ {
+  "id": "M10-java-cancel-forgets-lua",
+  "covers": "REG-184",
+  "kind": "java",
+  "suite": "LuaTouchButtons",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchControlsView.java",
+  "find": "        luaButtons.releaseAll();  // v1.1.0 (55) P10",
+  "replace": "        // v1.1.0 (55) P10"
+ },
+ {
+  "id": "M10-java-scanner-comments",
+  "covers": "REG-181",
+  "kind": "java",
+  "suite": "LuaScanner",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/LuaScanner.java",
+  "find": "            } else if (c == '-' && i + 1 < n && src.charAt(i + 1) == '-') {",
+  "replace": "            } else if (false) {"
+ },
+ {
+  "id": "M10-java-scanner-claims-runtime",
+  "covers": "REG-182",
+  "kind": "java",
+  "suite": "LuaScanner",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/LuaScanner.java",
+  "find": "        POTENTIALLY_COMPATIBLE(\"Potentially Compatible\"),",
+  "replace": "        POTENTIALLY_COMPATIBLE(\"Runtime Verified\"),"
+ },
+ {
+  "id": "M10-java-scanner-unsupported-ok",
+  "covers": "REG-182",
+  "kind": "java",
+  "suite": "LuaScanner",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/LuaScanner.java",
+  "find": "        if (!r.unsupported.isEmpty())\n            r.verdict = Verdict.UNSUPPORTED_DETECTED;\n        else if",
+  "replace": "        if"
+ },
+ {
+  "id": "M10-java-imgui-default-on",
+  "covers": "REG-182",
+  "kind": "java",
+  "suite": "LuaScanner",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "prefs.getBoolean(LauncherSettings.KEY_LUA_IMGUI, false) ? 1 : 0",
+  "replace": "prefs.getBoolean(LauncherSettings.KEY_LUA_IMGUI, true) ? 1 : 0"
+ }
+]

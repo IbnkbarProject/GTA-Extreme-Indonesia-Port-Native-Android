@@ -1,0 +1,326 @@
+[
+ {
+  "id": "M56-P08R-radarrect-always-on",
+  "covers": "REG-259",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/gtaind_mods.cpp",
+  "find": "    return radarShape.shape == radar_shape::SHAPE_SQUARE;",
+  "replace": "    return true;"
+ },
+ {
+  "id": "M56-P08R-rounded-mask-removed",
+  "covers": "REG-259",
+  "kind": "cppsrc",
+  "suite": "radar_shape",
+  "file": "src/Game/FrontEnd/Radar.cpp",
+  "find": "int32 roundedCorners = PortRadarRectEnabled() ? 0 : 4;",
+  "replace": "int32 roundedCorners = PortRadarRectEnabled() ? 0 : 0;"
+ },
+ {
+  "id": "M56-P08R-disc-in-square",
+  "covers": "REG-255",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/radar_shape.h",
+  "find": "    bool matches = (r.shape == SHAPE_ROUND && disc == DISC_ROUND) || (r.shape == SHAPE_SQUARE && disc == DISC_SQUARE);",
+  "replace": "    bool matches = disc == DISC_ROUND || disc == DISC_SQUARE;"
+ },
+ {
+  "id": "M56-P08R-hud-disc-always",
+  "covers": "REG-259",
+  "kind": "cppsrc",
+  "suite": "radar_shape",
+  "file": "src/Game/FrontEnd/hud.cpp",
+  "find": "        if (PortRadarBorderKind() == 0)\n        {\n#endif",
+  "replace": "        if (true)\n        {\n#endif"
+ },
+ {
+  "id": "M56-P08R-hud-no-native-border",
+  "covers": "REG-259",
+  "kind": "cppsrc",
+  "suite": "radar_shape",
+  "file": "src/Game/FrontEnd/hud.cpp",
+  "find": "        else\n            PortRadarDrawNativeBorder();\n#endif",
+  "replace": "        else\n            ;\n#endif"
+ },
+ {
+  "id": "M56-P08R-mask-radius-ne-ring",
+  "covers": "REG-257",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/radar_shape.h",
+  "find": "    *x = (float)cos(angle);\n    *y = (float)sin(angle);",
+  "replace": "    *x = 1.05f * (float)cos(angle);\n    *y = 1.05f * (float)sin(angle);"
+ },
+ {
+  "id": "M56-P08R-oval-native",
+  "covers": "REG-258",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/gtaind_formats.h",
+  "find": "    return config.radarWidthScale > 0.0f ? config.radarWidthScale : WS_RADAR_CIRCULAR_SCALE;",
+  "replace": "    return config.radarWidthScale > 0.0f ? config.radarWidthScale : WS_RADAR_WIDTH_SCALE;"
+ },
+ {
+  "id": "M56-P08R-oval-native-unwired",
+  "covers": "REG-259",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/gtaind_mods.cpp",
+  "find": "return gtaind::PortRadarWidthUnits(Config(), screenHeight, height);",
+  "replace": "return gtaind::WsRadarWidthUnits(Config(), screenHeight, height);"
+ },
+ {
+  "id": "M56-P08R-oval-editor",
+  "covers": "REG-263",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudLayoutManager.java",
+  "find": "    static final float RADAR_WIDTH_PER_HEIGHT = 1f;",
+  "replace": "    static final float RADAR_WIDTH_PER_HEIGHT = 0.80354591724f / 0.831f;"
+ },
+ {
+  "id": "M56-P08R-square-clamp-in-round",
+  "covers": "REG-259",
+  "kind": "cppsrc",
+  "suite": "radar_shape",
+  "file": "src/Game/FrontEnd/Radar.cpp",
+  "find": "        if (PortRadarRectEnabled())\n            return gtaind::LimitRadarSquare(",
+  "replace": "        if (true)\n            return gtaind::LimitRadarSquare("
+ },
+ {
+  "id": "M56-P08R-full-map-clamped",
+  "covers": "REG-259",
+  "kind": "cppsrc",
+  "suite": "radar_shape",
+  "file": "src/Game/FrontEnd/Radar.cpp",
+  "find": "    if (FrontEndMenuManager.DisplayingMap)\n        return radarPt.Magnitude();",
+  "replace": "    if (false)\n        return radarPt.Magnitude();"
+ },
+ {
+  "id": "M56-P08R-tap-round-corners",
+  "covers": "REG-257",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/radar_shape.h",
+  "find": "    return x * x + y * y <= 1.0f;\n}",
+  "replace": "    return x >= -1.0f && x <= 1.0f && y >= -1.0f && y <= 1.0f;\n}"
+ },
+ {
+  "id": "M56-P08R-tap-shape-ignored",
+  "covers": "REG-259",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/osw_linux.cpp",
+  "find": "if (!PortRadarOnRadar(radarPt.x, radarPt.y))",
+  "replace": "if (radarPt.MagnitudeSqr() > 1.0f)"
+ },
+ {
+  "id": "M56-P08R-ring-too-thick",
+  "covers": "REG-257",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/radar_shape.h",
+  "find": "    float t = 1.5f * screenHeight / 720.0f;",
+  "replace": "    float t = 4.0f * screenHeight / 720.0f;"
+ },
+ {
+  "id": "M56-P08R-border-state-leak",
+  "covers": "REG-259",
+  "kind": "cppsrc",
+  "suite": "radar_shape",
+  "file": "src/Game/FrontEnd/Radar.cpp",
+  "find": "RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, zWrite);",
+  "replace": ""
+ },
+ {
+  "id": "M56-P08R-auto-asi-over-disc",
+  "covers": "REG-255",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/radar_shape.h",
+  "find": "    else if (disc == DISC_ROUND)\n    {\n        r.shape = SHAPE_ROUND;",
+  "replace": "    else if (disc == DISC_ROUND && !radarRectAsi)\n    {\n        r.shape = SHAPE_ROUND;"
+ },
+ {
+  "id": "M56-P08R-unknown-not-round",
+  "covers": "REG-255",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/radar_shape.h",
+  "find": "    else\n    {\n        r.shape = SHAPE_ROUND;\n        r.reason = REASON_FALLBACK;",
+  "replace": "    else\n    {\n        r.shape = SHAPE_SQUARE;\n        r.reason = REASON_FALLBACK;"
+ },
+ {
+  "id": "M56-P08R-broken-config-legacy",
+  "covers": "REG-254",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/radar_shape.h",
+  "find": "        return CONFIG_AUTO;  // \"auto\", or anything broken",
+  "replace": "        return legacyRect && !strcmp(legacyRect, \"1\") ? CONFIG_SQUARE : CONFIG_AUTO;"
+ },
+ {
+  "id": "M56-P08R-legacy-zero-ignored",
+  "covers": "REG-254",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/radar_shape.h",
+  "find": "        if (!strcmp(legacyRect, \"0\"))\n            return CONFIG_ROUND;",
+  "replace": ""
+ },
+ {
+  "id": "M56-P08R-classify-ring-threshold",
+  "covers": "REG-256",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/radar_shape.h",
+  "find": "    if (gap * 100 >= n * 15)",
+  "replace": "    if (gap * 100 >= n * 60)"
+ },
+ {
+  "id": "M56-P08R-classify-square-tolerance",
+  "covers": "REG-256",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/radar_shape.h",
+  "find": "    if (gap * 100 <= n * 6 && gap * 100 >= -n * 6)",
+  "replace": "    if (gap * 100 <= n * 1 && gap * 100 >= -n * 1)"
+ },
+ {
+  "id": "M56-P08R-modloader-hud-ignored",
+  "covers": "REG-259",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/gtaind_mods.cpp",
+  "find": "    const char *mod = PortModLoaderFile(\"models\\\\hud.txd\");",
+  "replace": "    const char *mod = NULL;"
+ },
+ {
+  "id": "M56-P08R-resolve-per-frame",
+  "covers": "REG-259",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/gtaind_mods.cpp",
+  "find": "    if (radarShapeState)\n        return;\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P08R-note-every-frame",
+  "covers": "REG-259",
+  "kind": "cpp",
+  "suite": "radar_shape",
+  "file": "port/linux/platform/gtaind_mods.cpp",
+  "find": "    if (noted)\n        return;\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P08R-active-install-ignored-save",
+  "covers": "REG-263",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": ".putString(RadarShapeSetting.key(activeInstallationId()), selectedRadarShape())",
+  "replace": ".putString(RadarShapeSetting.key(\"\"), selectedRadarShape())"
+ },
+ {
+  "id": "M56-P08R-switch-keeps-old-shape",
+  "covers": "REG-263",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "            boolean clean = !isDirty();\n            loadRadarShape();",
+  "replace": "            boolean clean = !isDirty();"
+ },
+ {
+  "id": "M56-P08R-old-install-cache",
+  "covers": "REG-262",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/RadarShapeSetting.java",
+  "find": "            cache = null;  // noted under another choice: not AUTO's answer",
+  "replace": ""
+ },
+ {
+  "id": "M56-P08R-migrate-drops-off",
+  "covers": "REG-261",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/RadarShapeSetting.java",
+  "find": "        if (Boolean.FALSE.equals(legacy) && installationIds != null)",
+  "replace": "        if (Boolean.TRUE.equals(legacy) && installationIds != null)"
+ },
+ {
+  "id": "M56-P08R-migrate-again",
+  "covers": "REG-261",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/RadarShapeSetting.java",
+  "find": "        if (prefs != null && Boolean.TRUE.equals(prefs.get(KEY_MIGRATED)))\n            return writes;",
+  "replace": ""
+ },
+ {
+  "id": "M56-P08R-migrate-overwrites",
+  "covers": "REG-261",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/RadarShapeSetting.java",
+  "find": "                if (prefs.get(k) == null)\n                    writes.put(k, ROUND);",
+  "replace": "                writes.put(k, ROUND);"
+ },
+ {
+  "id": "M56-P08R-migrate-global-default",
+  "covers": "REG-261",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/RadarShapeSetting.java",
+  "find": "        return v instanceof String ? normalize((String) v) : AUTO;",
+  "replace": "        return v instanceof String ? normalize((String) v) : (prefs != null && Boolean.FALSE.equals(prefs.get(LauncherSettings.KEY_RADAR_RECT)) ? ROUND : AUTO);"
+ },
+ {
+  "id": "M56-P08R-broken-pref-square",
+  "covers": "REG-260",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/RadarShapeSetting.java",
+  "find": "                    return v;\n        return AUTO;",
+  "replace": "                    return v;\n        return SQUARE;"
+ },
+ {
+  "id": "M56-P08R-conf-radarrect-always",
+  "covers": "REG-262",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/RadarShapeSetting.java",
+  "find": "\"radarrect=\" + (SQUARE.equals(shape) ? 1 : 0)",
+  "replace": "\"radarrect=\" + 1"
+ },
+ {
+  "id": "M56-P08R-editor-shape-ignored",
+  "covers": "REG-263",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudEditorActivity.java",
+  "find": "            if (RadarShapeSetting.SQUARE.equals(radarShape))",
+  "replace": "            if (false)"
+ },
+ {
+  "id": "M56-P08R-editor-box-moved",
+  "covers": "REG-263",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudLayoutManager.java",
+  "find": "        float heightPx = RadarScale.heightUnits(radarScale) * multY, widthPx = heightPx * RADAR_WIDTH_PER_HEIGHT;\n        float left = (android ? 28f : 40f) * multX;",
+  "replace": "        float heightPx = RadarScale.heightUnits(radarScale) * multY, widthPx = heightPx * RADAR_WIDTH_PER_HEIGHT;\n        float left = (android ? 28f : 60f) * multX;"
+ },
+ {
+  "id": "M56-P08R-defaults-not-auto",
+  "covers": "REG-263",
+  "kind": "java",
+  "suite": "RadarShapeSettingTest",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        radarShapeChips.selectValue(RadarShapeSetting.AUTO);\n        refreshRadarShapeStatus();",
+  "replace": "        radarShapeChips.selectValue(RadarShapeSetting.SQUARE);\n        refreshRadarShapeStatus();"
+ }
+]

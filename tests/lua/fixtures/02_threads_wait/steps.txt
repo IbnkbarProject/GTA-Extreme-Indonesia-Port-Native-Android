@@ -1,0 +1,8 @@
+# REG-169: main and lua_thread.create run as cooperative threads on game time; wait(0) is the next frame
+reset
+frames 3
+expect_nolog order
+frames 10
+expect_log order abc
+expect_log next frame true
+expect_note threads.lua finished

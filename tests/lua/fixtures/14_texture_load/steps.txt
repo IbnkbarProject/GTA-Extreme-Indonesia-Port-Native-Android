@@ -1,0 +1,21 @@
+# REG-174: PNG textures only from moonloader/ or moonloader/resource/ (a PC script's full path too), size kept, longest side cut to 1024
+write_png moonloader/resource/logo.png 64 32
+write_png moonloader/big.png 2048 512
+write_file moonloader/resource/fake.png not a png
+write_png outside.png 16 16
+write_png moonloader/resource/real.jpg 8 8
+reset
+frames 3
+expect_log size 64x32
+expect_log pc path true
+expect_log big 1024x256
+expect_log path ../x.png false
+expect_log path other/logo.png false
+expect_log path resource/logo.jpg false
+expect_log path /abs/logo.png false
+expect_log path resource/../logo.png false
+expect_log path resource/../../outside.png false
+expect_log path resource/real.jpg false
+expect_log notpng nil
+expect_draw_count image 1
+expect_textures 2

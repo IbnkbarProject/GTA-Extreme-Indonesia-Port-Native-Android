@@ -4,6 +4,9 @@
 #if defined(GTA_PORT)
 extern "C" int PortMissionSkipKeyPressed(int key, int isMissionScript);  // port/linux/platform/mission_tools.cpp
 #endif
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/script_hud_guard.h"
+#endif
 // ahead of what brings in handlingMgr.h, as the original's .bss has Camera.h's MIN_HORIZONTAL_ACCEL first
 #include <string.h>
 #include "script.h"
@@ -1455,6 +1458,35 @@ Int8 CRunningScript::ProcessCommands1800To1899(Int32 CurrCommand)
         return 0;
     }
     case COMMAND_DRAW_SPRITE_WITH_ROTATION:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(10);
+        if (!script_hud_guard::CanAppendRectangle(CTheScripts::NumberOfIntroRectanglesThisFrame,
+                                                  NUM_INTRO_RECTANGLES, ScriptName, "DRAW_SPRITE_WITH_ROTATION"))
+            return 0;
+        CentreX = *(float *)&ScriptParams[1];
+        CentreY = *(float *)&ScriptParams[2];
+        Width = *(float *)&ScriptParams[3] * 0.5f;
+        Height = *(float *)&ScriptParams[4] * 0.5f;
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].eWindowType =
+            WINDOW_SPRITE_WITH_ROTATION;
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptSpriteIndex =
+            ScriptParams[0] - 1;
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMinX =
+            ((CentreX - Width) * (RsGlobal.screenWidth * (1.0f / DEFAULT_HUD_WIDTH)));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMinY =
+            ((CentreY - Height) * (RsGlobal.screenHeight * (1.0f / DEFAULT_HUD_HEIGHT)));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMaxX =
+            ((CentreX + Width) * (RsGlobal.screenWidth * (1.0f / DEFAULT_HUD_WIDTH)));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectMaxY =
+            ((CentreY + Height) * (RsGlobal.screenHeight * (1.0f / DEFAULT_HUD_HEIGHT)));
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectRotation =
+            DEGTORAD(*(float *)&ScriptParams[5]);
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].ScriptRectColour =
+            CRGBA(ScriptParams[6], ScriptParams[7], ScriptParams[8], ScriptParams[9]);
+        CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].pTitle[0] = '\0';
+        CTheScripts::NumberOfIntroRectanglesThisFrame++;
+        return 0;
+#else
         CollectParameters(10);
         CentreX = *(float *)&ScriptParams[1];
         CentreY = *(float *)&ScriptParams[2];
@@ -1479,6 +1511,7 @@ Int8 CRunningScript::ProcessCommands1800To1899(Int32 CurrCommand)
         CTheScripts::IntroRectangles[CTheScripts::NumberOfIntroRectanglesThisFrame].pTitle[0] = '\0';
         CTheScripts::NumberOfIntroRectanglesThisFrame++;
         return 0;
+#endif
     case COMMAND_TASK_USE_ATTRACTOR:
     {
         CollectParameters(2);

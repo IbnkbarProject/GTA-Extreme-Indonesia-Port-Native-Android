@@ -2,6 +2,9 @@
 #include <new>
 #include <string.h>
 #include "commands.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/script_hud_guard.h"
+#endif
 #include "carai.h"
 #include "carctrl.h"
 #include "darkel.h"
@@ -2003,6 +2006,32 @@ Int8 CRunningScript::ProcessCommands2000To2099(Int32 CurrCommand)
         }
         return 0;
     case COMMAND_DISPLAY_TEXT_WITH_FLOAT:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(2);
+        ReadTextLabelFromScript(TextLabel, SCRIPT_TEXT_LABEL_LENGTH);
+        pString = TheText.Get(TextLabel);
+        {
+            // Android's locals, without its aspect correction
+            float x = *(float *)&ScriptParams[0];
+            float y = *(float *)&ScriptParams[1];
+            CollectParameters(2);
+            if (!script_hud_guard::CanAppendTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                     NUM_INTRO_TEXT_LINES, ScriptName, "DISPLAY_TEXT_WITH_FLOAT"))
+                return 0;
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextAtX = x;
+            CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextAtY = y;
+        }
+        temp_float = *(float *)&ScriptParams[0];
+        temp_int = (Int32)temp_float;
+        fraction = temp_float - temp_int;
+        fraction_int = (Int32)(fraction * CMaths::Pow(10.0f, ScriptParams[1]));
+        strncpy(CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextLabel, TextLabel,
+                8);
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].NumberToInsert1 = temp_int;
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].NumberToInsert2 = fraction_int;
+        CTheScripts::NumberOfIntroTextLinesThisFrame++;
+        return 0;
+#else
         CollectParameters(2);
         ReadTextLabelFromScript(TextLabel, SCRIPT_TEXT_LABEL_LENGTH);
         pString = TheText.Get(TextLabel);
@@ -2024,6 +2053,7 @@ Int8 CRunningScript::ProcessCommands2000To2099(Int32 CurrCommand)
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].NumberToInsert2 = fraction_int;
         CTheScripts::NumberOfIntroTextLinesThisFrame++;
         return 0;
+#endif
     case COMMAND_DOES_GROUP_EXIST:
     {
         CollectParameters(1);
@@ -2401,11 +2431,22 @@ Int8 CRunningScript::ProcessCommands2000To2099(Int32 CurrCommand)
     case COMMAND_ARE_PATHS_LOADED_IN_AREA:
         return 0;
     case COMMAND_SET_TEXT_EDGE:
+#if defined(PLATFORM_LINUX)
+        CollectParameters(5);
+        if (!script_hud_guard::CanEditPendingTextLine(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                      NUM_INTRO_TEXT_LINES, ScriptName, "SET_TEXT_EDGE"))
+            return 0;
+        tempRGBA = CRGBA(ScriptParams[1], ScriptParams[2], ScriptParams[3], ScriptParams[4]);
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextDropShadowColour = tempRGBA;
+        CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextEdge = ScriptParams[0];
+        return 0;
+#else
         CollectParameters(5);
         tempRGBA = CRGBA(ScriptParams[1], ScriptParams[2], ScriptParams[3], ScriptParams[4]);
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextDropShadowColour = tempRGBA;
         CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextEdge = ScriptParams[0];
         return 0;
+#endif
     case COMMAND_SET_CAR_ENGINE_BROKEN:
         CollectParameters(2);
         pVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[0]);

@@ -1,0 +1,13 @@
+# REG-179: a script that never yields is stopped by the 2 ms frame budget, others keep running; a session reset frees everything and loads again
+reset
+frames 3
+expect_log frame budget exceeded
+expect_note spin.lua failed frame budget exceeded
+frames 2
+expect_draw_count rect 1
+expect_live 2
+reset
+expect_live 0
+frames 2
+expect_live 2
+expect_buttons 1

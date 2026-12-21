@@ -1,4 +1,9 @@
 #include "script.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/pool_controls.h"
+#include "../../../port/linux/platform/cleo_input.h"
+#include "../../../port/linux/platform/cleo.h"
+#endif
 #include "commands.h"
 #include "carctrl.h"
 #include "record.h"
@@ -115,6 +120,20 @@ Int16 CRunningScript::GetPadState(UInt16 PadNumber, UInt16 ButtonNumber)
 
     pPad = CPad::GetPad(PadNumber);
 
+#if defined(PLATFORM_LINUX)
+    if (PadNumber == 0 && ButtonNumber >= 14 && ButtonNumber <= 17)
+    {
+        if (PortPoolPlayer(ScriptName))
+        {
+            const int keys[] = {0x10, 0xA0, 0x60, 0x20, 0x0D};
+            for (int k=0; k<5; ++k)
+                if (PortPoolButtonForKey(keys[k]) == ButtonNumber && PortCleoIsVirtualKeyDown(keys[k]))
+                    return 255;
+        }
+        else if (PortCleoIsScript(this) && PortPoolControlsActive())
+            return 0;
+    }
+#endif
     // the scripts' button numbers, one per control, as Android writes them
     switch (ButtonNumber)
     {
@@ -987,6 +1006,15 @@ void CRunningScript::LocateCharCommand(Int32 CurrCommand)
         CollectParameters(6);
 
     pPed = CPools::GetPedPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+    // v1.1.0 (55) P01: a handle with nothing behind it (port.log 17 Dec: [1]bukit+0x16, 00FE on $PLAYER_ACTOR
+    // before the actor existed, read a field of NULL) is not in the area, as LocateCarCommand's v53 guard
+    if (pPed == NULL)
+    {
+        UpdateCompareFlag(FALSE);
+        return;
+    }
+#endif
 
     if (pPed->m_nPedFlags.bInVehicle && pPed->m_pMyVehicle)
         CharPos = pPed->m_pMyVehicle->GetPosition();
@@ -1138,6 +1166,15 @@ void CRunningScript::LocateCharCharCommand(Int32 CurrCommand)
 
     pFirstPed = CPools::GetPedPool().GetAt(ScriptParams[0]);
     pTargetPed = CPools::GetPedPool().GetAt(ScriptParams[1]);
+#if defined(PLATFORM_LINUX)
+    // v1.1.0 (55) P01: a handle with nothing behind it (port.log 17 Dec: [1]bukit+0x16, 00FE on $PLAYER_ACTOR
+    // before the actor existed, read a field of NULL) is not in the area, as LocateCarCommand's v53 guard
+    if (pFirstPed == NULL || pTargetPed == NULL)
+    {
+        UpdateCompareFlag(FALSE);
+        return;
+    }
+#endif
 
     if (pFirstPed->m_nPedFlags.bInVehicle && pFirstPed->m_pMyVehicle)
         FirstCharPos = pFirstPed->m_pMyVehicle->GetPosition();
@@ -1269,6 +1306,15 @@ void CRunningScript::LocateCharCarCommand(Int32 CurrCommand)
 
     pFirstPed = CPools::GetPedPool().GetAt(ScriptParams[0]);
     pTargetVehicle = CPools::GetVehiclePool().GetAt(ScriptParams[1]);
+#if defined(PLATFORM_LINUX)
+    // v1.1.0 (55) P01: a handle with nothing behind it (port.log 17 Dec: [1]bukit+0x16, 00FE on $PLAYER_ACTOR
+    // before the actor existed, read a field of NULL) is not in the area, as LocateCarCommand's v53 guard
+    if (pFirstPed == NULL || pTargetVehicle == NULL)
+    {
+        UpdateCompareFlag(FALSE);
+        return;
+    }
+#endif
 
     if (pFirstPed->m_nPedFlags.bInVehicle && pFirstPed->m_pMyVehicle)
         FirstCharPos = pFirstPed->m_pMyVehicle->GetPosition();
@@ -1398,6 +1444,15 @@ void CRunningScript::LocateCharObjectCommand(Int32 CurrCommand)
 
     pFirstPed = CPools::GetPedPool().GetAt(ScriptParams[0]);
     pTargetObj = CPools::GetObjectPool().GetAt(ScriptParams[1]);
+#if defined(PLATFORM_LINUX)
+    // v1.1.0 (55) P01: a handle with nothing behind it (port.log 17 Dec: [1]bukit+0x16, 00FE on $PLAYER_ACTOR
+    // before the actor existed, read a field of NULL) is not in the area, as LocateCarCommand's v53 guard
+    if (pFirstPed == NULL || pTargetObj == NULL)
+    {
+        UpdateCompareFlag(FALSE);
+        return;
+    }
+#endif
 
     if (pFirstPed->m_nPedFlags.bInVehicle && pFirstPed->m_pMyVehicle)
         FirstCharPos = pFirstPed->m_pMyVehicle->GetPosition();
@@ -1639,6 +1694,15 @@ void CRunningScript::LocateObjectCommand(Int32 CurrCommand)
         CollectParameters(6);
 
     pObj = CPools::GetObjectPool().GetAt(ScriptParams[0]);
+#if defined(PLATFORM_LINUX)
+    // v1.1.0 (55) P01: a handle with nothing behind it (port.log 17 Dec: [1]bukit+0x16, 00FE on $PLAYER_ACTOR
+    // before the actor existed, read a field of NULL) is not in the area, as LocateCarCommand's v53 guard
+    if (pObj == NULL)
+    {
+        UpdateCompareFlag(FALSE);
+        return;
+    }
+#endif
 
     TargetX = *(float *)&ScriptParams[1];
     TargetY = *(float *)&ScriptParams[2];

@@ -130,7 +130,9 @@ final class HudLayoutManager {
         return radarScale;
     }
     static final float RADAR_BORDER_UNITS = 4f;
-    static final float RADAR_WIDTH_PER_HEIGHT = 0.80354591724f / 0.831f;
+    // v1.1.0 (56) P08: the port draws the radar circular (gtaind_formats.h PortRadarWidthScale: 0.831 / 0.831) unless
+    // the ini sets RadarWidthScale: a round radar is a circle, a square one a square (was 0.80354591724f / 0.831f)
+    static final float RADAR_WIDTH_PER_HEIGHT = 1f;
     /** Room kept round the radar, as fractions of the screen's width and height. */
     static final float RADAR_MARGIN = 0.012f;
 
@@ -151,6 +153,19 @@ final class HudLayoutManager {
         if (android)
             return new float[]{0f, 0f, right, Math.min(1f, (top + heightPx + by) / h + RADAR_MARGIN)};
         return new float[]{0f, Math.max(0f, (top - by) / h - RADAR_MARGIN), right, 1f};
+    }
+
+    /**
+     * v1.1.0 (56) P08: the radar itself in pixels, {left, top, right, bottom}, without its border or margin: the box
+     * its circle or square fills (the HUD editor's preview of BENTUK MINIMAP). radarRect is this plus the room kept.
+     */
+    static float[] radarBox(boolean android, float w, float h) {
+        if (w <= 0 || h <= 0) { w = 1920; h = 1080; }
+        float multX = h / 480f, multY = h / 448f;
+        float heightPx = RadarScale.heightUnits(radarScale) * multY, widthPx = heightPx * RADAR_WIDTH_PER_HEIGHT;
+        float left = (android ? 28f : 40f) * multX;
+        float top = android ? 22f * multY : h - RadarScale.pcTopFromBottom(radarScale) * multY;
+        return new float[]{left, top, left + widthPx, top + heightPx};
     }
 
     /** The FPS badge's top-left corner, as fractions (GameActivity places the badge there). */
@@ -242,7 +257,7 @@ final class HudLayoutManager {
             out.add(d(L1, 0.170f, 0.200f, 0.040f));
             out.add(d(L2, 0.270f, 0.200f, 0.040f));
             dpad(out, 0.165f, 0.500f);
-            out.add(d(STICK, 0.310f, 0.710f, 0.140f));
+            out.add(d(STICK, 0.339f, 0.710f, 0.140f));
             out.add(d(L3, 0.430f, 0.900f, 0.038f));
         }
         // right: the diamond, R1 and R2 under the HUD band (y >= 0.31), R3 beside the diamond
@@ -302,7 +317,7 @@ final class HudLayoutManager {
     private static final String[][] ACTIONS = {
             {CIRCLE, CROSS, SQUARE, R1, TRIANGLE, L3, L2, R2, L1},
             {CROSS, SQUARE, R1, CIRCLE, TRIANGLE, L3, "radio", BEHIND, R3},
-            {CROSS, SQUARE, R1, L3, TRIANGLE},
+            {CROSS, SQUARE, R1, L3, TRIANGLE, CIRCLE},
             {CROSS, SQUARE, CIRCLE, R3, TRIANGLE, L2, R2}
     };
     /** The action each context's enter / exit and phone buttons are (shown only when they can be used, Phase 7G). */
@@ -311,29 +326,46 @@ final class HudLayoutManager {
             {"melee", "sprint", "jump", "aim", "enter", "crouch", "weapon_prev", "weapon_next", "phone"},
             {"gas", "brake", "handbrake", "fire", "enter", "horn", "radio", "behind", "submission"},
             // v1.0.0 (v41): the bicycle's pedal (Cross, VEHICLE_ACCELERATE) has its own icon, not the running feet
-            {"pedal", "brake", "jump", "bell", "enter"},
+            {"pedal", "brake", "jump", "bell", "enter", "fire"},
             {"throttle_up", "throttle_down", "fire", "gear", "enter", "yaw_left", "yaw_right"}
     };
+    // Right thumb. The large primary buttons form an arc, with a straight row
+    // for the two weapon arrows and stats. All replacements inherit these homes.
     private static final float[][] ARC = {
-            {.913f,.70f,.071f}, {.81f,.84f,.062f}, {.705f,.80f,.052f},
-            {.917f,.495f,.055f}, {.816f,.565f,.053f}, {.605f,.856f,.043f},
-            {.614f,.432f,.042f}, {.703f,.432f,.042f}, {.803f,.383f,.04f}
+            {.920f,.702f,.071f}, {.805f,.844f,.062f}, {.687f,.790f,.052f},
+            {.920f,.514f,.055f}, {.805f,.580f,.053f}, {.582f,.852f,.043f},
+            {.805f,.370f,.036f}, {.900f,.370f,.036f}, {.710f,.370f,.041f}
     };
 
-    /*
-     * Phase 7G: on foot the weapon arrows (L2 / R2) sit in a compact pair just under the weapon icon's HUD (top right)
-     * and the phone beside them, not in the middle of the playfield. The other contexts keep ARC's places.
-     */
-    private static final float[][] FOOT_ARC = {
-            {.765f, .352f, .032f}, {.845f, .352f, .032f}, {.700f, .420f, .040f}
+    static final Zone SPEEDOMETER = new Zone("SPEEDOMETER", .70f,.64f,1f,1f);
+    static Zone[] withGauge(Zone[] zones) {
+        int n=zones==null ? 0 : zones.length;
+        Zone[] out=new Zone[n+1];
+        if (n>0) System.arraycopy(zones,0,out,0,n);
+        out[n]=SPEEDOMETER;
+        return out;
+    }
+    static boolean driving(int context) { return context==VEHICLE || context==BIKE || context==AIR; }
+
+    // Rows above the CLEO dial, aligned across car, bicycle and aircraft.
+    // Indices are the stable ACTIONS order, independent of which buttons exist.
+    private static final float[][] DRIVE_ARC = {
+            {.924f,.540f,.067f}, {.799f,.540f,.058f}, {.686f,.540f,.051f},
+            {.924f,.376f,.052f}, {.799f,.376f,.050f}, {.626f,.716f,.045f},
+            {.586f,.376f,.041f}, {.586f,.540f,.041f}, {.686f,.376f,.041f}
     };
+    private static final int[] BIKE_HOMES = {0,1,2,5,4,3};
+    private static final int[] AIR_HOMES = {0,1,3,8,4,7,2};
 
     private static float[] arc(int context, int i) {
-        return context == FOOT && i >= 6 && i - 6 < FOOT_ARC.length ? FOOT_ARC[i - 6] : ARC[i];
+        if (context==FOOT) return ARC[i];
+        return DRIVE_ARC[context==BIKE ? BIKE_HOMES[i] : context==AIR ? AIR_HOMES[i] : i];
     }
 
     static String sprite(int context, String id, boolean armed) {
         if (CAMERA.equals(id)) return "view";
+        String contextual = NativeControls.iconOfSlot(id);  // v1.1.0 (56) P07
+        if (contextual != null) return contextual;
         if (context < ACTIONS.length)
             for (int i = 0; i < ACTIONS[context].length; i++)
                 if (ACTIONS[context][i].equals(id))
@@ -347,6 +379,22 @@ final class HudLayoutManager {
         for (int i = 0; i < ACTIONS[context].length; i++)
             if (ACTIONS[context][i].equals(id)) return ICONS[context][i];
         return null;
+    }
+
+    /*
+     * v1.1.0 (55) FIX 5: the bicycle's jump (the shoe, BIKE's slot R1) presses L1. CBmx::ProcessBunnyHop (Bmx.cpp)
+     * reads LeftShoulder1: the touch pad's L1 is SDL's left shoulder, DirectInput button 7, VEHICLE_FIREWEAPON_ALT
+     * (ControllerConfig.cpp's joypad table) and so LeftShoulder1; R1 is button 8, VEHICLE_HANDBRAKE, RightShoulder1,
+     * which a bicycle does not jump with. Only GTA Mobile's BIKE slot: the slot keeps its id (R1), so a saved layout
+     * keeps the button where the player put it; Classic PS Pad, cars, motorbikes (VEHICLE) and on foot are as before.
+     */
+    static boolean bikeJumpOnL1(boolean mobile, int context, String id) {
+        return mobile && context == BIKE && R1.equals(id) && "jump".equals(actionOf(context, id));
+    }
+
+    /** The pad slot a control presses: its own, but GTA Mobile's bicycle jump presses L1 (bikeJumpOnL1). */
+    static String pressedSlot(boolean mobile, int context, String id) {
+        return bikeJumpOnL1(mobile, context, id) ? L1 : id;
     }
 
     /** The pad slot a GTA Mobile action icon is on in a context, or null. */
@@ -377,9 +425,49 @@ final class HudLayoutManager {
         return phoneActive ? "phone" : "stats";
     }
 
-    // Phase 7G: v2, as the face buttons under the GTA Mobile icons changed (a 7F override of "cross" was the fire
-    // button's place and would now move Sprint); Classic PS Pad's saved layout is kept
+    static final String DPAD_UP_LEFT="dulp", DPAD_UP_RIGHT="durp", DPAD_DOWN_LEFT="ddlp", DPAD_DOWN_RIGHT="ddrp";
+
+    static int dpadBits(String id) {
+        switch (id) {
+            case DPAD_UP: return 1;
+            case DPAD_RIGHT: return 2;
+            case DPAD_DOWN: return 4;
+            case DPAD_LEFT: return 8;
+            case DPAD_UP_LEFT: return 9;
+            case DPAD_UP_RIGHT: return 3;
+            case DPAD_DOWN_LEFT: return 12;
+            case DPAD_DOWN_RIGHT: return 6;
+            default: return 0;
+        }
+    }
+
+    static int diagonalDegrees(String id) {
+        switch (dpadBits(id)) {
+            case 9: return -45;
+            case 3: return 45;
+            case 12: return -135;
+            case 6: return 135;
+            default: return 0;
+        }
+    }
+
+    // A cardinal may be held by more than one pad slot. Release only the last owner.
+    static final class DpadOwners {
+        private int held;
+        int active;
+        int update(int bits, boolean down) {
+            int before = active;
+            if (down) held |= 1 << bits;
+            else held &= ~(1 << bits);
+            active = 0;
+            for (int i=1; i<=12; i++) if ((held & (1 << i)) != 0) active |= i;
+            return before ^ active;
+        }
+    }
+
     static String key(boolean mobile, int context) {
+        if (context == PS_MINIGAME) return "layout.lowrider.v1";
+        if (!mobile && driving(context)) return "layout.classic_ps.v2."+context;
         return mobile ? "layout.gta_mobile.v2." + context : "layout.classic_ps";
     }
 
@@ -448,7 +536,7 @@ final class HudLayoutManager {
      * screen's, centred between the weapon / money band (y 0.30) and BEAT_ZONE; R1 up left of the diamond and L1 up
      * right of the D-pad, so the shoulders touch neither.
      */
-    private static List<Slot> psMinigame(float w, float h, float s, boolean android) {
+    private static List<Slot> psMinigame(float w, float h, float s, boolean android, boolean eightWay) {
         float unit = Math.min(w, h);
         List<Slot> out = new ArrayList<Slot>();
         out.add(new Slot(CAMERA, w * .455f, h * .080f, unit * .034f * s));
@@ -456,9 +544,24 @@ final class HudLayoutManager {
         float[] dockY = android ? ANDROID_DOCK_Y : DOCK_Y;
         for (int i = 0; i < DOCK.length; i++)
             out.add(new Slot(DOCK[i], w * DOCK_X, h * dockY[i], unit * DOCK_R));
-        float dr = unit * MINI_DPAD_R * s, dOff = dr * 1.55f;
+        // Keep the two shoulder discs separate even at the maximum 10% inset on
+        // each side. Fixed gaps occupy .084 units, the two clusters incl. L1/R1
+        // consume (.046 * 7.36 + .060 * 6.25 + 2 * .045) * s units.
+        if (eightWay && unit > 0)
+            s = Math.min(s, Math.max(MIN_SCALE, ((.80f-DOCK_X)*w/unit - .092f)/.805f));
+        float dr = unit * (eightWay ? .046f : MINI_DPAD_R) * s, dOff = dr * (eightWay ? 2.12f : 1.55f);
         float dx = w * DOCK_X + unit * DOCK_R + unit * MINI_GAP + dOff + dr;
         float dy = h * (android ? .555f : .480f);
+        if (eightWay) {
+            float[] map = radarRect(android, w, h);
+            float extent = dr + dOff + .005f * h;
+            dy = Math.max((android ? map[3] : .12f)*h + extent,
+                    Math.min(dy, Math.min(BEAT_ZONE.top, android ? 1f : map[1])*h - extent));
+            out.add(new Slot(DPAD_UP_LEFT, dx - dOff, dy - dOff, dr));
+            out.add(new Slot(DPAD_UP_RIGHT, dx + dOff, dy - dOff, dr));
+            out.add(new Slot(DPAD_DOWN_LEFT, dx - dOff, dy + dOff, dr));
+            out.add(new Slot(DPAD_DOWN_RIGHT, dx + dOff, dy + dOff, dr));
+        }
         out.add(new Slot(DPAD_UP, dx, dy - dOff, dr));
         out.add(new Slot(DPAD_DOWN, dx, dy + dOff, dr));
         out.add(new Slot(DPAD_LEFT, dx - dOff, dy, dr));
@@ -473,6 +576,7 @@ final class HudLayoutManager {
         out.add(new Slot(CROSS, fx, fy + fOff, fr));
         out.add(new Slot(SQUARE, fx - fOff, fy, fr));
         out.add(new Slot(R1, fx - 2f * fOff, fy - fOff, sr));
+        if (eightWay) avoidRadar(out,w,h,android);
         return out;
     }
 
@@ -484,6 +588,37 @@ final class HudLayoutManager {
     // ---- placing ----------------------------------------------------------------------------------------------------
 
     /** The controls of one context, placed on a w x h screen; scale is the player's size setting (clamped). */
+    private static void applyCsv(List<Slot> out, String csv, float w, float h) {
+        for (String row : csv.split(";")) {
+            String[] fields = row.split(",");
+            if (fields.length != 4) continue;
+            Slot slot = find(out, fields[0]);
+            if (slot == null) continue;
+            try {
+                float x = Float.parseFloat(fields[1]) * w, y = Float.parseFloat(fields[2]) * h;
+                float factor = Float.parseFloat(fields[3]);
+                if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(factor)) continue;
+                resize(slot, factor);
+                // v1.0.0 (v44): the stick floats under the thumb in the left half, so its slot (where it rests)
+                // stays where it is placed: a position an older version saved (even on the right) is ignored
+                if (movable(slot.id))
+                    move(slot, x, y, w, h);
+            } catch (NumberFormatException ignored) { }
+        }
+    }
+
+    static List<Slot> lowrider(float w, float h, float scale, boolean android, String csv) {
+        float s=Math.max(MIN_SCALE,Math.min(MAX_SCALE,scale));
+        List<Slot> out=psMinigame(w,h,s,android,true);
+        if (csv != null && !csv.isEmpty()) {
+            applyCsv(out,csv,w,h);
+            for (Slot slot:out)
+                if (coversBeat(slot,w,h) || !valid(slot,out,w,h,android))
+                    return psMinigame(w,h,s,android,true);
+        }
+        return out;
+    }
+
     static List<Slot> layout(int context, float w, float h, float scale) {
         return layout(context, w, h, scale, false);
     }
@@ -497,13 +632,30 @@ final class HudLayoutManager {
                              boolean mobile, boolean buttons, String csv) {
         float s = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
         if (context == PS_MINIGAME)
-            return psMinigame(w, h, s, android);
+            return psMinigame(w, h, s, android, false);
         float unit = Math.min(w, h);
         List<Slot> out = new ArrayList<Slot>();
         for (Def def : defs(context, android, mobile, buttons)) {
             float k = def.scaled ? s : 1f;
             out.add(new Slot(def.id, w * def.fx + def.ox * unit * k, h * def.fy + def.oy * unit * k,
                     unit * def.fr * k));
+        }
+        if (!mobile && driving(context) && (csv==null || csv.isEmpty())) {
+            // Keep the PS diamond intact, above the gauge. Shoulder buttons
+            // stay in a vertical column alongside it on a narrow display.
+            float pitch=Math.min(.108f*s,.110f)*unit;
+            float cx=w*.848f, cy=.47f*h;
+            for (Slot b:out) {
+                if (b.id.equals(R1) || b.id.equals(R2) || b.id.equals(R3)) {
+                    b.x=.625f*w;
+                    b.y=h*(b.id.equals(R2) ? .374f : b.id.equals(R1) ? .520f : .708f);
+                } else if (b.id.equals(TRIANGLE) || b.id.equals(CROSS) ||
+                        b.id.equals(SQUARE) || b.id.equals(CIRCLE)) {
+                    b.x=cx+(b.id.equals(SQUARE)?-pitch:b.id.equals(CIRCLE)?pitch:0);
+                    b.y=cy+(b.id.equals(TRIANGLE)?-pitch:b.id.equals(CROSS)?pitch:0);
+                    b.r=Math.min(b.r,.053f*unit);
+                }
+            }
         }
         // the D-pad's four keys around their centre, as far apart as their size needs
         Slot up = find(out, DPAD_UP);
@@ -521,21 +673,13 @@ final class HudLayoutManager {
         if (context == SETTINGS && !android)
             for (Slot slot : out) if (!NAV_ENTER.equals(slot.id)) slot.x += .16f * w;
         if (csv != null && !csv.isEmpty() && context <= AIR) {
-            for (String row : csv.split(";")) {
-                String[] fields = row.split(",");
-                if (fields.length != 4) continue;
-                Slot slot = find(out, fields[0]);
-                if (slot == null) continue;
-                try {
-                    float x = Float.parseFloat(fields[1]) * w, y = Float.parseFloat(fields[2]) * h;
-                    float factor = Float.parseFloat(fields[3]);
-                    if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(factor)) continue;
-                    resize(slot, factor);
-                    // v1.0.0 (v44): the stick floats under the thumb in the left half, so its slot (where it rests)
-                    // stays where it is placed: a position an older version saved (even on the right) is ignored
-                    if (movable(slot.id))
-                        move(slot, x, y, w, h);
-                } catch (NumberFormatException ignored) { }
+            applyCsv(out, csv, w, h);
+            if (w>0 && h>0 && mobile && context == BIKE && !(";"+csv).contains(";"+CIRCLE+",")) {
+                Slot fire = find(out, CIRCLE);
+                if (fire != null && !valid(fire, out, w, h, android)) {
+                    // A pre-v76 layout may already occupy the new slot. Move only fire.
+                    relocate(fire,out,w,h,android,false);
+                }
             }
             // v1.0.3: a layout saved with a smaller radar is moved clear of a bigger one before it is checked
             if (context != CUTSCENE && context != SETTINGS)
@@ -548,7 +692,36 @@ final class HudLayoutManager {
         // menus)
         if (context != CUTSCENE && context != SETTINGS)
             avoidRadar(out, w, h, android);
+        if (context <= AIR && w > 0 && h > 0 && (csv == null || csv.isEmpty())) {
+            // Narrow displays: radar avoidance can push both steering buttons into
+            // one place. Resolve only actual default collisions, never a user's CSV.
+            for (int i=out.size()-1; i>=0; --i) {
+                Slot b=out.get(i);
+                if (STICK.equals(b.id)) continue;
+                for (int k=0; k<i; ++k) if (b.overlaps(out.get(k))) {
+                    relocate(b,out,w,h,android,b.x<w*.5f);
+                    break;
+                }
+            }
+        }
         return out;
+    }
+
+    private static void relocate(Slot b,List<Slot> out,float w,float h,boolean android,boolean left) {
+        float ox=b.x, oy=b.y, best=Float.MAX_VALUE, bestX=ox, bestY=oy;
+        Zone[] reserved=zones(android,w,h);
+        for (float x=left ? b.r : w*.51f; x<=(left ? w*.49f : w-b.r); x+=h*.018f)
+            for (float y=.32f*h; y<=h-b.r; y+=h*.018f) {
+                float cost=(x-ox)*(x-ox)+(y-oy)*(y-oy);
+                if (cost>=best) continue;
+                boolean free=true;
+                for (Zone z:reserved) if (z.touches(x,y,b.r,w,h)) { free=false; break; }
+                if (!free) continue;
+                b.x=x; b.y=y;
+                for (Slot other:out) if (other!=b && b.overlaps(other)) { free=false; break; }
+                if (free) { best=cost; bestX=x; bestY=y; }
+            }
+        b.x=bestX; b.y=bestY;
     }
 
     private static boolean inDock(String id) {
@@ -611,6 +784,21 @@ final class HudLayoutManager {
         float r = Math.max(0f, Math.min(rightPx, w * 0.10f));
         if (l == 0f && r == 0f)
             return;
+        // Stop both clusters just before they meet on 4:3 with two large safe
+        // insets. Translation stays rigid so the relative positions are preserved.
+        float gap=l+r;
+        for (Slot a:slots) {
+            if (a.x>=w*.5f || CAMERA.equals(a.id)) continue;
+            for (Slot b:slots) {
+                if (b.x<w*.5f || PAUSE.equals(b.id)) continue;
+                float dy=b.y-a.y, radius=a.r+b.r;
+                if (Math.abs(dy)>=radius || b.x-a.x>=gap+radius) continue;
+                gap=Math.min(gap,Math.max(0f,b.x-a.x-(float)Math.sqrt(radius*radius-dy*dy)-.5f));
+            }
+        }
+        float ratio=gap/(l+r);
+        l*=ratio;
+        r*=ratio;
         for (Slot slot : slots) {
             if (slot.id.equals(CAMERA) || slot.id.equals(PAUSE))
                 slot.x += (l - r) * 0.5f;

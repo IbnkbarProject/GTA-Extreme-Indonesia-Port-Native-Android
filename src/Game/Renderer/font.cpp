@@ -10,6 +10,9 @@
 
 #include "sprite2d.h"
 #include "../Control/script.h"
+#if defined(PLATFORM_LINUX)
+#include "../../../port/linux/platform/script_hud_guard.h"
+#endif
 #include "../FrontEnd/hud_colour.h"
 #include "../Core/FileLoader.h"
 #include "../Core/FileMgr.h"
@@ -166,6 +169,28 @@ float CFont::GetCharacterSizeFromScript(uint8 Character)
     int8 edge;
     bool8 proportional;
 
+#if defined(PLATFORM_LINUX)
+    const uint16 line = (uint16)script_hud_guard::ClampLineIndex(CTheScripts::NumberOfIntroTextLinesThisFrame,
+                                                                 NUM_INTRO_TEXT_LINES);
+    proportional = CTheScripts::IntroTextLines[line].ScriptTextProportional;
+    scale = CTheScripts::IntroTextLines[line].ScriptTextXScale;
+    edge = CTheScripts::IntroTextLines[line].ScriptTextEdge;
+    switch (CTheScripts::IntroTextLines[line].ScriptTextFontStyle)
+    {
+    case FO_FONT_STYLE_HEADING:
+        new_font = FO_FONT_STYLE_STANDARD;
+        extrafont = SUBFONT_STANDARD;
+        break;
+    case FO_FONT_STYLE_SPACEAGE:
+        new_font = FO_FONT_STYLE_BANK;
+        extrafont = SUBFONT_LETTERS_ONLY;
+        break;
+    default:
+        new_font = CTheScripts::IntroTextLines[line].ScriptTextFontStyle;
+        extrafont = SUBFONT_NOT_USED;
+        break;
+    }
+#else
     proportional = CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextProportional;
     scale = CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextXScale;
     edge = CTheScripts::IntroTextLines[CTheScripts::NumberOfIntroTextLinesThisFrame].ScriptTextEdge;
@@ -184,6 +209,7 @@ float CFont::GetCharacterSizeFromScript(uint8 Character)
         extrafont = SUBFONT_NOT_USED;
         break;
     }
+#endif
 
     if (extrafont)
         Character = FindSubFontCharacter(Character, extrafont);

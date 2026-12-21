@@ -323,6 +323,16 @@ public:
     static void LoadVehicleUpgrades();
     using CClumpModelInfo::CreateInstance;
     virtual void SetAnimFile(const char *pName);
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): this class's own name field (0x304), as CClumpModelInfo's PortFreeAnimName
+    s_native PortAnimField() const { return (s_native)m_animFileIndex; }
+    void PortFreeAnimName()
+    {
+        if (m_animFileIndex != (char *)-1 && m_animFileIndex != NULL)
+            delete[] m_animFileIndex;
+        m_animFileIndex = (char *)-1;
+    }
+#endif
     virtual void ConvertAnimFileIndex();
     virtual int32 GetAnimFileIndex()
     {

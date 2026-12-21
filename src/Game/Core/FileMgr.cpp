@@ -3,6 +3,11 @@
 #include <direct.h>
 #include <stdio.h>
 #include <string.h>
+#if defined(PLATFORM_LINUX)
+#include <errno.h>
+#include <unistd.h>
+#include "../../../port/linux/platform/save_transaction.h"
+#endif
 
 // InitUserDirectories, the PC's own, which isn't on Android
 #include "../win/osw.h"
@@ -129,8 +134,34 @@ bool CFileMgr::ReadLine(s_native id, char *pLine, int32 maxLen)
 
 int32 CFileMgr::CloseFile(s_native id)
 {
+#if defined(PLATFORM_LINUX)
+    if (id == 0)
+        return 0;
     return fclose(HANDLE_FILE(id));
+#else
+    return fclose(HANDLE_FILE(id));
+#endif
 }
+#if defined(PLATFORM_LINUX)
+int PortFileMgrSyncAndClose(s_native id)
+{
+    if (id == 0)
+        return 0;
+    FILE *fp = HANDLE_FILE(id);
+    int err = ferror(fp) ? -1 : 0;
+    if (fflush(fp) != 0)
+        err = -1;
+    int fd = fileno(fp);
+    if (fd >= 0 && fsync(fd) != 0)
+    {
+        if (!gtaind_save::IsBenignFsyncErrno(errno))
+            err = -1;
+    }
+    if (fclose(fp) != 0)
+        err = -1;
+    return err;
+}
+#endif
 
 int32 CFileMgr::GetTotalSize(s_native id)
 {

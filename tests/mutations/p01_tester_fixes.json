@@ -1,0 +1,137 @@
+[
+ {
+  "id": "M01-bike-jump-back-to-R1",
+  "covers": "REG-104",
+  "kind": "java",
+  "suite": "BikeJump",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudLayoutManager.java",
+  "find": "return bikeJumpOnL1(mobile, context, id) ? L1 : id;",
+  "replace": "return bikeJumpOnL1(mobile, context, id) ? R1 : id;"
+ },
+ {
+  "id": "M01-bike-jump-control-on-R1",
+  "covers": "REG-104",
+  "kind": "java",
+  "suite": "BikeJump",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchControlsView.java",
+  "find": "Control c = labelled(padControl(id, PAD_LEFT_SHOULDER, 0), \"R1\");",
+  "replace": "Control c = labelled(padControl(id, PAD_RIGHT_SHOULDER, 0), \"R1\");"
+ },
+ {
+  "id": "M01-bike-jump-not-built",
+  "covers": "REG-104",
+  "kind": "java",
+  "suite": "BikeJump",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchControlsView.java",
+  "find": "HudLayoutManager.bikeJumpOnL1(mobile, context, slot.id) ? bikeJump(slot.id) : bind(slot.id)",
+  "replace": "bind(slot.id)"
+ },
+ {
+  "id": "M01-r1-to-l1-global",
+  "covers": "REG-104",
+  "kind": "java",
+  "suite": "BikeJump",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudLayoutManager.java",
+  "find": "return mobile && context == BIKE && R1.equals(id) && \"jump\".equals(actionOf(context, id));",
+  "replace": "return R1.equals(id);"
+ },
+ {
+  "id": "M01-bike-jump-ps-layout",
+  "covers": "REG-104",
+  "kind": "java",
+  "suite": "BikeJump",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/HudLayoutManager.java",
+  "find": "return mobile && context == BIKE && R1.equals(id)",
+  "replace": "return context == BIKE && R1.equals(id)"
+ },
+ {
+  "id": "M01-bike-jump-quick-tap-lost",
+  "covers": "REG-104",
+  "kind": "java",
+  "suite": "BikeJump",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/TouchControlsView.java",
+  "find": "        c.briefTap = true;\n        return c;",
+  "replace": "        return c;"
+ },
+ {
+  "id": "M01-locate-char-unguarded",
+  "covers": "REG-102",
+  "kind": "cppsrc",
+  "suite": "locate_guards",
+  "file": "src/Game/Control/script5.cpp",
+  "find": "    if (pPed == NULL)\n    {\n        UpdateCompareFlag(FALSE);\n        return;\n    }\n",
+  "replace": ""
+ },
+ {
+  "id": "M01-locate-char-car-half-guard",
+  "covers": "REG-102",
+  "kind": "cppsrc",
+  "suite": "locate_guards",
+  "file": "src/Game/Control/script5.cpp",
+  "find": "if (pFirstPed == NULL || pTargetVehicle == NULL)",
+  "replace": "if (pTargetVehicle == NULL)"
+ },
+ {
+  "id": "M01-locate-guard-before-collect",
+  "covers": "REG-102,REG-007",
+  "kind": "cppsrc",
+  "suite": "locate_guards",
+  "file": "src/Game/Control/script5.cpp",
+  "find": "    case COMMAND_LOCATE_STOPPED_CHAR_IN_CAR_3D:\n        Do3dCheck = TRUE;\n        break;\n    default:\n        Do3dCheck = FALSE;\n        break;\n    }\n\n    if (Do3dCheck)\n        CollectParameters(8);\n    else\n        CollectParameters(6);\n\n    pPed = CPools::GetPedPool().GetAt(ScriptParams[0]);",
+  "replace": "    case COMMAND_LOCATE_STOPPED_CHAR_IN_CAR_3D:\n        Do3dCheck = TRUE;\n        break;\n    default:\n        Do3dCheck = FALSE;\n        break;\n    }\n\n    pPed = CPools::GetPedPool().GetAt(ScriptParams[0]);\n    if (Do3dCheck)\n        CollectParameters(8);\n    else\n        CollectParameters(6);\n"
+ },
+ {
+  "id": "M01-session-no-bounds",
+  "covers": "REG-103",
+  "kind": "cpp",
+  "suite": "session_fingerprint",
+  "file": "port/linux/platform/session_fingerprint.h",
+  "find": "        if (namesz > size || descsz > size || desc > size || next > size || desc + descsz > size)\n            return 0;\n",
+  "replace": ""
+ },
+ {
+  "id": "M01-session-any-note-is-id",
+  "covers": "REG-103",
+  "kind": "cpp",
+  "suite": "session_fingerprint",
+  "file": "port/linux/platform/session_fingerprint.h",
+  "find": "if (type == GTAIND_NT_GNU_BUILD_ID && namesz == 4",
+  "replace": "if (namesz == 4"
+ },
+ {
+  "id": "M01-cleo-text-orphan-silent",
+  "covers": "REG-105",
+  "kind": "cpp",
+  "suite": "cleo_text_orphans",
+  "file": "port/linux/platform/cleo_text_orphans.h",
+  "find": "if (!stem.empty() && scriptStems.find(stem) == scriptStems.end())",
+  "replace": "if (false)"
+ },
+ {
+  "id": "M01-cleo-text-case-sensitive",
+  "covers": "REG-105",
+  "kind": "cpp",
+  "suite": "cleo_text_orphans",
+  "file": "port/linux/platform/cleo_text_orphans.h",
+  "find": "    std::string p = LowerCopy(path);",
+  "replace": "    std::string p = path;"
+ },
+ {
+  "id": "M01-cheat-trace-every-frame",
+  "covers": "REG-106",
+  "kind": "cpp",
+  "suite": "cleo_cheat_trace",
+  "file": "port/linux/platform/cleo_cheat_trace.h",
+  "find": "        if (matched && !e->matched)",
+  "replace": "        ev |= EV_FIRST_TEST;\n        if (matched && !e->matched)"
+ },
+ {
+  "id": "M01-cheat-trace-unbounded",
+  "covers": "REG-106",
+  "kind": "cpp",
+  "suite": "cleo_cheat_trace",
+  "file": "port/linux/platform/cleo_cheat_trace.h",
+  "find": "            if (m_used >= kMaxEntries)",
+  "replace": "            if (false)"
+ }
+]

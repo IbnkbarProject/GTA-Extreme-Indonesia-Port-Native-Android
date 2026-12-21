@@ -2,6 +2,10 @@
 #include <rpworld.h>
 /* RWERROR: rpdbgerr.h's release one, with the world plugin's ID from this folder's rpplugin.h */
 #include <rpdbgerr.h>
+#if defined(PLATFORM_LINUX)
+/* v1.0.4 (v54): the stream's material list is checked where it is built */
+#include "../../../port/linux/platform/rw_stream_validate.h"
+#endif
 
 /* The file's RCS id, which the exe holds with these bytes */
 static const char rcsid[] = "@@(#)$Id: //RenderWare/RW36Active/rwsdk/world/bamatlst.c#1 $";
@@ -264,6 +268,15 @@ RpMaterialList *_rpMaterialListStreamRead(RwStream *stream, RpMaterialList *matL
         if (len == 0)
             return matList;
 
+#if defined(PLATFORM_LINUX)
+        /* v1.0.4 (v54): a count that is negative, past 16 bits or bigger than its chunk allocated and read anything */
+        if (!PortRwMatListLenOk(len, size))
+        {
+            PortRwStreamReject(PORT_RW_REJECT_MATLIST_LEN, len, (long)size, 0);
+            _rpMaterialListDeinitialize(matList);
+            return NULL;
+        }
+#endif
         if (!_rpMaterialListSetSize(matList, len))
         {
             _rpMaterialListDeinitialize(matList);
@@ -271,6 +284,14 @@ RpMaterialList *_rpMaterialListStreamRead(RwStream *stream, RpMaterialList *matL
         }
 
         matindex = (RwInt32 *)RwMalloc(sizeof(RwInt32) * len, rwMEMHINTDUR_FUNCTION | rwID_MATERIALMODULE);
+#if defined(PLATFORM_LINUX)
+        if (!matindex)
+        {
+            PortRwStreamReject(PORT_RW_REJECT_MATLIST_ALLOC, len, 0, 0);
+            _rpMaterialListDeinitialize(matList);
+            return NULL;
+        }
+#endif
 
         status = RwStreamReadInt32(stream, matindex, sizeof(RwInt32) * len) != NULL;
         if (!status)
@@ -315,6 +336,18 @@ RpMaterialList *_rpMaterialListStreamRead(RwStream *stream, RpMaterialList *matL
             }
             else
             {
+#if defined(PLATFORM_LINUX)
+                /* v1.0.4 (v54): only an entry read before this one is there to share (PC took any slot: one not
+                   filled yet, or past the list, and bumped a refCount through what it held). The entries appended so
+                   far are released by _rpMaterialListDeinitialize, which frees numMaterials of them */
+                if (!PortRwMatListRefOk(matindex[i], i))
+                {
+                    PortRwStreamReject(PORT_RW_REJECT_MATLIST_REF, i, matindex[i], len);
+                    RwFree(matindex);
+                    _rpMaterialListDeinitialize(matList);
+                    return NULL;
+                }
+#endif
                 material = _rpMaterialListGetMaterial(matList, matindex[i]);
                 material->refCount++;
             }

@@ -73,10 +73,16 @@ enum RQCommand
     rqShutdown,
     rqCleanup,
     rqTextureFromBackBuffer,  // PC: the camera's copy into a texture on the GPU (basprigl.cpp)
+#if defined(__ANDROID__)
+    rqWorldBegin, rqHudBegin,
+#endif
     RQC_MAX,
 };
 
 typedef void (*RQCommandFunction)(char *&);
+
+// v1.0.4 (v54): set by the queue's thread when it failed (render_lifecycle.h's FAILED), before it wakes any waiter
+extern int rqFailed;
 
 struct RenderQueue
 {
@@ -99,9 +105,15 @@ struct RenderQueue
     ~RenderQueue();
     char *ProcessCommand(char *curPointer);
     bool Process();
+    int ProcessEx();
     void Reset();
-    void Flush();
-    void Finish();
+    // v1.0.4 (v54): RQ_DONE, or RQ_FAILED (render_lifecycle.h) when the queue's thread could not get its context and
+    // surface back: the queued commands were dropped, not run, and nothing more is drawn
+    int Flush();
+    int Finish();
+    // v1.0.4 (v54): after RQ_FAILED, on the main thread (the queue's thread no longer reads the queue): drop what is
+    // queued
+    void DiscardFailed();
     // Phase 7I: single producer, single consumer. Only this (main) thread moves mainPointer and only the queue's thread
     // moves renderPointer while both run (Reset runs on the queue's thread while the main thread waits in Flush; Grow
     // after a Flush), so the commands are published by one store, not a lock and an atomic add per command (thousands a
@@ -113,7 +125,13 @@ struct RenderQueue
         __atomic_store_n(&mainPointer, mainWorkPointer, __ATOMIC_SEQ_CST);
 
         if (!multiThread)
-            Process();
+        {
+            // v1.0.4 (v54): a failed queue's context is gone: the shutdown's commands are dropped, not run on it
+            if (__atomic_load_n(&rqFailed, __ATOMIC_ACQUIRE))
+                DiscardFailed();
+            else
+                Process();
+        }
         else
             PortRenderQueueWake();  // PC: Android's thread polls (#4654)
 

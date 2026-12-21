@@ -3,7 +3,17 @@
 #pragma once
 
 bool PortImfxEnabled();
+// v1.1.0 (56) P08: true when the minimap is square (radar_shape.h: launcher.conf radarshape=, the hud.txd's radardisc,
+// radarrect.asi): the mask, the blips' clamp and the radar tap follow it
 bool PortRadarRectEnabled();
+// the border round the minimap: 0 hud.txd's radardisc, 1 a native ring, 2 a native square (radar_shape.h Border)
+int PortRadarBorderKind();
+// a point in the radar's -1 .. 1 space is on the minimap (its circle or square)
+bool PortRadarOnRadar(float x, float y);
+// one [radar] line (installation, configured / resolved shape and why, mask, border, scale, screen), the first call
+void PortRadarShapeNote(int width, int height);
+// Radar.cpp: the native ring or square in place of the radardisc (hud.cpp, when PortRadarBorderKind() is not 0)
+void PortRadarDrawNativeBorder();
 bool PortDriverViewEnabled();
 bool PortWidescreenEnabled();
 // v1.0.0: LAYAR LEBAR, live. The launcher's switch (GTASA_PORT_WIDESCREEN) is where it starts; the game's own Display
@@ -42,6 +52,9 @@ float PortHudSafeLeftUnits(float screenWidth, float screenHeight);
 // in-game HUD draws with the widescreen fix on (PortHudBegin/PortHudEnd)
 float PortHudMultX(float width, float height);
 float PortHudMultY(float width, float height);
+// v1.0.4 (v54): the sniper scope's texture and black borders from one layout (sniper_scope.h)
+#include "sniper_scope.h"
+void PortSniperScopeLayout(float width, float height, float size, PortSniperScope *out);
 void PortHudBegin();
 void PortHudEnd();
 // for what inside the HUD keeps the stretched mapping (script text); returns what to pass to PortHudResume

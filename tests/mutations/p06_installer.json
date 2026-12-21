@@ -1,0 +1,281 @@
+[
+ {
+  "id": "M06-native-link-extracted",
+  "covers": "REG-135",
+  "kind": "cpp",
+  "suite": "mod_archive",
+  "file": "port/linux/platform/mod_archive.cpp",
+  "find": "        if (TypeOf(e) != ENTRY_FILE)\n            return Fail(r.a_, ERR_BAD_REQUEST, index);\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-native-entry-limit",
+  "covers": "REG-135",
+  "kind": "cpp",
+  "suite": "mod_archive",
+  "file": "port/linux/platform/mod_archive.cpp",
+  "find": "if (count > limits.maxEntryBytes || total > limits.maxTotalBytes)",
+  "replace": "if (total > limits.maxTotalBytes)"
+ },
+ {
+  "id": "M06-native-total-limit",
+  "covers": "REG-135",
+  "kind": "cpp",
+  "suite": "mod_archive",
+  "file": "port/linux/platform/mod_archive.cpp",
+  "find": "if (count > limits.maxEntryBytes || total > limits.maxTotalBytes)",
+  "replace": "if (count > limits.maxEntryBytes)"
+ },
+ {
+  "id": "M06-native-overwrites",
+  "covers": "REG-135",
+  "kind": "cpp",
+  "suite": "mod_archive",
+  "file": "port/linux/platform/mod_archive.cpp",
+  "find": "O_WRONLY | O_CREAT | O_EXCL | GTAIND_NOFOLLOW",
+  "replace": "O_WRONLY | O_CREAT | O_TRUNC"
+ },
+ {
+  "id": "M06-native-password-as-corrupt",
+  "covers": "REG-135",
+  "kind": "cpp",
+  "suite": "mod_archive",
+  "file": "port/linux/platform/mod_archive.cpp",
+  "find": "    if (strstr(text, \"ncrypt\") || strstr(text, \"assphrase\"))\n        return ERR_PASSWORD;\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-native-split-rar-missed",
+  "covers": "REG-135",
+  "kind": "cpp",
+  "suite": "mod_archive",
+  "file": "port/linux/platform/mod_archive.cpp",
+  "find": "        if (got > 0 && IsRarVolume(head, (size_t)got))\n            return ERR_MULTIVOLUME;\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-native-no-cancel",
+  "covers": "REG-135",
+  "kind": "cpp",
+  "suite": "mod_archive",
+  "file": "port/linux/platform/mod_archive.cpp",
+  "find": "            if (control.cancel && *control.cancel)\n            {\n                error = ERR_CANCELLED;\n                break;\n            }\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-native-partial-kept",
+  "covers": "REG-135",
+  "kind": "cpp",
+  "suite": "mod_archive",
+  "file": "port/linux/platform/mod_archive.cpp",
+  "find": "    if (!ok || !closed)\n        unlink(paths_[current_].c_str());\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-native-encrypted-read",
+  "covers": "REG-135",
+  "kind": "cpp",
+  "suite": "mod_archive",
+  "file": "port/linux/platform/mod_archive.cpp",
+  "find": "        if (archive_entry_is_encrypted(e))\n            return Fail(r.a_, ERR_PASSWORD, index);\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-java-dotdot",
+  "covers": "REG-136",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstallPlanner.java",
+  "find": "            if (part.equals(\"..\")) {\n                why[0] = \"naik folder (..)\";\n                return null;\n            }\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-java-absolute",
+  "covers": "REG-136",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstallPlanner.java",
+  "find": "        if (n.startsWith(\"/\")) {\n            why[0] = \"path absolut\";\n            return null;\n        }\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-java-link-installed",
+  "covers": "REG-136",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstallPlanner.java",
+  "find": "            } else if (e.type == ModArchive.LINK) {",
+  "replace": "            } else if (false) {"
+ },
+ {
+  "id": "M06-java-inside-trusting",
+  "covers": "REG-136",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstallPlanner.java",
+  "find": "            if (!fCan.equals(rootCan + tail))\n                return null;\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-java-case-duplicate",
+  "covers": "REG-136",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstallPlanner.java",
+  "find": "            String key = lower(it.dest);\n            if (!taken.add(key)) {",
+  "replace": "            String key = it.dest;\n            if (!taken.add(key)) {"
+ },
+ {
+  "id": "M06-java-windows-installed",
+  "covers": "REG-137",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstallPlanner.java",
+  "find": "        if (WINDOWS_EXT.contains(e)) {",
+  "replace": "        if (false) {"
+ },
+ {
+  "id": "M06-java-original-replaced",
+  "covers": "REG-137",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstallPlanner.java",
+  "find": "            it.dest = anchorName(game, \"modloader\") + \"/\" + plan.modName + \"/\" + path;",
+  "replace": "            it.dest = path;"
+ },
+ {
+  "id": "M06-java-encrypted-planned",
+  "covers": "REG-136",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstallPlanner.java",
+  "find": "            if (it.entry.encrypted) {",
+  "replace": "            if (false) {"
+ },
+ {
+  "id": "M06-java-no-ratio",
+  "covers": "REG-136",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstallPlanner.java",
+  "find": "&& total / archiveSize > MAX_RATIO)",
+  "replace": "&& false)"
+ },
+ {
+  "id": "M06-java-no-consent",
+  "covers": "REG-138",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstaller.java",
+  "find": "        if (plan.count(ModInstallPlanner.Action.OVERWRITE) > 0 && !overwrite)\n            return out.fail(\"perlu persetujuan untuk menimpa file\");\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-java-no-backup",
+  "covers": "REG-138",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstaller.java",
+  "find": "                        || !ModFiles.move(dest, backup, null)) {",
+  "replace": "                        || !dest.delete()) {"
+ },
+ {
+  "id": "M06-java-no-policy-first",
+  "covers": "REG-140",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstaller.java",
+  "find": "            if (!policy.present && !PluginScanner.firstPolicy(PluginScanner.scan(game, abi64, true)).write(game)) {",
+  "replace": "            if (false) {"
+ },
+ {
+  "id": "M06-java-uninstall-changed",
+  "covers": "REG-139",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstaller.java",
+  "find": "            else if (!f.sha.equals(ModFiles.sha256(dest)))\n                lines.add(\"dipertahankan (sudah diubah): \" + f.path);\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-java-uninstall-shared",
+  "covers": "REG-139",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstaller.java",
+  "find": "            if (others.contains(ModInstallPlanner.lower(f.path)))\n                lines.add(\"dipertahankan (dipakai mod lain): \" + f.path);\n            else if (dest == null)",
+  "replace": "            if (dest == null)"
+ },
+ {
+  "id": "M06-java-manifest-trusted",
+  "covers": "REG-139",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModManifest.java",
+  "find": "        if (c == null || !c.equals(path) || c.indexOf('/') < 0)\n            return false;",
+  "replace": "        if (c == null)\n            return true;"
+ },
+ {
+  "id": "M06-java-no-recovery",
+  "covers": "REG-138",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstaller.java",
+  "find": "                    rollBack(game, steps, lines);\n                    lines.add(\"instalasi yang terputus dibatalkan (\" + tx + \")\");",
+  "replace": "                    lines.add(\"instalasi yang terputus dibatalkan (\" + tx + \")\");"
+ },
+ {
+  "id": "M06-java-commit-undone",
+  "covers": "REG-138",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstaller.java",
+  "find": "        if (!ModManifest.validId(modId))\n            return false;\n        ModManifest m = ModManifest.parse(",
+  "replace": "        if (true)\n            return false;\n        ModManifest m = ModManifest.parse("
+ },
+ {
+  "id": "M06-java-listing-lenient",
+  "covers": "REG-141",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModArchive.java",
+  "find": "            if (f.length != 4)\n                return new Listing(\"corrupt\", head[1], new ArrayList<Entry>());",
+  "replace": "            if (f.length != 4)\n                continue;"
+ },
+ {
+  "id": "M06-java-own-replace-unchecked",
+  "covers": "REG-138",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstallPlanner.java",
+  "find": "if (mine != null && !ownerOf.containsKey(key) && mine.sha.equals(ModFiles.sha256(dest))) {",
+  "replace": "if (mine != null) {"
+ },
+ {
+  "id": "M06-java-link-on-the-way",
+  "covers": "REG-136",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModInstallPlanner.java",
+  "find": "                if (Links.is(part))\n                    return null;\n",
+  "replace": ""
+ },
+ {
+  "id": "M06-ui-install-on-ui-thread",
+  "covers": "REG-141",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        libraryWork.execute(() -> {\n            modArchive.cancel(false);",
+  "replace": "        handler.post(() -> {\n            modArchive.cancel(false);"
+ },
+ {
+  "id": "M06-ui-copy-on-ui-thread",
+  "covers": "REG-141",
+  "kind": "java",
+  "suite": "ModInstaller",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        libraryWork.execute(() -> {\n            String error = null;\n            File copy = null;",
+  "replace": "        handler.post(() -> {\n            String error = null;\n            File copy = null;"
+ }
+]

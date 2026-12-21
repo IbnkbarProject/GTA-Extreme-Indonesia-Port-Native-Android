@@ -1,0 +1,425 @@
+[
+ {
+  "id": "M08-allowed-dotdot",
+  "covers": "REG-151",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "part.isEmpty() || part.equals(\".\") || part.equals(\"..\") || part.startsWith(\".\")",
+  "replace": "part.isEmpty() || part.equals(\".\")"
+ },
+ {
+  "id": "M08-save-slot-9",
+  "covers": "REG-151",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "\"user/gtasasf[1-8]\\\\.b\"",
+  "replace": "\"user/gtasasf[1-9]\\\\.b\""
+ },
+ {
+  "id": "M08-lua-scripts",
+  "covers": "REG-151",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "return LUA_INI.matcher(p).matches() ||",
+  "replace": "return p.endsWith(\".lua\") || LUA_INI.matcher(p).matches() ||"
+ },
+ {
+  "id": "M08-checksum-ignored",
+  "covers": "REG-152",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "s.checksumOk = (sum & 0xffffffffL) == stored;",
+  "replace": "s.checksumOk = true;"
+ },
+ {
+  "id": "M08-checksum-includes-tail",
+  "covers": "REG-152",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "for (int i = 0; i < b.length - 4; i++)\n                sum += b[i] & 0xff;",
+  "replace": "for (int i = 0; i < b.length; i++)\n                sum += b[i] & 0xff;"
+ },
+ {
+  "id": "M08-size-unchecked",
+  "covers": "REG-152",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "s.sizeOk = b.length == SAVE_SIZE;",
+  "replace": "s.sizeOk = b.length > 8;"
+ },
+ {
+  "id": "M08-mission-offset",
+  "covers": "REG-152",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "for (int i = 9; i < 9 + 100 && b[i] != 0; i++) {",
+  "replace": "for (int i = 5; i < 5 + 100 && b[i] != 0; i++) {"
+ },
+ {
+  "id": "M08-copy-unverified",
+  "covers": "REG-153",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "        if (!sha.equals(ModFiles.sha256(to))) {\n            to.delete();\n            return false;\n        }\n        return true;",
+  "replace": "        return true;"
+ },
+ {
+  "id": "M08-skip-unchanged-always",
+  "covers": "REG-153",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "                    if (sameFiles(b.files, recs))\n                        return new Result(null, null);",
+  "replace": "                    return new Result(null, null);"
+ },
+ {
+  "id": "M08-partial-listed",
+  "covers": "REG-153",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": " && !d.getName().endsWith(\".partial\"))",
+  "replace": ")"
+ },
+ {
+  "id": "M08-verify-skips-hash",
+  "covers": "REG-153",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "            if (!f.sha.equals(ModFiles.sha256(copy)))\n                return \"file cadangan berubah atau rusak: \" + f.path;",
+  "replace": ""
+ },
+ {
+  "id": "M08-manifest-path-trusted",
+  "covers": "REG-153",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "            if (!allowed(b.category, path) || !sha.matches",
+  "replace": "            if (path.isEmpty() || !sha.matches"
+ },
+ {
+  "id": "M08-restore-no-preback",
+  "covers": "REG-154",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "        Result pre = backup(game, installationId, b.category, \"pre-restore\", false, now);",
+  "replace": "        Result pre = new Result(null, null);"
+ },
+ {
+  "id": "M08-restore-no-rollback",
+  "covers": "REG-154",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "                target.delete();\n                if (old != null)\n                    old.renameTo(target);",
+  "replace": "                target.delete();"
+ },
+ {
+  "id": "M08-restore-foreign-ok",
+  "covers": "REG-154",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "        if (!origin.equals(installationId == null ? \"\" : installationId) && !allowForeign)",
+  "replace": "        if (false)"
+ },
+ {
+  "id": "M08-restore-ignores-choice",
+  "covers": "REG-154",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "            if (only == null || only.contains(f.path))",
+  "replace": "            if (true)"
+ },
+ {
+  "id": "M08-restore-unverified",
+  "covers": "REG-154",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "        String bad = verify(b);\n        if (bad != null)\n            return new Result(null, bad);\n        String origin",
+  "replace": "        String origin"
+ },
+ {
+  "id": "M08-prune-manual",
+  "covers": "REG-155",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "            if (b.category != c || !(b.kind.equals(\"auto\") || b.kind.equals(\"pre-restore\")))",
+  "replace": "            if (b.category != c)"
+ },
+ {
+  "id": "M08-delete-outside",
+  "covers": "REG-155",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "            if (!dir.getCanonicalPath().startsWith(root) || ModInstallPlanner.Links.is(dir))\n                return false;",
+  "replace": ""
+ },
+ {
+  "id": "M08-import-any-first",
+  "covers": "REG-156",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "                    if (!name.equals(\"manifest.json\"))\n                        return fail(game, partial, \"bukan cadangan GTA IND: manifest.json bukan yang pertama\");",
+  "replace": ""
+ },
+ {
+  "id": "M08-import-hash-unchecked",
+  "covers": "REG-156",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "                if (!rec.sha.equals(sha256(data)))\n                    return fail(game, partial, \"hash file tidak cocok: \" + path);",
+  "replace": ""
+ },
+ {
+  "id": "M08-import-incomplete-ok",
+  "covers": "REG-156",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "        if (got.size() != manifest.files.size())\n            return fail(game, partial, \"arsip tidak lengkap\");",
+  "replace": ""
+ },
+ {
+  "id": "M08-import-forgets-origin",
+  "covers": "REG-156",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "        b.fromInstallation = manifest.fromInstallation.isEmpty() ? manifest.installationId : manifest.fromInstallation;",
+  "replace": "        b.fromInstallation = installationId == null ? \"\" : installationId;"
+ },
+ {
+  "id": "M08-marker-any-session",
+  "covers": "REG-157",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SessionTracker.java",
+  "find": "        if (crash != null && launch.sessionId.equals(crash.get(\"session\")))",
+  "replace": "        if (crash != null)"
+ },
+ {
+  "id": "M08-background-is-crash",
+  "covers": "REG-157",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SessionTracker.java",
+  "find": "            case \"background\":\n                return new Verdict(Outcome.ANDROID_KILL, stage, \"\");",
+  "replace": "            case \"background\":\n                return new Verdict(Outcome.SUSPECTED, stage, \"\");"
+ },
+ {
+  "id": "M08-stale-session-trusted",
+  "covers": "REG-157",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SessionTracker.java",
+  "find": "        if (s == null || !launch.sessionId.equals(MiniJson.str(s, \"sessionId\", \"\")))",
+  "replace": "        if (s == null)"
+ },
+ {
+  "id": "M08-suspected-is-normal",
+  "covers": "REG-157",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SessionTracker.java",
+  "find": "            case \"in-game\":\n            case \"menu\":\n                return new Verdict(Outcome.SUSPECTED, stage, \"berhenti saat di layar tanpa laporan crash\");",
+  "replace": "            case \"in-game\":\n            case \"menu\":\n                return new Verdict(Outcome.NORMAL, stage, \"\");"
+ },
+ {
+  "id": "M08-record-twice",
+  "covers": "REG-158",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SessionTracker.java",
+  "find": "            if (r.sessionId.equals(launch.sessionId))\n                return null;",
+  "replace": ""
+ },
+ {
+  "id": "M08-crash-promotes",
+  "covers": "REG-158",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SessionTracker.java",
+  "find": "        if ((v.outcome == Outcome.NORMAL || v.outcome == Outcome.ANDROID_KILL)\n                && launch.sessionId.equals(AtomicText.read(new File(game, LAUNCH_SESSION)))) {",
+  "replace": "        if (true) {"
+ },
+ {
+  "id": "M08-repeat-any-install",
+  "covers": "REG-158",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SessionTracker.java",
+  "find": "            if (!r.installationId.equals(installationId == null ? \"\" : installationId))\n                continue;",
+  "replace": ""
+ },
+ {
+  "id": "M08-log-unbounded",
+  "covers": "REG-158",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SessionTracker.java",
+  "find": "        for (int i = Math.max(0, all.size() - KEEP_LINES); i < all.size(); i++)",
+  "replace": "        for (int i = 0; i < all.size(); i++)"
+ },
+ {
+  "id": "M08-auto-daily-always",
+  "covers": "REG-161",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "            case AUTO_DAILY: return lastAuto <= 0 || now < lastAuto || now - lastAuto >= DAY_MS;",
+  "replace": "            case AUTO_DAILY: return true;"
+ },
+ {
+  "id": "M08-auto-no-prune",
+  "covers": "REG-161",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/SaveManager.java",
+  "find": "            prune(game, installationId, c, keep(keep));\n",
+  "replace": ""
+ },
+ {
+  "id": "M08-ui-backup-after-scan",
+  "covers": "REG-162",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "            List<String> backedUp = SaveManager.autoBackup(dir, installationId, autoMode, keep,\n                    System.currentTimeMillis());\n",
+  "replace": ""
+ },
+ {
+  "id": "M08-ui-safe-mode-sticks",
+  "covers": "REG-162",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        safeModeOnce = false;  // v1.1.0 (55) P08: Safe Mode is for one session only\n",
+  "replace": ""
+ },
+ {
+  "id": "M08-ui-restore-while-running",
+  "covers": "REG-162",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        if (gameProcessRunning()) {\n            showResult(title, \"Game sedang berjalan. Tutup game dulu (save bisa sedang ditulis).\");\n            return;\n        }\n",
+  "replace": ""
+ },
+ {
+  "id": "M08-ui-safe-profile-promoted",
+  "covers": "REG-162",
+  "kind": "java",
+  "suite": "SaveRecovery",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        if (launch.safeMode)\n            SessionTracker.forgetLaunchProfile(dir);\n        else\n            SessionTracker.rememberLaunchProfile(dir, launch.sessionId);",
+  "replace": "        SessionTracker.rememberLaunchProfile(dir, launch.sessionId);"
+ },
+ {
+  "id": "M08-native-background-ignored",
+  "covers": "REG-159",
+  "kind": "cpp",
+  "suite": "session_stage",
+  "file": "port/linux/platform/session_stage.h",
+  "find": "    bool Background(bool paused)\n    {\n        int before = Visible();\n        background = paused;",
+  "replace": "    bool Background(bool paused)\n    {\n        int before = Visible();\n        background = false && paused;"
+ },
+ {
+  "id": "M08-native-exit-not-final",
+  "covers": "REG-159",
+  "kind": "cpp",
+  "suite": "session_stage",
+  "file": "port/linux/platform/session_stage.h",
+  "find": "        if (foreground != EXIT)\n            foreground = stage;",
+  "replace": "        foreground = stage;"
+ },
+ {
+  "id": "M08-native-json-key",
+  "covers": "REG-159",
+  "kind": "cpp",
+  "suite": "session_stage",
+  "file": "port/linux/platform/session_stage.h",
+  "find": "\"{\\\"schema\\\": 1, \\\"sessionId\\\": \\\"\"",
+  "replace": "\"{\\\"schema\\\": 1, \\\"session\\\": \\\"\""
+ },
+ {
+  "id": "M08-native-marker-signal",
+  "covers": "REG-159",
+  "kind": "cpp",
+  "suite": "session_stage",
+  "file": "port/linux/platform/session_stage.h",
+  "find": "    const char *label = \"\\nsignal=\";",
+  "replace": "    const char *label = \"\\nsig=\";"
+ },
+ {
+  "id": "M08-native-marker-overrun",
+  "covers": "REG-159",
+  "kind": "cpp",
+  "suite": "session_stage",
+  "file": "port/linux/platform/session_stage.h",
+  "find": "    while (d > 0 && n < cap)\n        out[n++] = digits[--d];",
+  "replace": "    while (d > 0)\n        out[n++] = digits[--d];"
+ },
+ {
+  "id": "M08-native-marker-late",
+  "covers": "REG-160",
+  "kind": "cpp",
+  "suite": "session_stage",
+  "file": "port/linux/platform/osw_linux.cpp",
+  "find": "    crashThread = pthread_self();\n    // v1.1.0 (55) P08: the launcher's proof of this crash, first, in case the walk below faults\n    PortSessionCrashMarker(signal);\n",
+  "replace": "    crashThread = pthread_self();\n"
+ },
+ {
+  "id": "M08-native-no-pause",
+  "covers": "REG-160",
+  "kind": "cpp",
+  "suite": "session_stage",
+  "file": "port/linux/platform/osw_linux.cpp",
+  "find": "    PortSessionBackground(paused);  // v1.1.0 (55) P08: a kill from here on is Android's",
+  "replace": ""
+ },
+ {
+  "id": "M08-native-no-exit",
+  "covers": "REG-160",
+  "kind": "cpp",
+  "suite": "session_stage",
+  "file": "port/linux/platform/osw_linux.cpp",
+  "find": "    PortSessionStage(session_stage::EXIT);  // v1.1.0 (55) P08: a normal end, written before the process goes\n",
+  "replace": ""
+ },
+ {
+  "id": "M08-native-exit-async",
+  "covers": "REG-160",
+  "kind": "cpp",
+  "suite": "session_stage",
+  "file": "port/linux/platform/plugin_runtime.cpp",
+  "find": "        gPendingSession.clear();\n        WriteAtomic(gRoot, \"session.json\", json);\n        return;",
+  "replace": "        gPendingSession = json;\n        StartWorker();\n        return;"
+ },
+ {
+  "id": "M08-native-marker-fopen",
+  "covers": "REG-160",
+  "kind": "cpp",
+  "suite": "session_stage",
+  "file": "port/linux/platform/plugin_runtime.cpp",
+  "find": "    int fd = open(gMarkerPath, O_WRONLY | O_CREAT | O_TRUNC, 0664);\n    if (fd < 0)\n        return;\n    if (write(fd, text, n) < 0) {\n    }\n    close(fd);",
+  "replace": "    FILE *f = fopen(gMarkerPath, \"wb\");\n    if (!f)\n        return;\n    fwrite(text, 1, n, f);\n    fclose(f);"
+ }
+]

@@ -1,0 +1,299 @@
+[
+ {
+  "id": "M56-P06-publish-split-seq",
+  "covers": "REG-207",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "        __atomic_store_n(&fields_[3], (int)s.caps, __ATOMIC_RELAXED);\n",
+  "replace": "        __atomic_store_n(&sequence_, seq + 2, __ATOMIC_RELEASE);\n        __atomic_store_n(&fields_[3], (int)s.caps, __ATOMIC_RELAXED);\n"
+ },
+ {
+  "id": "M56-P06-publish-stale-caps",
+  "covers": "REG-207",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "        __atomic_store_n(&fields_[3], (int)s.caps, __ATOMIC_RELAXED);",
+  "replace": "        __atomic_store_n(&fields_[3], (int)last_.caps, __ATOMIC_RELAXED);"
+ },
+ {
+  "id": "M56-P06-extra-not-posted",
+  "covers": "REG-207",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "    c.extra = !c.legacy && (before.caps != now.caps || before.category != now.category || before.model != now.model);",
+  "replace": "    c.extra = !c.legacy && before.caps != now.caps;"
+ },
+ {
+  "id": "M56-P06-first-frame-silent",
+  "covers": "REG-207",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "            c.legacy = true;\n            c.extra = false;",
+  "replace": "            c.legacy = false;\n            c.extra = false;"
+ },
+ {
+  "id": "M56-P06-read-before-first",
+  "covers": "REG-207",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "            if (before == 0 || (before & 1))",
+  "replace": "            if (before & 1)"
+ },
+ {
+  "id": "M56-P06-jetpack-drop-walking",
+  "covers": "REG-206",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "        if (p.standing && p.slowerThanWalk)",
+  "replace": "        if (p.standing)"
+ },
+ {
+  "id": "M56-P06-open-without-parachute",
+  "covers": "REG-206",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "            caps |= CAP_FREEFALL;\n            if (p.haveParachute)\n                caps |= CAP_PARACHUTE_OPEN_ALLOWED;",
+  "replace": "            caps |= CAP_FREEFALL;\n            caps |= CAP_PARACHUTE_OPEN_ALLOWED;"
+ },
+ {
+  "id": "M56-P06-dive-while-crawl",
+  "covers": "REG-206",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "        if (p.swimState == kSwimIdle || p.swimState == kSwimBreast)",
+  "replace": "        if (p.swimState <= kSwimCrawl)"
+ },
+ {
+  "id": "M56-P06-rustler-circle",
+  "covers": "REG-205",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "    case MODEL_RUSTLER:  // L1 only: guns\n    case MODEL_SEASPAR:\n    case MODEL_RCBARON:\n        caps |= CAP_VEHICLE_SECONDARY;",
+  "replace": "    case MODEL_RUSTLER:  // L1 only: guns\n    case MODEL_SEASPAR:\n    case MODEL_RCBARON:\n        caps |= CAP_VEHICLE_SECONDARY | CAP_VEHICLE_ARMED;"
+ },
+ {
+  "id": "M56-P06-hydraulics-over-special",
+  "covers": "REG-205",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "        if (v.hydraulics && !HasOwnSpecialControl(v.model))",
+  "replace": "        if (v.hydraulics)"
+ },
+ {
+  "id": "M56-P06-passenger-nos",
+  "covers": "REG-205",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "    if (!v.driver)\n        return caps;  // the rest is the driver's",
+  "replace": "    if (!v.driver && !v.passenger)\n        return caps;"
+ },
+ {
+  "id": "M56-P06-nos-on-bike",
+  "covers": "REG-205",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "        if (v.nos)\n            caps |= CAP_NOS;\n",
+  "replace": "        if (v.nos)\n            caps |= CAP_NOS;\n    }\n    if (v.nos)\n    {\n        caps |= CAP_NOS;\n"
+ },
+ {
+  "id": "M56-P06-zoom-on-l2",
+  "covers": "REG-208",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_actions.h",
+  "find": "            o.buttons |= Bit(mode == 2 ? PB_TRIANGLE : PB_SQUARE);",
+  "replace": "            o.buttons |= Bit(mode == 2 ? PB_TRIANGLE : PB_L2);"
+ },
+ {
+  "id": "M56-P06-brake-moves-x",
+  "covers": "REG-208",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_actions.h",
+  "find": "        case ACT_PARACHUTE_BRAKE:  // the scripts' \"LeftStickY > 100\" (parachute.scm +0xEAF): Y only\n            SetAxis(o, AX_LEFT_Y, kStickFull - 1);",
+  "replace": "        case ACT_PARACHUTE_BRAKE:\n            SetAxis(o, AX_LEFT_Y, kStickFull - 1);\n            SetAxis(o, AX_LEFT_X, 0);"
+ },
+ {
+  "id": "M56-P06-brake-wrong-sign",
+  "covers": "REG-208",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_actions.h",
+  "find": "        case ACT_PARACHUTE_BRAKE:  // the scripts' \"LeftStickY > 100\" (parachute.scm +0xEAF): Y only\n            SetAxis(o, AX_LEFT_Y, kStickFull - 1);",
+  "replace": "        case ACT_PARACHUTE_BRAKE:\n            SetAxis(o, AX_LEFT_Y, -kStickFull);"
+ },
+ {
+  "id": "M56-P06-nitro-presses-circle",
+  "covers": "REG-208",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_actions.h",
+  "find": "        case ACT_NITRO:\n            o.nitro = true;",
+  "replace": "        case ACT_NITRO:\n            o.nitro = true;\n            o.buttons |= Bit(PB_CIRCLE);"
+ },
+ {
+  "id": "M56-P06-no-capability-gate",
+  "covers": "REG-208",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_actions.h",
+  "find": "    unsigned need = NeededCaps(action);\n    if ((s.caps & need) != need)\n        return false;",
+  "replace": "    unsigned need = NeededCaps(action);\n    (void)need;"
+ },
+ {
+  "id": "M56-P06-cutscene-acts",
+  "covers": "REG-208",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_actions.h",
+  "find": "    if ((s.legacy & (kLegacyNotPlaying | kLegacyCutscene)) != 0)",
+  "replace": "    if ((s.legacy & kLegacyNotPlaying) != 0)"
+ },
+ {
+  "id": "M56-P06-mode3-dive-circle",
+  "covers": "REG-208",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_actions.h",
+  "find": "            o.buttons |= Bit(mode == 2 ? PB_CROSS : mode == 3 ? PB_R1 : PB_CIRCLE);",
+  "replace": "            o.buttons |= Bit(mode == 2 ? PB_CROSS : PB_CIRCLE);"
+ },
+ {
+  "id": "M56-P06-opposites-no-cancel",
+  "covers": "REG-208",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_actions.h",
+  "find": "    if (bike)\n        o.axis[AX_LEFT_Y] = 0;",
+  "replace": "    (void)bike;"
+ },
+ {
+  "id": "M56-P06-wheelie-on-car",
+  "covers": "REG-208",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_actions.h",
+  "find": "        return s.category == CAT_MOTORBIKE || s.category == CAT_BICYCLE;",
+  "replace": "        return s.category != CAT_NONE;"
+ },
+ {
+  "id": "M56-P06-owner-release-all",
+  "covers": "REG-209",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/pad_owner.h",
+  "find": "        if (owner >= 0 && owner < OWNER_COUNT)\n            __atomic_store_n(&masks_[owner], 0u, __ATOMIC_RELAXED);",
+  "replace": "        (void)owner;\n        ReleaseAll();"
+ },
+ {
+  "id": "M56-P06-overlay-release-everyone",
+  "covers": "REG-211",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_input.cpp",
+  "find": "extern \"C\" void PortScriptPadReleaseAll(void)\n{\n    gOwners.Release(pad_owner::OWNER_OVERLAY);",
+  "replace": "extern \"C\" void PortScriptPadReleaseAll(void)\n{\n    gOwners.ReleaseAll();"
+ },
+ {
+  "id": "M56-P06-near-scan-every-frame",
+  "covers": "REG-210",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/native_state.h",
+  "find": "    return !everScanned || stateChanged || (unsigned)(nowMs - lastMs) >= kNearScanMs;",
+  "replace": "    (void)nowMs;\n    (void)lastMs;\n    (void)everScanned;\n    (void)stateChanged;\n    return true;"
+ },
+ {
+  "id": "M56-P06-osw-padstate-back",
+  "covers": "REG-211",
+  "kind": "cpp",
+  "suite": "native_state",
+  "file": "port/linux/platform/osw_linux.cpp",
+  "find": "                    if (change == 1)\n                        SDL_AndroidSendMessage(0x8001, now);",
+  "replace": "                    if (change != 0)\n                        SDL_AndroidSendMessage(0x8001, now);"
+ },
+ {
+  "id": "M56-P06-pad-axes-unapplied",
+  "covers": "REG-211",
+  "kind": "cppsrc",
+  "suite": "native_state",
+  "file": "src/Game/Core/Pad.cpp",
+  "find": "        if (axisMask & 2u)\n            NewState.LeftStickY = (int16)axes[1];\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P06-nitro-unguarded-look",
+  "covers": "REG-211",
+  "kind": "cppsrc",
+  "suite": "native_state",
+  "file": "src/Game/Vehicles/Automobile.cpp",
+  "find": "            (pPad &&\n             (pPad->GetCarGunFired() ||\n              (PortNativeNitroRequested() && pPad == CPad::GetPad(0) && !pPad->DisablePlayerControls)) &&\n             !pPad->GetLookLeft() && !pPad->GetLookRight() && !pPad->GetLookBehindForCar()))",
+  "replace": "            (pPad && (pPad->GetCarGunFired() && !pPad->GetLookLeft() && !pPad->GetLookRight() &&\n             !pPad->GetLookBehindForCar())) || PortNativeNitroRequested())"
+ },
+ {
+  "id": "M56-P06-java-gate-accepts-old",
+  "covers": "REG-213",
+  "kind": "java",
+  "suite": "InputContract",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/InputContract.java",
+  "find": "            if (applied != Integer.MIN_VALUE && s.seq - applied <= 0)\n                return false;",
+  "replace": "            if (applied != Integer.MIN_VALUE && s.seq == applied)\n                return false;"
+ },
+ {
+  "id": "M56-P06-java-legacy-unmasked",
+  "covers": "REG-213",
+  "kind": "java",
+  "suite": "InputContract",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/InputContract.java",
+  "find": "            return new Snapshot(f[F_SEQ], f[F_LEGACY] & LEGACY_MASK, f[F_CAPS], f[F_CATEGORY], f[F_MODEL]);",
+  "replace": "            return new Snapshot(f[F_SEQ], f[F_LEGACY], f[F_CAPS], f[F_CATEGORY], f[F_MODEL]);"
+ },
+ {
+  "id": "M56-P06-java-cap-drift",
+  "covers": "REG-212",
+  "kind": "java",
+  "suite": "InputContract",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/InputContract.java",
+  "find": "    static final int CAP_LOOK_SIDEWAYS = 1 << 22;",
+  "replace": "    static final int CAP_LOOK_SIDEWAYS = 1 << 25;"
+ },
+ {
+  "id": "M56-P06-java-action-drift",
+  "covers": "REG-212",
+  "kind": "java",
+  "suite": "InputContract",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/InputContract.java",
+  "find": "ACT_NITRO = 16,",
+  "replace": "ACT_NITRO = 17,"
+ },
+ {
+  "id": "M56-P06-java-legacy-only-sticky",
+  "covers": "REG-213",
+  "kind": "java",
+  "suite": "InputContract",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/InputContract.java",
+  "find": "                applied = Integer.MIN_VALUE;  // the next real snapshot applies whatever its number\n",
+  "replace": ""
+ },
+ {
+  "id": "M56-P06-nitro-any-pad",
+  "covers": "REG-211",
+  "kind": "cppsrc",
+  "suite": "native_state",
+  "file": "src/Game/Vehicles/Automobile.cpp",
+  "find": "(PortNativeNitroRequested() && pPad == CPad::GetPad(0) && !pPad->DisablePlayerControls)",
+  "replace": "(PortNativeNitroRequested() && !pPad->DisablePlayerControls)"
+ }
+]

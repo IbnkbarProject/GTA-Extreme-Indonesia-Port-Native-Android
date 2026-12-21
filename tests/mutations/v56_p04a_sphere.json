@@ -1,0 +1,137 @@
+[
+ {
+  "id": "M56-0AE2-no-pass-wrecked",
+  "covers": "REG-201",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "    if (q.kind != KIND_OBJECT)\n        q.pass = reader.Int();",
+  "replace": "    if (q.kind == KIND_PED)\n        q.pass = reader.Int();"
+ },
+ {
+  "id": "M56-0AE3-reads-pass",
+  "covers": "REG-201",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "    if (q.kind != KIND_OBJECT)\n        q.pass = reader.Int();",
+  "replace": "    q.pass = reader.Int();"
+ },
+ {
+  "id": "M56-pc-shift-extra-operand",
+  "covers": "REG-201,REG-204",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "    q.next = reader.Int();",
+  "replace": "    q.next = reader.Int();\n    reader.Int();"
+ },
+ {
+  "id": "M56-8AE2-ignored",
+  "covers": "REG-201,REG-204",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "    switch (opcode & 0x7FFF)",
+  "replace": "    switch (opcode)"
+ },
+ {
+  "id": "M56-cursor-reset-each-call",
+  "covers": "REG-202",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "    if (!q.next)\n        *cursor = 0;",
+  "replace": "    *cursor = 0;"
+ },
+ {
+  "id": "M56-cursor-no-reset-on-miss",
+  "covers": "REG-202",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "    *cursor = 0;\n    return -1;",
+  "replace": "    return -1;"
+ },
+ {
+  "id": "M56-cursor-stays-on-hit",
+  "covers": "REG-202",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "        *cursor = (unsigned int)(i + 1);",
+  "replace": "        *cursor = (unsigned int)i;"
+ },
+ {
+  "id": "M56-wrecked-always-taken",
+  "covers": "REG-203",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "        return c.fadeOut || (q.pass != 0 && c.wrecked);",
+  "replace": "        return c.fadeOut;"
+ },
+ {
+  "id": "M56-fading-vehicle-taken",
+  "covers": "REG-203",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "        return c.fadeOut || (q.pass != 0 && c.wrecked);",
+  "replace": "        return q.pass != 0 && c.wrecked;"
+ },
+ {
+  "id": "M56-pass-deads-minus-one-ignored",
+  "covers": "REG-203",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "        return q.pass != -1 && (c.player || c.fadeOut || (q.pass != 0 && c.dead));",
+  "replace": "        return c.player || c.fadeOut || (q.pass != 0 && c.dead);"
+ },
+ {
+  "id": "M56-distance-2d",
+  "covers": "REG-203",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "    return dx * dx + dy * dy + dz * dz <= q.radius * q.radius;",
+  "replace": "    (void)dz;\n    return dx * dx + dy * dy <= q.radius * q.radius;"
+ },
+ {
+  "id": "M56-radius-1000-off",
+  "covers": "REG-203",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo_sphere_enum.h",
+  "find": "    if (q.radius >= 1000.0f)\n        return true;",
+  "replace": ""
+ },
+ {
+  "id": "M56-cleo-old-param-read",
+  "covers": "REG-201",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "        cleo_sphere::Query query = cleo_sphere::ReadQuery(opcode, reader);",
+  "replace": "        cleo_sphere::Query query = cleo_sphere::ReadQuery(opcode, reader);\n        (void)ParamInt(script);"
+ },
+ {
+  "id": "M56-cleo-cursor-not-saved",
+  "covers": "REG-201",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "        *last = (UInt32)cursor;\n",
+  "replace": "        (void)cursor;\n"
+ },
+ {
+  "id": "M56-cleo-wrecked-not-read",
+  "covers": "REG-203",
+  "kind": "cpp",
+  "suite": "cleo_sphere_enum",
+  "file": "port/linux/platform/cleo.cpp",
+  "find": "        c.wrecked = vehicle->GetStatus() == STATUS_WRECKED;\n",
+  "replace": ""
+ }
+]

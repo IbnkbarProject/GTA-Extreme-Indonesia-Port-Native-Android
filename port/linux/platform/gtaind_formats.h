@@ -272,6 +272,19 @@ inline float WsRadarWidthUnits(const WidescreenConfig &config, float height, flo
     return heightPixels * (scale / WS_RADAR_CIRCULAR_SCALE) / WsHudMultX(config, height);
 }
 
+// v1.1.0 (56) P08: the port's radar width: the ini's RadarWidthScale when it sets one, else the circular 0.831 (the
+// fix's own default, 0.80354, leaves the radar 3.3% narrower than tall: an oval disc, a square that is not square)
+inline float PortRadarWidthScale(const WidescreenConfig &config)
+{
+    return config.radarWidthScale > 0.0f ? config.radarWidthScale : WS_RADAR_CIRCULAR_SCALE;
+}
+
+inline float PortRadarWidthUnits(const WidescreenConfig &config, float height, float radarHeightUnits)
+{
+    float heightPixels = radarHeightUnits * WsHudMultY(config, height);
+    return heightPixels * (PortRadarWidthScale(config) / WS_RADAR_CIRCULAR_SCALE) / WsHudMultX(config, height);
+}
+
 // ---- radarrect.asi ---------------------------------------------------------
 
 // radarrect.asi's replacement for CRadar::LimitRadarPoint off the map screen: the radar is the square

@@ -5,6 +5,10 @@
 class CRunningScript;
 // Phase 7H: a SET_PLAYER_MODEL the guard refused, for the [skin] log (port/linux/platform/cleo.cpp)
 extern "C" void PortScriptNoteModelReject(CRunningScript *script, int model, const char *why);
+// v1.1.0 (55) P01a: DYOM's broken actor models (port/linux/platform/dyom_recovery.cpp)
+int PortDyomModelForCreate(CRunningScript *script, int model);
+void PortDyomModelCreated(CRunningScript *script, int original, int effective);
+static int gPortPlayerModelOriginal = -1;  // SET_PLAYER_MODEL's model as the script gave it
 #endif
 #include "commands.h"
 #include "conversations.h"
@@ -474,6 +478,10 @@ Int8 CRunningScript::ProcessCommands2500To2599(Int32 CurrCommand)
     case COMMAND_SET_PLAYER_MODEL:
         CollectParameters(2);
 #if defined(PLATFORM_LINUX)
+        // v1.1.0 (55) P01a: DYOM's player skin from a replaced actor model (MPACK5 0x1BCFF: SET_PLAYER_MODEL $PLAYER
+        // $9AEC after its ACTLOAD) is its replacement
+        gPortPlayerModelOriginal = ScriptParams[1];
+        ScriptParams[1] = PortDyomModelForCreate(this, ScriptParams[1]);
         // A stale DYOM picker value must never destroy the player's current clump.
         if ((uint32)ScriptParams[0] >= WORLD_MAX_PLAYERS || !CWorld::Players[ScriptParams[0]].pPed)
         {
@@ -498,6 +506,8 @@ Int8 CRunningScript::ProcessCommands2500To2599(Int32 CurrCommand)
             PortScriptNoteModelReject(this, ScriptParams[1], "its model did not load (no clump)");
             return 0;
         }
+        if (gPortPlayerModelOriginal != ScriptParams[1])
+            PortDyomModelCreated(this, gPortPlayerModelOriginal, ScriptParams[1]);
 #endif
         pPed = CWorld::Players[ScriptParams[0]].pPed;
         {

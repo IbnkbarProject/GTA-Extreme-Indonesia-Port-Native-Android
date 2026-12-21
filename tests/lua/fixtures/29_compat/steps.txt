@@ -1,0 +1,9 @@
+# v62: mimgui scalar aliases, thread args, wait(-1), vector3d, present and lib.* aliases.
+env GTASA_PORT_LUA_IMGUI 1
+reset
+frames 10
+expect_log args ok
+expect_log present called
+expect_draw text Hello 6
+expect_nolog unexpected resume
+env GTASA_PORT_LUA_IMGUI 0

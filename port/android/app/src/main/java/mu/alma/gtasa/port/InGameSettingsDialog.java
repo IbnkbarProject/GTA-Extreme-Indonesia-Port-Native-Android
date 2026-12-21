@@ -38,10 +38,10 @@ final class InGameSettingsDialog {
     private final LinearLayout list;
     private Dialog dialog;
 
-    InGameSettingsDialog(GameActivity activity) {
+    InGameSettingsDialog(GameActivity activity, boolean overlay) {
         this.activity = activity;
         this.prefs = activity.getSharedPreferences(LauncherSettings.PREFS, android.content.Context.MODE_PRIVATE);
-        box = new GtaDialog(activity, "Pengaturan Launcher");
+        box = new GtaDialog(activity, "Pengaturan Launcher", overlay);
         box.cancelable(true);
         list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -73,6 +73,24 @@ final class InGameSettingsDialog {
 
     private void build() {
         section("LIVE — langsung berlaku");
+        slider("Lebar tampilan 3D",80,135,prefs.getInt(LauncherSettings.KEY_WORLD_WIDTH,100),"%", value -> {
+            prefs.edit().putInt(LauncherSettings.KEY_WORLD_WIDTH,value).commit();
+            GameActivity.nativeGameOption(0,value);
+        });
+        slider("Cahaya cat kendaraan",0,100,prefs.getInt(LauncherSettings.KEY_CAR_FILL,100),"%", value -> {
+            prefs.edit().putInt(LauncherSettings.KEY_CAR_FILL,value).commit();
+            GameActivity.nativeGameOption(1,value);
+        });
+        note("Lebar 3D memerlukan Layar Lebar. Cahaya cat memerlukan refleksi kendaraan.");
+        choice("Bentuk tombol melayang",new String[]{"Kapsul","Bulat","Kotak"},new String[]{"pill","circle","square"},
+                prefs.getString("float_form","pill"), value -> {
+            prefs.edit().putString("float_form",value).commit();
+            activity.applyLiveSettings();
+        });
+        slider("Ukuran tombol melayang",60,160,5,prefs.getInt("float_percent",100),"%", value -> {
+            prefs.edit().putInt("float_percent",value).commit();
+            activity.applyLiveSettings();
+        });
         toggle("Auto Aim", "Kamera sentuh mengunci target terdekat saat membidik (geser kamera untuk lepas)",
                 prefs.getBoolean(LauncherSettings.KEY_AUTO_AIM, true), on -> {
                     prefs.edit().putBoolean(LauncherSettings.KEY_AUTO_AIM, on).commit();
@@ -80,6 +98,11 @@ final class InGameSettingsDialog {
                         GameActivity.nativeSetAutoAim(on);
                     } catch (UnsatisfiedLinkError ignored) {
                     }
+                });
+        toggle("Toggle Scope Sniper", "Ketuk tombol bidik sekali untuk mempertahankan scope sniper. Ketuk lagi untuk keluar.",
+                prefs.getBoolean(LauncherSettings.KEY_TOGGLE_SNIPER_SCOPE, false), on -> {
+                    prefs.edit().putBoolean(LauncherSettings.KEY_TOGGLE_SNIPER_SCOPE, on).commit();
+                    activity.applyLiveSettings();
                 });
         toggle("Layar Lebar", "Gambar 16:9 penuh (sama dengan LAYAR LEBAR di menu Display game)",
                 prefs.getBoolean(LauncherSettings.KEY_WIDESCREEN, true), on -> {
@@ -119,9 +142,10 @@ final class InGameSettingsDialog {
                     prefs.edit().putBoolean(LauncherSettings.KEY_GAMEPAD_AUTOHIDE, on).commit();
                     activity.applyLiveSettings();
                 });
-        choice("Mode Keyboard", new String[]{"RINGKAS", "QWERTY", "NUM/FN"},
-                new String[]{ModToolbar.KB_COMPACT, ModToolbar.KB_QWERTY, ModToolbar.KB_EXT},
-                prefs.getString(LauncherSettings.KEY_KB_MODE, ModToolbar.KB_COMPACT), value -> {
+        // v1.1.0 (55) P03: two layouts (RINGKAS is gone; a saved one shows as QWERTY)
+        choice("Mode Keyboard", new String[]{"QWERTY", "NUM/FN"},
+                new String[]{ModToolbar.KB_QWERTY, ModToolbar.KB_EXT},
+                KeyboardModes.normalize(prefs.getString(LauncherSettings.KEY_KB_MODE, null)), value -> {
                     prefs.edit().putString(LauncherSettings.KEY_KB_MODE, value).commit();
                     activity.applyLiveSettings();
                 });
@@ -134,15 +158,30 @@ final class InGameSettingsDialog {
             prefs.edit().putBoolean(LauncherSettings.KEY_FPS, on).commit();
             activity.applyLiveSettings();
         });
+        // v1.1.0 (55) P09: the Performance Monitor, live
+        choice("Monitor Performa", PerfMonitor.MODE_LABELS, new String[]{"0", "1", "2", "3"},
+                String.valueOf(PerfMonitor.mode(prefs.getInt(LauncherSettings.KEY_PERF_MODE, PerfMonitor.OFF))),
+                value -> {
+                    prefs.edit().putInt(LauncherSettings.KEY_PERF_MODE, Integer.parseInt(value)).commit();
+                    activity.applyPerfMonitor(true);
+                });
         toggle("Fullscreen", "Layar penuh sampai ke area notch, bar sistem tersembunyi",
                 prefs.getBoolean(LauncherSettings.KEY_FULLSCREEN, true), on -> {
                     prefs.edit().putBoolean(LauncherSettings.KEY_FULLSCREEN, on).commit();
                     activity.applyFullscreen(on);
                 });
         // v1.0.0 (v43): these three were PERLU RESTART; they apply at once now
-        choice("Bayangan", new String[]{"OFF", "LOW", "HIGH"}, new String[]{"off", "low", "high"},
-                prefs.getString(LauncherSettings.KEY_SHADOWS, LauncherSettings.DEFAULT_SHADOWS), value -> {
-                    prefs.edit().putString(LauncherSettings.KEY_SHADOWS, value).commit();
+        String shadow = prefs.getString(LauncherSettings.KEY_SHADOWS, LauncherSettings.DEFAULT_SHADOWS);
+        try {
+            int live = GameActivity.nativeRequestedShadowQuality();
+            if (live >= 0 && live <= 2)
+                shadow = live == 0 ? "off" : live == 1 ? "low" : "high";
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+        choice("Bayangan", "LOW memakai bayangan kontak ringan", new String[]{"OFF", "LOW", "HIGH"},
+                new String[]{"off", "low", "high"}, shadow, value -> {
+                    prefs.edit().putString(LauncherSettings.KEY_SHADOWS, value)
+                            .putBoolean(LauncherSettings.KEY_GFX_AUTO, false).commit();
                     try {
                         GameActivity.nativeSetShadowQuality(shadowQuality(value));
                     } catch (UnsatisfiedLinkError ignored) {
@@ -173,7 +212,26 @@ final class InGameSettingsDialog {
                     activity.applyLiveSettings();
                     HudBackup.saveSoon(activity);
                 });
-        note("Resolusi, RAM streaming, dan pack ModLoader diatur di Launcher (atau PENGATURAN MOD).");
+        section("GRAFIS — berlaku setelah keluar dan PLAY lagi");
+        action("Rasio aspek  ·  " + prefs.getString(LauncherSettings.ASPECT,"full")).setOnClickListener(v ->
+                new android.app.AlertDialog.Builder(activity).setTitle("Rasio aspek")
+                        .setItems(LauncherSettings.RATIOS, (d,i) -> {
+                            prefs.edit().putString(LauncherSettings.ASPECT,LauncherSettings.ASPECTS[i]).commit();
+                            ((Button)v).setText("RASIO ASPEK  ·  " + LauncherSettings.RATIOS[i]);
+                        }).show());
+        choice("Upscaling", new String[]{"OFF","Bilinear","Sharp","FSR 1.0"},new String[]{"0","1","2","3"},
+                prefs.getString("upscale_mode","0"), value -> prefs.edit().putString("upscale_mode",value).commit());
+        slider("Ketajaman Sharp / FSR",0,100,5,prefs.getInt("upscale_sharpness",35),"%",
+                value -> prefs.edit().putInt("upscale_sharpness",value).commit());
+        toggle("HUD resolusi asli","Memerlukan upscaling",prefs.getBoolean("upscale_hud",true),
+                on -> prefs.edit().putBoolean("upscale_hud",on).commit());
+        toggle("Resolusi dinamis","Memerlukan upscaling",prefs.getBoolean("upscale_dynamic",false),
+                on -> prefs.edit().putBoolean("upscale_dynamic",on).commit());
+        choice("Target FPS",new String[]{"30","45","60","90"},new String[]{"30","45","60","90"},
+                prefs.getString("upscale_fps","30"),value -> prefs.edit().putString("upscale_fps",value).commit());
+        toggle("Efek IMFX",null,prefs.getBoolean(LauncherSettings.KEY_IMFX,true),
+                on -> prefs.edit().putBoolean(LauncherSettings.KEY_IMFX,on).commit());
+        note("Resolusi dasar, RAM streaming dan pack ModLoader tetap di launcher.");
 
         section("BANTUAN");
         Button send = action("Kirim port.log ke Developer");
@@ -197,7 +255,8 @@ final class InGameSettingsDialog {
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         ask.button("Batal", false, null);
         ask.button("Kirim", true, () -> {
-            File gameDir = new File(prefs.getString(LauncherSettings.KEY_DIR, LauncherSettings.DEFAULT_DIR));
+            File gameDir = new File(LaunchConfiguration.gameDirOr(
+                    prefs.getString(LauncherSettings.KEY_DIR, LauncherSettings.DEFAULT_DIR)));
             Toast.makeText(activity, "Mengirim port.log\u2026", Toast.LENGTH_SHORT).show();
             LogReporter.send(activity, LogReporter.logFile(gameDir), words.getText().toString(),
                     (ok, message) -> Toast.makeText(activity, message, Toast.LENGTH_LONG).show());

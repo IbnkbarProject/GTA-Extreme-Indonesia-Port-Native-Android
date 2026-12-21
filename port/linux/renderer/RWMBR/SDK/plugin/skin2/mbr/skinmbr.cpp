@@ -306,12 +306,25 @@ RxPipeline *_rpSkinOpenGLPipelineCreate(const RpSkinType type, RxOpenGLAllInOneR
 RwMatrix *_rpSkinOpenGLPrepareAtomicMatrix(RpAtomic *atomic, RpSkin *skin, RpHAnimHierarchy *hierarchy)
 {
     // PC: PC's SkinGlobalPlatform names Android's lastHierarchyUsed lastHierarchy
-    if (_rpSkinGlobals.platform.lastHierarchy != hierarchy ||
+#if defined(__ANDROID__)
+    // The same hierarchy can be shared by atomics with distinct bind poses.
+    // The palette also depends on the inverse atomic transform.
+    static const RpSkin *lastSkin;
+    static const RpAtomic *lastAtomic;
+    if (skin != lastSkin || atomic != lastAtomic ||
+#else
+    if (
+#endif
+        _rpSkinGlobals.platform.lastHierarchy != hierarchy ||
         _rpSkinGlobals.platform.lastRenderFrame != RWSRCGLOBAL(renderFrame))
     {
         RwMatrix *matrix;
         RwInt32 i;
 
+#if defined(__ANDROID__)
+        lastSkin = skin;
+        lastAtomic = atomic;
+#endif
         _rpSkinPrepareAtomicMatrix(atomic, skin, hierarchy);
 
         matrix = _rpSkinGlobals.matrixCache.aligned;
@@ -471,6 +484,11 @@ static RwBool openglSkinAllInOneAtomicInstanceCB(void *object, RxOpenGLMeshInsta
                 skin = RpSkinGeometryGetSkin((RpGeometry *)geometry);
                 skin4Weights = skin->vertexMaps.maxWeights == 4;
 
+#if defined(__ANDROID__)
+                // Keep all four authored influences. The old cutoff discarded small
+                // weights and tested a prefix instead of this mesh's vertex range.
+                // No extra vertex bytes for three-weight skins.
+#else
                 if (skin4Weights)
                 {
                     const RwMatrixWeights *boneWeights =
@@ -486,7 +504,7 @@ static RwBool openglSkinAllInOneAtomicInstanceCB(void *object, RxOpenGLMeshInsta
 
                     skin4Weights = !(largestWeight < 0.07f);
                 }
-
+#endif
                 const int numWeights = skin4Weights ? 4 : 3;
 
                 // Four 16-bit weights (GL_UNSIGNED_SHORT, 8 bytes) when the fourth weight matters, else three

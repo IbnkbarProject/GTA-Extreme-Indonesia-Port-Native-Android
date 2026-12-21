@@ -1,0 +1,8 @@
+# REG-281: the budget counts the script's own CPU time: a script whose thread is off the CPU for 30 ms (preempted) is not stopped; one that never yields still is
+reset
+frames 3
+expect_log stall survived 30
+expect_nolog stall.lua failed
+expect_note spin.lua failed frame budget exceeded
+frames 2
+expect_log stall survived 30

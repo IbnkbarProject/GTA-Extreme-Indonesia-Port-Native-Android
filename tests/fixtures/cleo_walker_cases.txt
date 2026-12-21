@@ -1,0 +1,72 @@
+# v1.1.0 (55) P05b: the CLEO walker cases. test_cleo_script_walker.cpp (cleo_script_walker.h) and
+# CleoDependencyScanTest.java (CleoDependencyScanner) must give every case the same answer.
+# case <name> / hex <bytes> / expect complete uses=<ID>:<count>,... [decrypted] | expect incomplete <reason>@<offset>
+case wait_then_terminate
+hex 01 00 04 00 4E 00
+expect complete uses=0001:1,004E:1
+case jump_over_data
+hex 02 00 01 F3 FF FF FF DE AD BE EF 99 77 01 00 04 00 93 0A
+expect complete uses=0001:1,0002:1,0A93:1
+case data_after_code_without_jump
+hex 01 00 04 00 FF 7F 00 00
+expect incomplete unknown_opcode@4
+case not_flag_condition
+hex D6 00 04 00 38 80 02 10 00 04 01 4D 00 01 EE FF FF FF 93 0A
+expect complete uses=0038:1,004D:1,00D6:1,0A93:1
+case cleo_plus_commands
+hex 4D 0E 04 32 F7 0E 04 05 04 00 04 0A 03 01 00 93 0A
+expect complete uses=0A93:1,0E4D:1,0EF7:1
+case cleo_call_variadic
+hex B1 0A 01 EF FF FF FF 04 01 04 07 03 00 00 00 93 0A B2 0A 04 01 04 09 00
+expect complete uses=0A93:1,0AB1:1,0AB2:1
+case truncated_operand
+hex 01 00 01 00 00
+expect incomplete truncated@0
+case jump_outside_file
+hex 02 00 01 9C FF FF FF
+expect incomplete jump_outside@0
+case jump_into_instruction
+hex 01 00 01 00 00 00 00 02 00 01 FD FF FF FF
+expect incomplete jump_into_instruction@3
+case computed_jump
+hex 02 00 03 00 00
+expect incomplete computed_jump@0
+case ambiguous_layout_0B21
+hex 21 0B 04 00 04 00
+expect incomplete ambiguous_layout@0
+case unknown_operand_type
+hex 01 00 FF
+expect incomplete bad_operand@0
+case long_string_operand
+hex 4C 0D 0E 03 41 42 43 03 00 00 93 0A
+expect complete uses=0A93:1,0D4C:1
+case empty_file
+hex 
+expect incomplete empty@0
+case loop_back_to_start
+hex 01 00 04 00 02 00 01 00 00 00 00
+expect complete uses=0001:1,0002:1
+case external_0A9D_bytes_alone
+hex 9D 0A 02 8C 9A 05 90 01 02 5C C4
+expect complete uses=0A9D:1
+case fyp_encrypted
+hex 07 00 03 00 00 01 D7 FF FF FF 50 00 03 00 00 30 32 37 34 78 38 33 0A AA 30 31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40 9F 0A 03 00 00 0A 00 03 00 00 04 10 8D 0A 03 00 00 04 04 04 00 03 00 00 85 00 03 01 00 03 00 00 0E 00 03 00 00 01 F1 FF FF FF 0E 00 03 01 00 01 E7 FF FF FF 06 00 03 02 00 04 00 85 00 03 03 00 03 02 00 16 00 03 03 00 05 10 00 12 00 03 03 00 05 10 00 85 00 03 04 00 03 02 00 62 00 03 04 00 03 03 00 5A 00 03 04 00 03 01 00 8D 0A 03 04 00 04 01 04 00 03 04 00 85 00 03 05 00 03 00 00 5A 00 03 05 00 03 02 00 8D 0A 03 05 00 04 01 04 00 03 06 00 12 0B 03 06 00 03 04 00 03 06 00 8C 0A 03 05 00 04 01 03 06 00 04 00 06 00 03 06 00 01 9C FF FF FF 0A 00 03 02 00 04 01 19 00 03 02 00 01 09 00 00 00 4D 00 03 06 00 51 00
+expect complete uses=0001:1,0002:1,0A93:1,0E4D:1 decrypted
+case unreachable_unknown_after_terminate
+hex 01 00 04 00 4E 00 FF FF FF
+expect complete uses=0001:1,004E:1
+case repeated_uses_counted
+hex 01 00 04 00 01 00 04 01 01 00 04 02 93 0A
+expect complete uses=0001:3,0A93:1
+case text_label_operand
+hex 4C 0D 09 41 42 43 00 00 00 00 00 03 00 00 93 0A
+expect complete uses=0A93:1,0D4C:1
+case key_pressed_then_bad_jump
+hex B0 0A 04 4E 4D 00
+expect incomplete truncated@4
+case label_pointer_to_data
+hex C6 0A 01 F2 FF FF FF 03 00 00 51 00 93 0A C1 E9 0A C3
+expect complete uses=0051:1,0AC6:1
+case label_pointer_outside
+hex C6 0A 01 80 FF FF FF 03 00 00 93 0A
+expect incomplete jump_outside@0

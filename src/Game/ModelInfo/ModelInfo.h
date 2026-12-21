@@ -32,6 +32,21 @@ class CWeaponModelInfo;
 #define NUM_MODEL_INFOS 20000
 
 // the model info stores' sizes (ModelInfo.cpp). Real names unknown: Android has the literals
+#if defined(PLATFORM_LINUX)
+// v1.0.4 (v54): room for mods' IDE files (model_store_policy.h). GTA IND v7.1's own data uses 13986 atomic, 69
+// damageable, 160 time, 50 weapon, 89 clump, 212 vehicle and 276 ped models; the stores stay static arrays (stable
+// addresses), about 152 KB more on arm64 and 101 KB on armeabi-v7a. Vehicles stay at 212: ids 400-611 index other
+// fixed tables, a new vehicle id is refused with a diagnostic
+#define NUM_ATOMIC_MODEL_INFOS 16000
+#define NUM_DAMAGE_ATOMIC_MODEL_INFOS 200
+#define NUM_LOD_ATOMIC_MODEL_INFOS 1
+#define NUM_TIME_MODEL_INFOS 400
+#define NUM_LOD_TIME_MODEL_INFOS 1
+#define NUM_WEAPON_MODEL_INFOS 160
+#define NUM_CLUMP_MODEL_INFOS 400
+#define NUM_VEHICLE_MODEL_INFOS 212
+#define NUM_PED_MODEL_INFOS 400
+#else
 #define NUM_ATOMIC_MODEL_INFOS 14000  // real name unknown
 #define NUM_DAMAGE_ATOMIC_MODEL_INFOS 70  // real name unknown
 #define NUM_LOD_ATOMIC_MODEL_INFOS 1  // real name unknown
@@ -41,6 +56,7 @@ class CWeaponModelInfo;
 #define NUM_CLUMP_MODEL_INFOS 92  // real name unknown
 #define NUM_VEHICLE_MODEL_INFOS 212  // real name unknown
 #define NUM_PED_MODEL_INFOS 278  // real name unknown
+#endif
 #define NUM_2DEFFECTS 100  // real name unknown: the 2d effects the models' own effects come from (ms_2dEffectStore)
 
 // Initialise's LOD distance for the car parts and body parts above. Real name unknown: Android has the literal
@@ -70,6 +86,14 @@ public:
     static CVehicleModelInfo *AddVehicleModel(int32 index);
     static CPedModelInfo *AddPedModel(int32 index);
     static void PrintModelInfoStoreUsage();
+#if defined(PLATFORM_LINUX)
+    // v1.0.4 (v54): the IDE file and line being read, for the stores' diagnostics (model_store_policy.h)
+    static void PortSetIdeLocation(const char *pFilename, int32 line);
+    // the IDE files are read: the anim names are converted next, and an id is no longer defined again
+    static void PortNoteAnimNamesConverted();
+    // an IDE line refused before it reached a store (FileLoader_overlay.cpp)
+    static void PortNoteMalformedIdeLine(const char *why, const char *pLine);
+#endif
     // libGTASA's DWARF declares this (ModelInfo.h:75); no libGTASA unit defines it
     static void ConstructMloClumps();
     static void SetModelInfo(int32 index, CBaseModelInfo *pModelInfo) { ms_modelInfoPtrs[index] = pModelInfo; }

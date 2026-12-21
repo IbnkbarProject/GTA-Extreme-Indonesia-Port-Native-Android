@@ -1,0 +1,299 @@
+[
+ {
+  "id": "M07-switch-wrong-section",
+  "covers": "REG-143",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "                inConfig = h.equals(\"folder.config\");",
+  "replace": "                inConfig = h.startsWith(\"profiles.\");"
+ },
+ {
+  "id": "M07-duplicate-not-renamed",
+  "covers": "REG-143",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "                lines.add(profileOf(line) != null ? renamedHeader(line, n) : line);",
+  "replace": "                lines.add(line);"
+ },
+ {
+  "id": "M07-delete-active",
+  "covers": "REG-143",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "        if (active(contents).equalsIgnoreCase(name))\n            return Change.fail(\"profil aktif tidak bisa dihapus: aktifkan profil lain dulu\");\n",
+  "replace": ""
+ },
+ {
+  "id": "M07-rename-leaves-active",
+  "covers": "REG-143",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "        return wasActive ? setActive(text, n) : Change.ok(text);",
+  "replace": "        return Change.ok(text);"
+ },
+ {
+  "id": "M07-create-overwrites",
+  "covers": "REG-143",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "        if (exists(contents, n))\n            return Change.fail(\"profil sudah ada: \" + n);\n        List<String> lines = lines(contents);\n        if (!lines.isEmpty())\n            lines.add(\"\");\n        lines.add(\"[Profiles.\" + n + \".Config]\");",
+  "replace": "        List<String> lines = lines(contents);\n        if (!lines.isEmpty())\n            lines.add(\"\");\n        lines.add(\"[Profiles.\" + n + \".Config]\");"
+ },
+ {
+  "id": "M07-name-allows-dot",
+  "covers": "REG-143",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "                    || c == '-'))",
+  "replace": "                    || c == '-' || c == '.'))"
+ },
+ {
+  "id": "M07-ini-no-ignorefiles",
+  "covers": "REG-144",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameFolder.java",
+  "find": "                } else if (part.equals(\"ignorefiles\")) {\n                    settings.ignoreFiles.add(lower(text).replace('\\\\', '/'));\n                }",
+  "replace": "                }"
+ },
+ {
+  "id": "M07-view-ignores-profile",
+  "covers": "REG-144",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GameFolder.java",
+  "find": "            if (profile != null && !profile.trim().isEmpty()) {",
+  "replace": "            if (false) {"
+ },
+ {
+  "id": "M07-priority-dup-kept",
+  "covers": "REG-145",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "            if (equals >= 0 && lower(text.substring(0, equals).trim()).equals(key)) {\n                lines.remove(i--);\n                continue;\n            }\n",
+  "replace": ""
+ },
+ {
+  "id": "M07-priority-global-silent",
+  "covers": "REG-145",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "        if (GameFolder.ModSettings.parse(text, profile).priorityOf(key) != value)",
+  "replace": "        if (false)"
+ },
+ {
+  "id": "M07-order-ties-by-java",
+  "covers": "REG-145",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "                return pathOrder(a.name + \"/\", b.name + \"/\");",
+  "replace": "                return a.name.compareTo(b.name);"
+ },
+ {
+  "id": "M07-import-any-part",
+  "covers": "REG-146",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "                part = PARTS.contains(pt) ? pt : null;",
+  "replace": "                part = pt;"
+ },
+ {
+  "id": "M07-import-any-config",
+  "covers": "REG-146",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "            if (part.equals(\"config\") && !CONFIG_KEYS.contains(key))\n                continue;  // Parents and the like: not supported by the engine\n",
+  "replace": ""
+ },
+ {
+  "id": "M07-import-folder-config",
+  "covers": "REG-146",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "                if (p == null || pt == null || p.trim().isEmpty())\n                    return Change.fail(\"bukan file profil: bagian \" + text);",
+  "replace": "                if (p == null || pt == null || p.trim().isEmpty())\n                    continue;"
+ },
+ {
+  "id": "M07-import-overwrites",
+  "covers": "REG-146",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "        if (exists(contents, n))\n            return Change.fail(\"profil sudah ada: \" + n);\n        if (imported == null",
+  "replace": "        if (imported == null"
+ },
+ {
+  "id": "M07-no-backup",
+  "covers": "REG-147",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "            if (!writeBytes(backup, old.getBytes(StandardCharsets.ISO_8859_1)))\n                return \"cadangan modloader.ini gagal ditulis\";\n",
+  "replace": ""
+ },
+ {
+  "id": "M07-no-prune",
+  "covers": "REG-147",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "            prune(game);\n",
+  "replace": ""
+ },
+ {
+  "id": "M07-restore-anywhere",
+  "covers": "REG-147",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "            if (!backup.getCanonicalFile().getParentFile().equals(folder.getCanonicalFile()))\n                return \"cadangan di luar folder cadangan\";\n",
+  "replace": ""
+ },
+ {
+  "id": "M07-utf8-write",
+  "covers": "REG-147",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModProfiles.java",
+  "find": "        byte[] bytes = text.getBytes(StandardCharsets.ISO_8859_1);\n        if (!new String(bytes, StandardCharsets.ISO_8859_1).equals(text) || bytes.length > MAX_FILE)",
+  "replace": "        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);\n        if (bytes.length > MAX_FILE)"
+ },
+ {
+  "id": "M07-conflict-first-wins",
+  "covers": "REG-148",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModConflicts.java",
+  "find": "        return new Conflict(kind, confirmed, key, s, s.get(s.size() - 1), note);",
+  "replace": "        return new Conflict(kind, confirmed, key, s, s.get(0), note);"
+ },
+ {
+  "id": "M07-conflict-disabled-packs",
+  "covers": "REG-148",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModConflicts.java",
+  "find": "                String mod = modNameOf(name);\n                if (!settings.enabled(mod))\n                    continue;\n                if (!packs.contains(mod))",
+  "replace": "                String mod = modNameOf(name);\n                if (!packs.contains(mod))"
+ },
+ {
+  "id": "M07-conflict-txd-unsettled",
+  "covers": "REG-148",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModConflicts.java",
+  "find": "            if (standalone != null && standalone.size() < all.size()) {",
+  "replace": "            if (false) {"
+ },
+ {
+  "id": "M07-conflict-ignorefiles",
+  "covers": "REG-148",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModConflicts.java",
+  "find": "            if (slash >= 0 && settings.fileIgnored(f.rel.substring(slash + 1)))\n                continue;\n",
+  "replace": ""
+ },
+ {
+  "id": "M07-conflict-text-ipl",
+  "covers": "REG-148",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModConflicts.java",
+  "find": "        return !lowerName.endsWith(\".ipl\") || binaryIpl(f);",
+  "replace": "        return true;"
+ },
+ {
+  "id": "M07-conflict-no-cleo-dir",
+  "covers": "REG-148",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModConflicts.java",
+  "find": "        for (File d : cleoDirs)\n            scripts(d, d.getName(), d.getName() + \"/\", 0, byName);\n",
+  "replace": ""
+ },
+ {
+  "id": "M07-conflict-merged-confirmed",
+  "covers": "REG-148",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/ModConflicts.java",
+  "find": "                report.conflicts.add(new Conflict(Kind.MERGED, false,",
+  "replace": "                report.conflicts.add(new Conflict(Kind.MERGED, true,"
+ },
+ {
+  "id": "M07-signature-no-path",
+  "covers": "REG-149",
+  "kind": "cpp",
+  "suite": "mod_profiles",
+  "file": "port/linux/platform/modloader_policy.h",
+  "find": "        MixText(signature, files[i].path);\n",
+  "replace": ""
+ },
+ {
+  "id": "M07-signature-no-policy",
+  "covers": "REG-149",
+  "kind": "cpp",
+  "suite": "mod_profiles",
+  "file": "port/linux/platform/modloader_policy.h",
+  "find": "    MixText(signature, policyVersion);\n",
+  "replace": ""
+ },
+ {
+  "id": "M07-signature-no-mtime",
+  "covers": "REG-149",
+  "kind": "cpp",
+  "suite": "mod_profiles",
+  "file": "port/linux/platform/modloader_policy.h",
+  "find": "        MixValue(signature, files[i].mtime);\n",
+  "replace": ""
+ },
+ {
+  "id": "M07-engine-ignores-profile",
+  "covers": "REG-144",
+  "kind": "cpp",
+  "suite": "mod_profiles",
+  "file": "port/linux/platform/mod_formats.h",
+  "find": "            if (!value.empty())\n                settings.profile = value;",
+  "replace": "            (void)value;"
+ },
+ {
+  "id": "M07-ui-change-on-ui-thread",
+  "covers": "REG-150",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        profileBusy = true;\n        libraryWork.execute(() -> {\n            String error;",
+  "replace": "        profileBusy = true;\n        handler.post(() -> {\n            String error;"
+ },
+ {
+  "id": "M07-ui-change-while-running",
+  "covers": "REG-150",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "        if (profileBusy)\n            return;\n        if (gameProcessRunning()) {\n            showResult(\"PROFIL\", \"Game sedang berjalan. Tutup game dulu, lalu ubah profil.\");\n            return;\n        }\n        final File dir = currentDir();\n        profileBusy = true;",
+  "replace": "        if (profileBusy)\n            return;\n        final File dir = currentDir();\n        profileBusy = true;"
+ },
+ {
+  "id": "M07-ui-launch-stale-profile",
+  "covers": "REG-150",
+  "kind": "java",
+  "suite": "ModProfiles",
+  "file": "port/android/app/src/main/java/mu/alma/gtasa/port/GateActivity.java",
+  "find": "                if (active != null && profile != null && !profile.equals(active.profile)) {\n                    active.profile = profile;\n                    saveLibrary();\n                }\n",
+  "replace": ""
+ }
+]

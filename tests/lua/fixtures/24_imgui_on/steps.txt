@@ -1,0 +1,12 @@
+# REG-178: with the switch on, Begin/Text/tabs/Checkbox/ColorEdit3 draw through gtaind.ui; what the subset lacks is an error, not nil
+env GTASA_PORT_LUA_IMGUI 1
+reset
+frames 6
+expect_log frames ok
+expect_draw text Halo 5
+expect_draw text Demo
+expect_draw text Satu
+frames 8
+expect_log missing false
+expect_log not in the experimental subset
+env GTASA_PORT_LUA_IMGUI 0

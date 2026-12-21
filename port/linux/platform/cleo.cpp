@@ -1,3 +1,4 @@
+#include "pool_controls.h"
 // CLEO .cs scripts for the port: see cleo.h. The design follows the PS2
 // recompiled port's CLEO layer: a script is a private thread, game commands go
 // to the game's own handler, CLEO's extra commands run here, and anything not
@@ -11,12 +12,22 @@
 #include "cleo_budget.h"
 #include "cleo_cheat.h"
 #include "cleo_cryptor.h"
+#include "cleo_diag.h"
 #include "cleo_fs.h"
 #include "cleo_ini.h"
 #include "cleo_input.h"
+#include "cleo_long_write.h"
+#include "cleo_text_orphans.h"
+#include "cleo_discovery.h"  // v1.1.0 (56) P04: what the scan passed over, and why
+#include "input_trace.h"     // v1.1.0 (56) P04: ClockJump
+#include "cleo_cheat_trace.h"
+#include "cleo_sphere_enum.h"  // v1.1.0 (56) P04-Fix1: 0AE1 / 0AE2 / 0AE3
 #include "dyom_typing.h"
 #include "cleo_path.h"
 #include "modloader.h"
+#include "plugin_runtime.h"  // v1.1.0 (55) P05: the launcher's policy before a script starts
+#include "win32_virtual.h"  // v1.1.0 (56) P02: the virtual user32.dll
+#include "cleo_ext_logic.h"  // v1.1.0 (55) P05b: the CLEO+ / NewOpcodes compatible commands, from default: only
 #include "pc_compat_game.h"
 #include "platform.h"
 #include "port_log.h"
@@ -27,16 +38,20 @@ extern "C" unsigned int PortScriptPadHeld(void);  // src/Game/Core/Pad.cpp: the 
 #include "Control/cheat.h"
 #include "Control/commands.h"
 #include "Control/script.h"
+extern "C" Int32 *PortCleoArray(CRunningScript *, UInt32, Int32, UInt8);
 #include "Core/Camera.h"
+#include "Core/Clock.h"
 #include "Core/Game.h"
 #include "Core/Pools.h"
 #include "Vehicles/Heli.h"  // the vehicle pool's slot size on 32-bit targets (Pools.h: CPool<CVehicle, CHeli>)
 #include "Core/World.h"
+#include "Core/Pad.h"
 #include "Core/Timer.h"
 #include "Core/player.h"
 #include "FrontEnd/Frontend.h"
 #include "FrontEnd/Radar.h"
 #include "FrontEnd/hud.h"
+#include "Renderer/weather.h"
 #include "ModelInfo/ModelInfo.h"
 #include "ModelInfo/VehicleModelInfo.h"
 #include "Objects/CutsceneObject.h"
@@ -80,6 +95,9 @@ extern "C" unsigned int PortScriptPadHeld(void);  // src/Game/Core/Pad.cpp: the 
 #undef fputs
 #undef feof
 #undef access
+
+// v1.1.0 (55) P05b: the game side of the CLEO+ / NewOpcodes commands (cleo_plus.cpp)
+cleo_ext::Engine &PortCleoExtEngine();
 
 namespace {
 
@@ -129,6 +147,7 @@ struct Thread : ScriptState {
     bool used;
     bool active;
     bool stop;
+    bool targetQueryLogged;  // first 0AD2 per script, never once per frame
     bool announced;  // "running <name>" is in the log
     unsigned int perfSteps;  // commands run since the last [perf] line (PortCleoTopScripts)
     bool drawsHud;  // has drawn a sprite, a rectangle or text: never left out of a frame for the budget
@@ -167,6 +186,9 @@ struct ScriptFile {
 
 Thread gThreads[kMaxThreads];
 std::vector<ScriptFile> gScripts;
+cleo_cheat_trace::Trace gCheatTrace;  // v1.1.0 (55) P01 FIX 3: 0ADC tests, once each
+std::vector<std::string> gTextFiles;  // v1.1.0 (55): cleo_text/*.txt the scan met (cleo_text_orphans.h)
+cleo_discovery::Report gDiscovery;    // v1.1.0 (56) P04: files the scan passed over (cleo_discovery.h)
 std::map<std::string, std::string> gByName;
 bool gScanned;
 bool gStarted;
@@ -175,6 +197,8 @@ CPlayerPed *gLastPlayer;
 PortDyomTypingDetector gDyomTyping;
 UInt32 gShared[kSharedVariables];
 std::map<CRunningScript *, External *> gExternal;
+cleo_ext::Lists gExtLists;  // v1.1.0 (55) P05b: CREATE_LIST and friends, owned by the CLEO thread that made them
+std::set<std::pair<const void *, int> > gExtLogged;  // the (script, command) an unsupported line was written for
 std::map<int, FileSearch> gFinds;
 int gNextFind = 1;
 std::set<std::string> gMissingAudio;
@@ -247,6 +271,9 @@ void AddScriptFile(const std::string &path)
     for (size_t i = 0; i < gScripts.size(); i++)
         if (Lower(gScripts[i].path) == lower)
             return;
+    // v1.1.0 (55) P05: disabled, unapproved, changed or Safe Mode: not listed, so neither started nor found by name
+    if (!PortPluginAllowed("cleo", path))
+        return;
 
     ScriptFile file;
     file.path = path;
@@ -272,8 +299,11 @@ void AddScriptFile(const std::string &path)
 // packs: folder is modloader/, whose entries the player can switch off
 void ScanFolder(const std::string &folder, int depth, bool packs = false)
 {
-    if (depth > 8)
+    if (depth > cleo_discovery::kMaxDepth)
+    {
+        gDiscovery.Note(cleo_discovery::TOO_DEEP, folder, "folders nested deeper than 8 are not scanned");
         return;
+    }
     DIR *dir = opendir(folder.c_str());
     if (!dir)
         return;
@@ -294,7 +324,10 @@ void ScanFolder(const std::string &folder, int depth, bool packs = false)
             if (stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode))
                 mod = WithoutExtension(mod);
             if (!PortModLoaderIsModEnabled(mod.c_str()))
+            {
+                gDiscovery.Note(cleo_discovery::DISABLED_PACK, path, "modloader.ini switches this pack off");
                 continue;
+            }
         }
         if (stat(path.c_str(), &info) != 0)
             continue;
@@ -307,8 +340,32 @@ void ScanFolder(const std::string &folder, int depth, bool packs = false)
         }
         else if (S_ISREG(info.st_mode))
         {
-            AddScriptFile(path);
+            if (ScriptExtension(entry->d_name))
+                AddScriptFile(path);
+            else
+                gDiscovery.NoteFile(path, entry->d_name);  // v1.1.0 (56) P04: "neon.cs.txt", an archive, ...
+            if (!cleo_text::TextStem(path).empty())
+                gTextFiles.push_back(path);
         }
+    }
+    closedir(dir);
+}
+
+// v1.1.0 (56) P04: scripts left in the game folder itself (not scanned: CLEO/ and modloader/<mod>/ are)
+void ScanGameRoot()
+{
+    DIR *dir = opendir(".");
+    if (!dir)
+        return;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL)
+    {
+        struct stat info;
+        if (entry->d_name[0] == '.' || stat(entry->d_name, &info) != 0 || !S_ISREG(info.st_mode))
+            continue;
+        if (ScriptExtension(entry->d_name))
+            gDiscovery.Note(cleo_discovery::GAME_ROOT, entry->d_name,
+                            "a script in the game folder is not started: move it to CLEO/");
     }
     closedir(dir);
 }
@@ -330,6 +387,32 @@ void Scan()
     Log("found %d script%s", (int)gScripts.size(), gScripts.size() == 1 ? "" : "s");
     for (size_t i = 0; i < gScripts.size(); i++)
         Log("  %s", gScripts[i].path.c_str());
+    // v1.1.0 (56) P04 (user correction V56 #5): what was passed over and why, so a script missing from the list
+    // above is told apart: not on disk, passed over (the reason), refused by the launcher's policy (plugins: lines),
+    // or started and then ended or stopped (its own line and runtime_status)
+    ScanGameRoot();
+    std::map<std::string, std::string> names;
+    for (size_t i = 0; i < gScripts.size(); i++)
+    {
+        std::string key = cleo_discovery::Lower(BaseName(gScripts[i].path));
+        std::map<std::string, std::string>::iterator it = names.find(key);
+        if (it == names.end())
+            names[key] = gScripts[i].path;
+        else
+            gDiscovery.Note(cleo_discovery::DUPLICATE, gScripts[i].path, "the same name as " + it->second +
+                                                                         ": both are started");
+    }
+    std::vector<std::string> lines = gDiscovery.Lines((int)gScripts.size());
+    for (size_t i = 0; i < lines.size(); i++)
+        Log("%s", lines[i].c_str());
+    // v1.1.0 (55) P01 FIX 2: a mod installed by half (its cleo_text without its script) says so
+    std::set<std::string> stems;
+    for (size_t i = 0; i < gScripts.size(); i++)
+        stems.insert(cleo_text::LowerCopy(gScripts[i].name));
+    std::vector<std::string> orphans = cleo_text::Orphans(gTextFiles, stems);
+    for (size_t i = 0; i < orphans.size() && i < 16; i++)
+        Log("text without script: %s has no %s.cs among the scripts found (the mod's .cs is not installed, or is "
+            "in a disabled pack)", orphans[i].c_str(), cleo_text::TextStem(orphans[i]).c_str());
 }
 
 // ProcessOneCommand asks this for every command of every script, so it is found
@@ -423,9 +506,11 @@ bool ReadWholeFile(const std::string &path, std::vector<UInt8> &out)
 
 void StopThread(Thread *thread)
 {
+    PortCleoForgetScript((int)(thread - gThreads));  // v1.1.0 (56) P01: no press is latched for a script gone
     thread->active = false;
     thread->stop = false;
     PcBridgeResetOwner(&thread->script);  // its 0AC8 memory and the addresses of its code and variables
+    gExtLists.ReleaseOwner(thread);       // v1.1.0 (55) P05b: and its CLEO+ lists
     thread->code.clear();
     ResetState(thread);
 }
@@ -465,6 +550,7 @@ bool StartThread(const ScriptFile &file)
     thread.used = true;
     thread.active = true;
     thread.stop = false;
+    thread.targetQueryLogged = false;
     thread.announced = false;
     thread.drawsHud = false;
     thread.hasWaited = false;
@@ -472,6 +558,7 @@ bool StartThread(const ScriptFile &file)
     thread.path = file.path;
     thread.folder = file.folder;
     ResetState(&thread);
+    PortCleoForgetScript(slot);  // v1.1.0 (56) P01: a new script in the slot starts with no latch
 
     strncpy(thread.name, file.name.c_str(), sizeof(thread.name) - 1);
     thread.name[sizeof(thread.name) - 1] = 0;
@@ -497,18 +584,34 @@ void StartAll()
     {
         if (EndsWithNoCase(gScripts[i].path, ".csi"))
             continue;
-        if (StartThread(gScripts[i]))
+        if (StartThread(gScripts[i])) {
             started++;
+            PortRuntimeNote("cleo", gScripts[i].path, "running", "");
+        } else {
+            PortRuntimeNote("cleo", gScripts[i].path, "failed", "not started (no free thread or unreadable)");
+        }
     }
+    PortRuntimeFlush("cleo-started");
     gStarted = true;
     Log("started %d script%s", started, started == 1 ? "" : "s");
 }
 
 void StopAll()
 {
+    int stopped = 0;
     for (int i = 0; i < kMaxThreads; i++)
+    {
         if (gThreads[i].used)
+        {
+            if (gThreads[i].active)
+                stopped++;
             StopThread(&gThreads[i]);
+        }
+    }
+    PortCleoInputRelease();
+    if (stopped > 0)
+        cleo_diag::GlobalOnce().Note("[cleo-runtime] ", "stop_all",
+                                     "stopped %d active CLEO thread(s) and released script input latches", stopped);
     gStarted = false;
 }
 
@@ -675,7 +778,7 @@ bool ReadString(CRunningScript *script, char *out, int capacity)
         if (global)
             source = (const char *)&CTheScripts::ScriptSpace[base + (wide ? 16 : 8) * index];
         else
-            source = (const char *)script->GetPointerToLocalArrayElement(base, (UInt16)index, wide ? 4 : 2);
+            source = (const char *)PortCleoArray(script, base, index, wide ? 4 : 2);
         int limit = wide ? SCRIPT_TEXT_LABEL16_LENGTH : SCRIPT_TEXT_LABEL_LENGTH;
         int n = std::min(limit, capacity - 1);
         memcpy(out, source, (size_t)n);
@@ -879,7 +982,7 @@ void FormatString(CRunningScript *script, char *out, int capacity, const char *f
             break;
         case 's':
         {
-            char text[512];
+            char text[1024];
             if (ReadString(script, text, sizeof(text)))
             {
                 spec[specLength - 1] = 's';
@@ -972,6 +1075,56 @@ bool SkipPointerCommand(External *external, CRunningScript *script, int opcode)
     return true;
 }
 
+// v1.1.0 (56) P02: 0AA2 LOAD_DYNAMIC_LIBRARY name -> handle, 0AA3 FREE_DYNAMIC_LIBRARY handle, 0AA4
+// GET_DYNAMIC_LIBRARY_PROCEDURE name handle -> address, for a CLEO script. supported virtual functions
+// are listed in win32_virtual.h. An unknown function returns 0 and false, as
+// GetProcAddress answers. Any other library, or a handle this build did not give, stops the script as before v56.
+bool LibraryCommand(Context &ctx, CRunningScript *script, Int32 opcode)
+{
+    if (opcode == 0x0AA2)
+    {
+        char name[260];
+        if (!ReadString(script, name, sizeof(name)))
+            return false;
+        uint32_t handle = win32_virtual::LibraryHandle(name);
+        if (!handle)
+        {
+            Log("%s: library \"%s\" (0AA2) is not available on Android; script stopped", ctx.name, name);
+            return false;
+        }
+        SetResult(script, (Int32)handle);
+        SetCondition(script, true);
+        Log("%s: virtual library \"%s\" (allowlisted native calls only)", ctx.name, name);
+        return true;
+    }
+    if (opcode == 0x0AA3)
+    {
+        uint32_t handle = (uint32_t)ParamInt(script);
+        if (win32_virtual::IsLibrary(handle))
+            return true;
+        Log("%s: 0AA3 frees 0x%08X, not a library this build loaded; script stopped", ctx.name, (unsigned)handle);
+        return false;
+    }
+    char name[128];
+    if (!ReadString(script, name, sizeof(name)))
+        return false;
+    uint32_t handle = (uint32_t)ParamInt(script);
+    if (!win32_virtual::IsLibrary(handle))
+    {
+        Log("%s: 0AA4 \"%s\" from 0x%08X, not a library this build loaded; script stopped", ctx.name, name,
+            (unsigned)handle);
+        return false;
+    }
+    uint32_t address = win32_virtual::ProcAddress(handle, name);
+    SetResult(script, (Int32)address);
+    SetCondition(script, address != 0);
+    if (!address)
+        Log("%s: library %08X has no \"%s\" here (0AA4 answers 0)", ctx.name, (unsigned)handle, name);
+    else if (handle == win32_virtual::kCleo)
+        Log("%s: virtual CLEO.asi resolved %s (script ABI 4.4)", ctx.name, name);
+    return true;
+}
+
 // 0AA5-0AA8: address, [this,] argument count, pop, the arguments (in push
 // order), [the result variable,] then the list's 0. Text arguments go to
 // short-lived 0AC8 memory, as CLEO passes a pointer to them.
@@ -1019,7 +1172,10 @@ bool CallCommand(Context &ctx, CRunningScript *script, Int32 opcode)
     for (Int32 i = 0; i < count; i++)
         arguments[i] = listed[count - 1 - i];  // the first pushed is the last C argument
     uint32_t result = 0;
+    // v1.1.0 (56) P02: the virtual user32.dll asks keys with this script's latch
+    PortCleoSetCallerSlot(ctx.thread ? (int)(ctx.thread - gThreads) : -1);
     PcBridgeCall(address, method, self, arguments, (int)count, (int)pop, &result);
+    PortCleoSetCallerSlot(-1);
     for (int i = 0; i < temporaries; i++)
         PcBridgeFree(temporary[i]);
     if (returns && *script->PCPointer)
@@ -1078,6 +1234,7 @@ bool StartNamedScript(Context &from, CRunningScript *script, const char *name, b
     target.used = true;
     target.active = true;
     target.stop = false;
+    target.targetQueryLogged = false;
     target.announced = false;
     target.drawsHud = false;
     target.hasWaited = false;
@@ -1147,6 +1304,117 @@ struct ScmReturnIO
         script->StoreParameters(1);
     }
 };
+
+// v1.1.0 (56) P04-Fix1: one operand at a time for the header-only command logic (cleo_sphere_enum.h)
+class ScriptParamReader
+{
+public:
+    explicit ScriptParamReader(CRunningScript *script) : mScript(script) {}
+    int Int() { return ParamInt(mScript); }
+    float Float() { return ParamFloat(mScript); }
+
+private:
+    CRunningScript *mScript;
+};
+
+// the three pools as cleo_sphere::Find sees them
+struct SpherePedPool
+{
+    bool Get(int slot, cleo_sphere::Candidate &c)
+    {
+        CPed *ped = CPools::GetPedPool().GetSlot(slot);
+        if (!ped)
+            return false;
+        c.present = true;
+        c.player = ped->IsPlayer();
+        c.fadeOut = ped->m_nPedFlags.bFadeOut;
+        c.dead = !ped->IsAlive() || ped->GetHealth() <= 0.0f;
+        CVector at = ped->GetPosition();
+        c.x = at.x;
+        c.y = at.y;
+        c.z = at.z;
+        return true;
+    }
+};
+
+struct SphereVehiclePool
+{
+    bool Get(int slot, cleo_sphere::Candidate &c)
+    {
+        CVehicle *vehicle = CPools::GetVehiclePool().GetSlot(slot);
+        if (!vehicle)
+            return false;
+        c.present = true;
+        c.fadeOut = vehicle->m_nVehicleFlags.bFadeOut;
+        c.wrecked = vehicle->GetStatus() == STATUS_WRECKED;
+        CVector at = vehicle->GetPosition();
+        c.x = at.x;
+        c.y = at.y;
+        c.z = at.z;
+        return true;
+    }
+};
+
+struct SphereObjectPool
+{
+    bool Get(int slot, cleo_sphere::Candidate &c)
+    {
+        CObject *object = CPools::GetObjectPool().GetSlot(slot);
+        if (!object)
+            return false;
+        c.present = true;
+        CVector at = object->GetPosition();
+        c.x = at.x;
+        c.y = at.y;
+        c.z = at.z;
+        return true;
+    }
+};
+
+// v1.1.0 (55) P05b: a CLEO+ / NewOpcodes command's operands, read and written the way this file's own commands are
+class ScriptExtIo : public cleo_ext::Io
+{
+public:
+    explicit ScriptExtIo(CRunningScript *script) : mScript(script) {}
+    int Int() { return ParamInt(mScript); }
+    float Float() { return ParamFloat(mScript); }
+    void String(char *out, int capacity)
+    {
+        if (!ReadString(mScript, out, capacity))
+        {
+            out[0] = 0;
+            mScript->PCPointer++;  // as SkipOperand steps over an operand it cannot read
+        }
+    }
+    void ResultInt(int value) { SetResult(mScript, value); }
+    void ResultFloat(float value) { SetResultFloat(mScript, value); }
+    void ResultString(const char *text) { StringResult(mScript, text); }
+    void Condition(bool result) { SetCondition(mScript, result); }
+
+private:
+    CRunningScript *mScript;
+};
+
+// an unsupported CLEO+ / NewOpcodes command: once per script and command in the log, and the Plugin Manager's status
+void NoteExtensionUnsupported(Context &ctx, CRunningScript *script, Int32 opcode, const char *why)
+{
+    int rows = 0;
+    const cleo_ext::Row *row = cleo_ext::Find(opcode, &rows);
+    const char *extension = rows == 2 ? "CLEO+/NewOpcodes" : (row && row->extension == cleo_ext::EXT_NEWOPCODES
+                                                                   ? "NewOpcodes" : "CLEO+");
+    std::pair<const void *, int> key((const void *)ctx.state, (int)opcode);
+    if (gExtLogged.size() < 512 && gExtLogged.insert(key).second)
+        Log("[cleo-ext] script=%s offset=%u opcode=%04X name=%s extension=%s status=unsupported reason=%s; %s",
+            ctx.name, (unsigned)CommandSite(script), (unsigned)opcode, row && row->name ? row->name : "?", extension,
+            why, ctx.thread ? "script stopped" : "game script parked");
+    if (ctx.thread)
+    {
+        char text[96];
+        snprintf(text, sizeof(text), "opcode %04X %s unsupported (%s)", (unsigned)opcode, extension, why);
+        PortRuntimeNote("cleo", ctx.thread->path, "runtime_error", text);
+        PortRuntimeFlush("running");
+    }
+}
 
 bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
 {
@@ -1275,6 +1543,7 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
         if (!ctx.thread)
             return true;  // CLEO ends only its own scripts this way
         Log("%s: script ended", ctx.name);
+        PortRuntimeNote("cleo", ctx.thread->path, "ended", "0A93");  // v1.1.0 (56) P04: started, then ended itself
         return false;
     case 0x0A94:
     {
@@ -1438,8 +1707,8 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
     case 0x0AA2:
     case 0x0AA3:
     case 0x0AA4:
-        Log("%s: opcode %04X (a Windows library) is not supported; script stopped", ctx.name, (unsigned)opcode);
-        return false;
+        // v1.1.0 (56) P02: allowlisted functions are virtual (win32_virtual.h)
+        return LibraryCommand(ctx, script, opcode);
     case 0x0AA5:
     case 0x0AA6:
     case 0x0AA7:
@@ -1540,9 +1809,13 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
         return true;
     }
     case 0x0ABD:  // vehicle siren on
-    case 0x0ABE:  // vehicle engine on
-        ParamInt(script);
-        SetCondition(script, false);
+    case 0x0ABE:  // rev_counter.cs gates its needle on engine status
+    {
+        const Int32 handle = ParamInt(script);
+        CVehicle *v = CPools::GetVehiclePool().GetAt(handle);
+        SetCondition(script, v && (opcode == 0x0ABE ? v->m_nVehicleFlags.bEngineOn
+                                                   : v->m_nVehicleFlags.bSirenOrAlarm));
+    }
         return true;
     case 0x0ABF:  // set vehicle engine state
         ParamInt(script);
@@ -1550,8 +1823,13 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
         return true;
     case 0x0AB0:  // key pressed
     {
+        // v1.1.0 (56) P04: this 0AB0's place in the script (its operand's offset, + 1): a tap is read once here
+        unsigned site = (unsigned)(script->PCPointer - script->BaseAddressOfThisScript) + 1u;
         Int32 vk = ParamInt(script);
-        bool down = PortCleoIsVirtualKeyDown(vk) != 0;
+        // v1.1.0 (56) P01: a custom script also gets a tap it missed between two looks, once (key_state.h's bounded
+        // latch); the game's own scripts read the key as it is
+        bool down = ctx.thread ? PortCleoIsVirtualKeyDownAt((int)(ctx.thread - gThreads), vk, site) != 0
+                               : PortCleoIsVirtualKeyDown(vk) != 0;
         if (!ctx.thread)
         {
             // v1.0.0 (v41): the game's own script (DYOM's scr.scm) always sees every key; its tests tell its text
@@ -1561,7 +1839,13 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
         }
         // a .cs (CLEO/, modloader/*/cleo/) sees no key while DYOM takes a text: Backspace and the letters were Madara
         // Uchia Jutsu Pack's jutsus
-        SetCondition(script, PortDyomKeyAnswer(ctx.thread != NULL, ctx.thread && PortIsDyomTyping(), down));
+        bool answer = PortDyomKeyAnswer(ctx.thread != NULL, ctx.thread && PortIsDyomTyping(), down);
+        if (ctx.thread && PortPoolButtonForKey(vk) >= 0 && PortPoolControlsActive())
+            answer = false;
+        if (ctx.thread && PortInputTraceOn())  // v1.1.0 (56) P04: launcher.conf input_trace=1 only
+            PortInputTraceAnswer((int)(ctx.thread - gThreads), ctx.name, vk, site - 1u, answer ? 1 : 0,
+                                 PortIsDyomTyping() ? 1 : 0);
+        SetCondition(script, answer);
         return true;
     }
 
@@ -1830,9 +2114,36 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
         SkipParametersToEnd(script);
         return true;
     }
-    case 0x0AD2:
-        Log("%s: opcode 0AD2 (targeted actor) is not supported; script stopped", ctx.name);
-        return false;
+    case 0x0AD2:  // GET_CHAR_PLAYER_IS_TARGETING (also used as a polling condition by RZL)
+    {
+        const Int32 index = ParamInt(script);
+        CPlayerPed *player = index >= 0 && index < WORLD_MAX_PLAYERS ? CWorld::Players[index].pPed : NULL;
+        CPed *target = NULL;
+        if (player)
+        {
+            // Same two targeting modes as COMMAND_IS_PLAYER_TARGETTING_CHAR in script6.cpp.
+            CEntity *lock = player->GetWeaponLockOnTarget();
+            if (lock && lock->GetIsTypePed())
+                target = (CPed *)lock;
+            else if (TheCamera.m_bUseMouse3rdPerson && player->m_pMouseLockOnRecruitPed)
+            {
+                CPad *pad = player->GetPadFromPlayer();
+                if (pad && pad->GetTarget())
+                    target = player->m_pMouseLockOnRecruitPed;
+            }
+        }
+        Int32 ref = target && target != player ? CPools::GetPedRef(target) : -1;
+        if (ref != -1 && CPools::GetPedPool().GetAt(ref) != target)
+            ref = -1;
+        if (ctx.thread && !ctx.thread->targetQueryLogged)
+        {
+            ctx.thread->targetQueryLogged = true;
+            Log("%s: 0AD2 native target query, player=%d ped=%d", ctx.name, (int)index, (int)ref);
+        }
+        SetResult(script, ref);
+        SetCondition(script, ref != -1);
+        return true;
+    }
     case 0x0AD3:
     {
         // a number is a pointer to the memory that takes the text (DYOM's 0AC8 buffers), as in CLEO 4
@@ -1848,7 +2159,7 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
             return false;
         if (pointer)
         {
-            char text[512];
+            char text[1024];
             FormatString(script, text, sizeof(text), format);
             uint32_t length = (uint32_t)strlen(text) + 1;
             uint32_t room = length;
@@ -1914,9 +2225,40 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
     case 0x0AD8:
     {
         Int32 handle = ParamInt(script);
-        char text[512];
         FILE *file = OpenFileBySlot(ctx.state, handle);
-        bool ok = file && ReadString(script, text, sizeof(text)) && fputs(text, file) >= 0;
+        bool ok = false;
+        if (IsNumberOperand(script))
+        {
+            uint32_t address = (uint32_t)ParamInt(script);
+            if (file)
+            {
+                struct BridgeRo
+                {
+                    static const void *Resolve(void *, uint32_t addr, uint32_t *len)
+                    {
+                        return PcBridgeResolve(addr, len, false);
+                    }
+                };
+                cleo_long_write::Result res =
+                    cleo_long_write::WriteNullTerminatedSpan(file, BridgeRo::Resolve, NULL, address,
+                                                             (size_t)kMaxFileBytes);
+                ok = res.ok;
+                if (!ok)
+                {
+                    cleo_diag::GlobalOnce().Note(
+                        "[cleo-runtime] ", ctx.name,
+                        "%s +0x%X: 0AD8 long write failed (addr=%08X unmapped=%d limit=%d written=%u)", ctx.name,
+                        (unsigned)CommandSite(script), (unsigned)address, res.unmapped ? 1 : 0, res.hitLimit ? 1 : 0,
+                        (unsigned)res.bytesWritten);
+                }
+            }
+        }
+        else
+        {
+            char text[512];
+            bool readOk = ReadString(script, text, sizeof(text));
+            ok = file && readOk && fputs(text, file) >= 0;
+        }
         if (file)
             fflush(file);
         SetCondition(script, ok);
@@ -1925,7 +2267,7 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
     case 0x0AD9:
     {
         Int32 handle = ParamInt(script);
-        char format[512], text[512];
+        char format[512], text[1024];
         if (!ReadString(script, format, sizeof(format)))
             return false;
         FormatString(script, text, sizeof(text), format);
@@ -1967,7 +2309,17 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
             SetCondition(script, false);
             return true;
         }
-        SetCondition(script, CleoTestCheat(CCheat::PortCheatString(), cheat));
+        bool matched = CleoTestCheat(CCheat::PortCheatString(), cheat);
+        // v1.1.0 (55) P01 FIX 3: whether a script reaches its cheat test, and whether the typed word matched (V2507's
+        // NEONON): once per script and word
+        int traced = gCheatTrace.Note(ctx.name, cheat, matched);
+        if (traced & cleo_cheat_trace::EV_FIRST_TEST)
+            Log("%s tests cheat %s", ctx.name, cheat);
+        if (traced & cleo_cheat_trace::EV_FIRST_MATCH)
+            Log("%s: cheat %s matched", ctx.name, cheat);
+        if (traced & cleo_cheat_trace::EV_FULL)
+            Log("cheat tests: %d script/word pairs seen, no more are listed", (int)cleo_cheat_trace::kMaxEntries);
+        SetCondition(script, matched);
         return true;
     }
     case 0x0ADE:
@@ -2009,63 +2361,41 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
     case 0x0AE2:
     case 0x0AE3:
     {
-        float x = ParamFloat(script);
-        float y = ParamFloat(script);
-        float z = ParamFloat(script);
-        float radius = ParamFloat(script);
-        Int32 next = ParamInt(script);
-        Int32 filter = opcode == 0x0AE1 ? ParamInt(script) : 0;
-        (void)filter;
-        UInt32 *last = opcode == 0x0AE1   ? &ctx.state->lastPed
-                       : opcode == 0x0AE2 ? &ctx.state->lastVehicle
-                                          : &ctx.state->lastObject;
-        if (!next)
-            *last = 0;
-        bool found = false;
+        // v1.1.0 (56) P04-Fix1 (REG-201): every input operand of the opcode (cleo_sphere_enum.h), so the result lands
+        // on the output operand: up to v55 0AE2's pass_wrecked was left unread and turn_indicators2.1.cs's 0AE2 /
+        // 8AE2 stored its handle over it
+        ScriptParamReader reader(script);
+        cleo_sphere::Query query = cleo_sphere::ReadQuery(opcode, reader);
+        UInt32 *last = query.kind == cleo_sphere::KIND_PED       ? &ctx.state->lastPed
+                       : query.kind == cleo_sphere::KIND_VEHICLE ? &ctx.state->lastVehicle
+                                                                  : &ctx.state->lastObject;
+        unsigned int cursor = (unsigned int)*last;
         Int32 handle = -1;
-        int size = opcode == 0x0AE1   ? CPools::GetPedPool().GetSize()
-                   : opcode == 0x0AE2 ? CPools::GetVehiclePool().GetSize()
-                                      : CPools::GetObjectPool().GetSize();
-        for (int i = (int)*last; i < size; i++)
+        int slot;
+        if (query.kind == cleo_sphere::KIND_PED)
         {
-            CEntity *entity = NULL;
-            if (opcode == 0x0AE1)
-            {
-                CPed *ped = CPools::GetPedPool().GetSlot(i);
-                if (ped && !ped->IsPlayer() && ped->GetHealth() > 0.0f)
-                    entity = ped;
-            }
-            else if (opcode == 0x0AE2)
-            {
-                CVehicle *vehicle = CPools::GetVehiclePool().GetSlot(i);
-                if (vehicle && vehicle->m_nHealth > 0.0f)
-                    entity = vehicle;
-            }
-            else
-            {
-                entity = CPools::GetObjectPool().GetSlot(i);
-            }
-            if (!entity)
-                continue;
-            CVector position = entity->GetPosition();
-            float dx = position.x - x, dy = position.y - y, dz = position.z - z;
-            if (radius >= 1000.0f || dx * dx + dy * dy + dz * dz <= radius * radius)
-            {
-                *last = (UInt32)(i + 1);
-                if (opcode == 0x0AE1)
-                    handle = CPools::GetPedRef((CPed *)entity);
-                else if (opcode == 0x0AE2)
-                    handle = CPools::GetVehicleRef((CVehicle *)entity);
-                else
-                    handle = CPools::GetObjectRef((CObject *)entity);
-                found = true;
-                break;
-            }
+            SpherePedPool pool;
+            slot = cleo_sphere::Find(query, &cursor, CPools::GetPedPool().GetSize(), pool);
+            if (slot >= 0)
+                handle = CPools::GetPedRef(CPools::GetPedPool().GetSlot(slot));
         }
-        if (!found)
-            *last = 0;
+        else if (query.kind == cleo_sphere::KIND_VEHICLE)
+        {
+            SphereVehiclePool pool;
+            slot = cleo_sphere::Find(query, &cursor, CPools::GetVehiclePool().GetSize(), pool);
+            if (slot >= 0)
+                handle = CPools::GetVehicleRef(CPools::GetVehiclePool().GetSlot(slot));
+        }
+        else
+        {
+            SphereObjectPool pool;
+            slot = cleo_sphere::Find(query, &cursor, CPools::GetObjectPool().GetSize(), pool);
+            if (slot >= 0)
+                handle = CPools::GetObjectRef(CPools::GetObjectPool().GetSlot(slot));
+        }
+        *last = (UInt32)cursor;
         SetResult(script, handle);
-        SetCondition(script, found);
+        SetCondition(script, slot >= 0);
         return true;
     }
     case 0x0AE4:  // folder exists
@@ -2199,7 +2529,7 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
     case 0x0AF3:
     case 0x0AF5:
     {
-        char value[260] = "";
+        char value[512] = "";
         bool have = true;
         if (opcode == 0x0AF1)
             snprintf(value, sizeof(value), "%d", (int)ParamInt(script));
@@ -2314,12 +2644,54 @@ bool HandleOpcode(Context &ctx, CRunningScript *script, Int32 opcode)
         return true;
     }
     default:
+    {
+        // v1.1.0 (55) P05b: reached only for a command no case above handles, so an existing one always wins.
+        // A game script (main.scm, a mission pack, DYOM) has no thread: cleo_ext refuses what needs one.
+        ScriptExtIo io(script);
+        cleo_ext::Call call = {io, PortCleoExtEngine(), gExtLists, (const void *)ctx.thread};
+        const char *why = "";
+        cleo_ext::Outcome outcome = cleo_ext::Dispatch(opcode, call, &why);
+        if (outcome == cleo_ext::kDone)
+            return true;
+        if (outcome == cleo_ext::kUnsupported)
+        {
+            NoteExtensionUnsupported(ctx, script, opcode, why);  // nothing consumed: the existing path follows
+            return false;
+        }
+    }
         Log("%s: opcode %04X is not implemented; script stopped", ctx.name, (unsigned)opcode);
+        if (ctx.thread) {
+            // v1.1.0 (55) P05: the Plugin Manager shows it (written by plugin_runtime.cpp's worker, not here)
+            char why[64];
+            snprintf(why, sizeof(why), "opcode %04X not implemented", (unsigned)opcode);
+            PortRuntimeNote("cleo", ctx.thread->path, "runtime_error", why);
+            PortRuntimeFlush("running");
+        }
         return false;
     }
 }
 
 }  // namespace
+
+// Preserve the full signed operand before the original engine narrows it to UInt16.
+extern "C" Int32 *PortCleoArray(CRunningScript *script, UInt32 base, Int32 index, UInt8 width)
+{
+    if (script->ThisMustBeTheOnlyMissionRunning ||
+        (index >= 0 && index < NUM_LOCAL_VARIABLES && base + (UInt32)(index + 1) * width <= NUM_LOCAL_VARIABLES))
+        return script->GetPointerToLocalArrayElement(base, (UInt16)index, width);
+    Thread *thread = ThreadFor(script);
+    if (!thread) return script->GetPointerToLocalArrayElement(base, (UInt16)index, width);
+    void *slot = PcBridgeLocalArray(script, script->Locals, base, index, width);
+    if (slot) return (Int32 *)slot;
+    if (!thread->stop)
+        Log("%s: local array outside owned storage (base %u index %d width %u); script stopped",
+            thread->name, (unsigned)base, (int)index, (unsigned)width);
+    thread->stop = true;
+    // Finish only the current instruction with a harmless temporary, never index past Locals.
+    static Int32 scratch[256];
+    memset(scratch, 0, sizeof(scratch));
+    return scratch;
+}
 
 extern "C" int PortCleoIsScript(CRunningScript *script)
 {
@@ -2370,6 +2742,7 @@ extern "C" void PortCleoInitialise()
 {
     PortPcBridgeInitialise();
     Scan();
+    PortRuntimeFlush("cleo-scanned");
 }
 
 // for the PC bridge (pc_compat_game.cpp): a .cs script's or a running game script's struct
@@ -2570,6 +2943,7 @@ void RunThreads()
             if (thread.script.PCPointer < codeBegin || thread.script.PCPointer >= codeEnd)
             {
                 Log("%s: run past the end of the script", thread.name);
+                PortRuntimeNote("cleo", thread.path, "ended", "ran past the end of its code");
                 thread.stop = true;
                 break;
             }
@@ -2673,6 +3047,14 @@ extern "C" int PortMissionPackId()
 // The scripts' share of the frame, for the [perf] line (osw_linux.cpp's SampleFrameRate)
 static unsigned long long gPerfCleoNs;
 static unsigned int gPerfCleoTicks;
+// v1.1.0 (55) P09: running totals for the Performance Monitor (never reset: it takes differences), CLEO without Lua
+static unsigned long long gMonitorCleoNs, gMonitorLuaNs;
+
+extern "C" void PortCleoMonitorTotals(unsigned long long *cleo, unsigned long long *lua)
+{
+    *cleo = gMonitorCleoNs;
+    *lua = gMonitorLuaNs;
+}
 
 // HUD script runs past the 8 ms budget since the last call, for the [perf] line
 extern "C" unsigned int PortCleoTakeHudPastBudget()
@@ -2835,14 +3217,37 @@ extern "C" void PortCleoTick()
     TraceSkinCombo();
     unsigned long long started = PortNanoseconds();
     RunThreads();
+    unsigned long long luaStarted = PortNanoseconds();
+    gMonitorCleoNs += luaStarted - started;
 #ifdef __ANDROID__
     PortMoonLoaderTick();
 #endif
+    gMonitorLuaNs += PortNanoseconds() - luaStarted;
     gPerfCleoNs += PortNanoseconds() - started;
     gPerfCleoTicks++;
     // after the scripts, so that the game's own (which ran earlier in the
     // frame) and the .cs ones both see the next state once
     PortCleoInputAdvance();
+}
+
+// v1.1.0 (56) P04: with launcher.conf input_trace=1, the clock set (not its own minute) and the weather changed: what a
+// Cheat Indonesia time / weather step did
+static void TraceClockAndWeather()
+{
+    if (!PortInputTraceOn())
+        return;
+    static int hours = -1, minutes = -1, weather = -1, forced = -1;
+    int h = CClock::ms_nGameClockHours, m = CClock::ms_nGameClockMinutes;
+    int jump = input_trace::ClockJump(hours, minutes, h, m);
+    if (jump > 0)
+        PortInputTraceNote("clock set %02d:%02d -> %02d:%02d", hours, minutes, h, m);
+    hours = h;
+    minutes = m;
+    int w = CWeather::NewWeatherType, f = CWeather::ForcedWeatherType;
+    if (weather != -1 && (w != weather || f != forced))
+        PortInputTraceNote("weather %d -> %d (forced %d -> %d)", weather, w, forced, f);
+    weather = w;
+    forced = f;
 }
 
 extern "C" void PortCleoFrame()
@@ -2855,6 +3260,8 @@ extern "C" void PortCleoFrame()
     PortCleoAudioPause(PORT_CLEO_PAUSE_GAME, paused);
     if (paused)
         return;
+
+    TraceClockAndWeather();
 
     CVector position = TheCamera.GetPosition();
     CVector forward = TheCamera.GetForward();
@@ -2883,12 +3290,15 @@ extern "C" void PortCleoReset()
 {
     StopAll();
     gDyomTyping.Reset();
+    gCheatTrace.Reset();  // v1.1.0 (55): each game lists its cheat tests again
 #ifdef __ANDROID__
     PortMoonLoaderReset();
 #endif
     while (!gExternal.empty())
         DropExternal(gExternal.begin());
     PortPcBridgeReset();  // every 0AC8 allocation and mapped address
+    gExtLists.ReleaseOwner(NULL);  // v1.1.0 (55) P05b: every CLEO+ list
+    gExtLogged.clear();
     gFinds.clear();
     gMissingAudio.clear();
     PortCleoPathCacheInvalidate();
@@ -2896,6 +3306,11 @@ extern "C" void PortCleoReset()
     gLastPlayer = NULL;
     gNextThread = 0;
     gTimerPrimed = false;
+    gTraceScript = NULL;
+    gTracePC = NULL;
+    gTraceOpcode = 0;
+    gTraceFrame = 0;
+    cleo_diag::GlobalOnce().Clear();
     PortCleoAudioStopAll();
     PortCleoInputRelease();
 }

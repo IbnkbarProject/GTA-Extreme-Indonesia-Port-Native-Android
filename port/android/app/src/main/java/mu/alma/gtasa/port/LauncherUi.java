@@ -242,6 +242,8 @@ final class LauncherUi {
         b.setGravity(Gravity.CENTER);
         b.setPadding(sdp(16), 0, sdp(16), 0);
         b.setMinWidth(sdp(84));
+        // WRAP_CONTENT actions must keep a finger-sized target even on compact screens.
+        b.setMinHeight(dp(48));
         styleButton(b, style);
         b.setClickable(true);
         b.setFocusable(true);
@@ -367,6 +369,7 @@ final class LauncherUi {
         TextView value;
         int min, max, step = 1;  // v1.0.3: step (Ukuran Peta: 5%)
         String unit = "%";
+        Runnable onChange;  // v1.1.0 (56) P11B: the user moved it (KECERAHAN)
 
         int get() {
             return min + bar.getProgress() * step;
@@ -404,6 +407,8 @@ final class LauncherUi {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 s.value.setText(s.get() + s.unit);
+                if (fromUser && s.onChange != null)
+                    s.onChange.run();
             }
 
             @Override
@@ -439,6 +444,7 @@ final class LauncherUi {
             final int index = chips.size();
             TextView chip = ui.text(sub == null ? label : label + "\n" + sub, 12.5f, TEXT, true);
             chip.setGravity(Gravity.CENTER);
+            chip.setMinHeight(ui.dp(48));
             chip.setPadding(ui.sdp(6), ui.sdp(7), ui.sdp(6), ui.sdp(7));
             chip.setLineSpacing(ui.sdp(2), 1f);
             chip.setClickable(true);

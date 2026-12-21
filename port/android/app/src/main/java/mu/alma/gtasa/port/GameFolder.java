@@ -349,16 +349,41 @@ final class GameFolder {
         writeBytes(file, bom + out.toString());
     }
 
-    /** CLEO scripts under root/folder, by the rules of cleo.cpp's ScanFolder. */
-    static int moonScripts(File root) {
-        File[] files = new File(root, "moonloader").listFiles();
-        int count = 0;
-        if (files != null)
-            for (File f : files)
-                if (f.isFile() && f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".lua")) ++count;
-        return count;
+    /** Top-level Lua entry points only. Match the native index and the active profile. */
+    static java.util.List<File> moonEntries(File root) {
+        java.util.List<File> out = new java.util.ArrayList<File>();
+        addLuaFiles(child(root, "moonloader"), null, "", out);
+        File mods = child(root, "modloader");
+        File[] packs = mods.listFiles();
+        if (packs == null) return out;
+        ModSettings settings = ModSettings.read(modIni(root));
+        java.util.Arrays.sort(packs, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        for (File pack : packs) {
+            if (pack.getName().startsWith(".") || !pack.isDirectory() || !settings.enabled(pack.getName())) continue;
+            addLuaFiles(pack, settings, "", out);
+            File moon = child(pack, "moonloader");
+            addLuaFiles(moon, settings, moon.getName() + "/", out);
+        }
+        return out;
     }
 
+    private static void addLuaFiles(File folder, ModSettings settings, String prefix, java.util.List<File> out) {
+        String[] names = folder.list();
+        if (names == null) return;
+        java.util.Arrays.sort(names);
+        for (String name : names) {
+            if (name.length() <= 4 || !name.toLowerCase(java.util.Locale.ROOT).endsWith(".lua")) continue;
+            if (settings != null && (name.startsWith(".") || settings.fileIgnored(prefix + name))) continue;
+            File file = new File(folder, name);
+            if (file.isFile()) out.add(file);
+        }
+    }
+
+    static int moonScripts(File root) {
+        return moonEntries(root).size();
+    }
+
+    /** CLEO scripts under root/folder, by the rules of cleo.cpp's ScanFolder. */
     static int countScripts(File root, String folder) {
         return countScripts(child(root, folder), 0);
     }
@@ -596,8 +621,12 @@ final class GameFolder {
         }
     }
 
-    /** What modloader.ini says, by the rules of mod_formats.h's ParseModloaderIni. */
-    private static final class ModSettings {
+    /**
+     * What modloader.ini says, by the rules of mod_formats.h's ParseModloaderIni. v1.1.0 (55) P07: package-visible
+     * (ModProfiles, ModConflicts), IgnoreFiles read as the engine does, and parse(contents, profile) reads another
+     * profile than [Folder.Config]'s (the conflict view of a profile not active yet).
+     */
+    static final class ModSettings {
         String profileName = "Default";
         String profile = "default";
         boolean ignoreAll;
@@ -605,6 +634,7 @@ final class GameFolder {
         final Map<String, Integer> priority = new HashMap<String, Integer>();
         final List<String> ignoreMods = new ArrayList<String>();
         final List<String> includeMods = new ArrayList<String>();
+        final List<String> ignoreFiles = new ArrayList<String>();  // lowercase, forward slashes
 
         static ModSettings read(File ini) {
             try {
@@ -616,6 +646,11 @@ final class GameFolder {
         }
 
         static ModSettings parse(String contents) {
+            return parse(contents, null);
+        }
+
+        /** profile: null for [Folder.Config]'s, else that profile's sections (any case) */
+        static ModSettings parse(String contents, String profile) {
             ModSettings settings = new ModSettings();
             String[] lines = contents.split("\r?\n");
             String section = "";
@@ -634,6 +669,10 @@ final class GameFolder {
                 }
             }
 
+            if (profile != null && !profile.trim().isEmpty()) {
+                settings.profileName = profile.trim();
+                settings.profile = lower(settings.profileName);
+            }
             String prefix = "profiles." + settings.profile + ".";
             section = "";
             for (String line : lines) {
@@ -670,6 +709,8 @@ final class GameFolder {
                     settings.ignoreMods.add(key);
                 } else if (part.equals("includemods") && (equals < 0 || truthy(value))) {
                     settings.includeMods.add(key);
+                } else if (part.equals("ignorefiles")) {
+                    settings.ignoreFiles.add(lower(text).replace('\\', '/'));
                 }
             }
             return settings;
@@ -697,6 +738,17 @@ final class GameFolder {
             if (ignoreAll || priorityOf(name) <= 0 || matches(ignoreMods, name))
                 return false;
             return !excludeAll || matches(includeMods, name);
+        }
+
+        /** Settings::FileIgnored: inMod is the file's path inside its mod folder */
+        boolean fileIgnored(String inMod) {
+            String path = lower(inMod).replace('\\', '/');
+            int slash = path.lastIndexOf('/');
+            String base = slash < 0 ? path : path.substring(slash + 1);
+            for (String pattern : ignoreFiles)
+                if (glob(pattern, pattern.indexOf('/') < 0 ? base : path))
+                    return true;
+            return false;
         }
     }
 
